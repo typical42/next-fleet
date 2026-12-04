@@ -48,9 +48,10 @@ That is why a report that needs a rate is *unavailable* rather than zero.
 - **Rates are versioned by date, always.**
   A 2024 claim uses the 2024 rate: `IRateProvider::vatRateAt($when)` and its siblings, never a constant.
   The one exception is the grid average, which is published years late: it is the newest figure with its year shown.
-- **Store canonical, display local.**
-  Kilometres, millilitres, cents and UTC in the database, a UK vehicle included.
-  Conversion happens at the edges.
+- **A measured value keeps its unit** ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
+  The vehicle names its units, and no country profile states one.
+  A rate names the unit it counts in, and the core converts.
+  Cents and UTC stay the same for every vehicle.
 - **The country is per vehicle**, not per instance.
   A fleet crosses borders.
 - **Rules return findings, not exceptions.**
@@ -70,13 +71,10 @@ That is why a report that needs a rate is *unavailable* rather than zero.
 
 ## The second country is a test
 
-**The UK is the honest test:** miles, mpg, an MOT after three years, pence per mile.
-It breaks every unit assumption hiding in the code, before a second country ships.
-It lives in `tests/Country/`, not in `lib/` ([ADR 0002](adr/0002-uk-is-a-test-jurisdiction.md)).
-A real `uk` ships when a maintainer signs up.
-
-Display units belong to the country profile, not to a user setting.
-They join `IJurisdiction` with the first screen that converts.
+**A test profile is the honest test:** a rate per mile, and an inspection after three years.
+It breaks every assumption that the first country hid in the code, before a second country ships.
+It lives in `tests/Country/`, not in `lib/`, and it carries no real country's name, so nobody reads it as that country's law.
+A real second country ships when a maintainer signs up.
 
 ## AI assistance
 

@@ -7,4 +7,4 @@ fails for a profile that is registered without one.
 
 It asks profiles questions and needs no server, so it runs with the unit suite — plain
 `vendor/bin/phpunit`, or `--testsuite country` for this one alone. A case may cover a profile `lib/`
-does not ship; that is what the UK one is for ([ADR 0002](../../docs/adr/0002-uk-is-a-test-jurisdiction.md)).
+does not ship; that is what the test profile is for ([contributing](../../docs/contributing.md#the-second-country-is-a-test)).

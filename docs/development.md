@@ -18,7 +18,7 @@ A reminder engine you cannot move through time is one you cannot test.
 | E2E | Playwright against the dev stack | One slice per milestone, each role's screens, and every screen through axe |
 | Mail | Mailpit | The digest renders and sends |
 | Upgrade | `tools/upgrade-check.sh` | The data survives an upgrade ([release](#release)) |
-| Country kit | `tests/Country/`, for every country, the UK fixture and `generic` | Each seam copes with "I don't know" ([ADR 0002](adr/0002-uk-is-a-test-jurisdiction.md)) |
+| Country kit | `tests/Country/`, for every country, the test profile and `generic` | Each seam copes with "I don't know" ([contributing](contributing.md#the-second-country-is-a-test)) |
 | Security | The IDOR sweep, CSV escaping, `npm audit`, `composer audit` | The bugs that become a CVE ([security](security.md)) |
 
 ### The suites that need a server

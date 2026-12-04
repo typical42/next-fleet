@@ -414,9 +414,9 @@ Ship both, worded differently.
 - **A document for an authority is in that authority's language.**
   The Fahrtenbuch is German whoever prints it, because a German tax office works in German (§ 87 AO).
   Its words live in `lib/Jurisdiction/De/`, not in the catalogues.
-- **Units stay metric in both languages.**
+- **Units follow the vehicle, not the language.**
   English does not quietly become mpg.
-  Units follow the vehicle's country ([contributing](contributing.md)).
+  Each vehicle names its units ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
 - **CI checks it.**
   `TranslationsTest` fails when a marked string is missing from a file, when a file holds a string nothing marks, or when `de_DE` says "du" or `de` says "Sie".
 

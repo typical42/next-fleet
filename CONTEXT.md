@@ -116,7 +116,7 @@ A Reading computed rather than read — the one a distance-only Trip writes. An 
 wins over a Derived one; contradicted Derived Readings are Flagged, never corrected silently.
 
 **Value**:
-What a Reading holds — kilometres or engine hours: `odo_unit` on the main counter, `second_unit` on
+What a Reading holds — kilometres, miles or engine hours: `odo_unit` on the main counter, `second_unit` on
 the second. Each counter is a chain of its own. Never called "km".
 
 **Segment**:
@@ -288,13 +288,13 @@ _Avoid_: Drop-off, return (as the type name)
 ### Jurisdiction
 
 **Jurisdiction**:
-The set of rules that apply to one vehicle: units, currency, logbook requirements, inspection
-cadence, rates. One directory under `lib/Jurisdiction/`. Per vehicle, not per instance. The screen
+The law that applies to one vehicle: currency, logbook requirements, inspection cadence, rates.
+It states no unit ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)). One directory under `lib/Jurisdiction/`. Per vehicle, not per instance. The screen
 says "Country" (de "Land"): that is the word a user picks it by.
 _Avoid_ in code and docs: Country, locale, region, profile
 
 **Generic Jurisdiction**:
-The fallback: metric units, no currency, no logbook ruleset, no inspection scheme, no rates, and a
+The fallback: no currency, no logbook ruleset, no inspection scheme, no rates, and a
 plain logbook. A vehicle under it states its own currency. A report that needs a rate is unavailable under it, never
 zero.
 
@@ -302,6 +302,41 @@ zero.
 The per-vehicle switch that makes a vehicle's trips append-only and auditable, under its
 jurisdiction's ruleset.
 _Avoid_: Fahrtenbuch mode (in code), strict mode, compliance mode
+
+### Units
+
+**Unit**:
+What the stored numbers of one Vehicle count. A Vehicle names four: the Counter Unit, the Volume
+Unit, the Gas Unit and the Consumption Unit. A value is stored in the unit it was measured in and is
+never converted ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)).
+_Avoid_: Display unit, unit system, metric, imperial
+
+**Counter Unit**:
+What the main counter counts: kilometres, miles or engine hours (`odo_unit`). Readings, Trip
+distances and a Reminder's points are in it.
+
+**Volume Unit**:
+What a liquid is filled in: litres, US gallons or imperial gallons. A fill-up's amount, its unit
+price and the tank capacity are in it.
+
+**Gas Unit**:
+What CNG is filled in: kilograms, cubic metres or gasoline gallon equivalents.
+
+**Consumption Unit**:
+How a liquid's consumption is shown. It holds no stored value, so it changes at any time.
+
+**Unit Defaults**:
+The units, the currency and the Jurisdiction a new Vehicle takes, from the region of its Owner's
+Nextcloud locale. Shown in Personal settings, where the Owner changes them.
+
+**Unit Change**:
+The Owner's change of a unit that already holds values. A Relabel changes the unit and no value. A
+Conversion changes each value once and audits it. Under Logbook Mode only the Relabel exists.
+_Avoid_: Migration (that is the schema's)
+
+**Worked-out Figure**:
+A number computed from stored values and never stored: consumption, cost per distance, CO₂, a
+total over several Vehicles. Only a Worked-out Figure is converted between units.
 
 ### Money and time
 
