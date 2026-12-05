@@ -6,7 +6,7 @@
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { computed, ref, watch } from 'vue'
 
-import { ChangedError } from '../services/api.js'
+import { ChangedError, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { formatCount, nameOf } from '../utils/format.js'
 import { t } from '../utils/l10n.js'
@@ -23,7 +23,7 @@ const undoing = ref(false)
 
 // A refusal is about its own row. The next delete is another row and token, so it gets a fresh
 // offer: one arriving already refused would strand a restorable row.
-watch([() => store.deleted, () => store.struck, () => store.imported, () => store.detached, () => store.saved], () => {
+watch([() => store.deleted, () => store.struck, () => store.imported, () => store.detached, () => store.saved, () => store.reunited], () => {
 	failure.value = ''
 })
 
@@ -40,7 +40,7 @@ watch(() => store.saved, (now) => {
 	}
 }, { immediate: true })
 
-const offered = computed(() => store.deleted !== null || store.struck !== null || store.imported !== null || store.detached !== null || store.saved !== null)
+const offered = computed(() => store.deleted !== null || store.struck !== null || store.imported !== null || store.detached !== null || store.saved !== null || store.reunited !== null)
 
 // An import that created nothing, and a new Entry, have nothing to take back.
 const undoable = computed(() => !(store.imported !== null && store.imported.created.length === 0)
@@ -67,6 +67,12 @@ const message = computed(() => {
 			skipped > 0 ? t('nextfleet', 'Rows already there, skipped: {count}.', { count: formatCount(skipped) }) : '',
 			unreadable > 0 ? t('nextfleet', 'Rows not readable: {count}.', { count: formatCount(unreadable) }) : '',
 		].filter(Boolean).join(' ')
+	}
+
+	if (store.reunited !== null) {
+		const name = nameOf(store.byUuid.get(store.reunited.vehicle) ?? { uuid: store.reunited.vehicle })
+
+		return failure.value || t('nextfleet', 'The units of {name} were changed.', { name })
 	}
 
 	if (store.deleted !== null) {
@@ -115,7 +121,14 @@ async function undo() {
 	} catch (error) {
 		// The row moved on since the delete, so the token matches nothing and the row is still
 		// deleted. Closing here would claim an undo that did not happen.
-		failure.value = error.message
+		failure.value = error instanceof UnitsChangedError
+			? t('nextfleet', 'the units of this vehicle changed since.')
+			: error.message
+		if (store.reunited !== null) {
+			failure.value = error instanceof RefusedError && error.reason === 'not_undoable'
+				? unitUndoEnded(error.ended)
+				: t('nextfleet', 'The unit change could not be undone: {reason}', { reason: error.message })
+		}
 		if (store.imported !== null) {
 			failure.value = error instanceof ChangedError
 				? t('nextfleet', 'This import can no longer be undone as a whole, because some of its entries were deleted since. Delete the rest one by one instead.')
@@ -123,6 +136,25 @@ async function undo() {
 		}
 	} finally {
 		undoing.value = false
+	}
+}
+
+/**
+ * Why a unit change can no longer be undone, by what the server says ended it.
+ *
+ * @param {'entry'|'edit'|'vehicle'|null} ended - RefusedError's `ended`
+ * @return {string} the toast's words
+ */
+function unitUndoEnded(ended) {
+	switch (ended) {
+	case 'entry':
+		return t('nextfleet', 'The unit change can no longer be undone: a new entry holds a value in the new units. Change the units again instead.')
+	case 'edit':
+		return t('nextfleet', 'The unit change can no longer be undone: a value in the new units was changed after it. Change the units again instead.')
+	case 'vehicle':
+		return t('nextfleet', 'The unit change can no longer be undone: the units or the tank size of the vehicle were changed after it. Change the units again instead.')
+	default:
+		return t('nextfleet', 'The unit change can no longer be undone. Change the units again instead.')
 	}
 }
 

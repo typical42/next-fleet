@@ -5,7 +5,7 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { formatCount, formatMoney } from './format.js'
+import { formatCount, formatMoney, unitWord } from './format.js'
 import { t } from './l10n.js'
 import { distanceOf } from './trends.js'
 
@@ -39,10 +39,10 @@ function codeAndName(code, name) {
 export function centresTableOf(sums, locale = getCanonicalLocale()) {
 	const units = sums[0]?.distance.map(({ per }) => per) ?? []
 	const currencies = sums[0]?.costs.map(({ currency }) => currency) ?? []
-	// One unit needs no name in the head; kilometres and hours side by side do.
-	const trips = (/** @type {'km'|'h'} */ per) => units.length === 1
+	// One unit needs no name in the head; two units side by side do.
+	const trips = (/** @type {string} */ per) => units.length === 1
 		? t('nextfleet', 'Trips')
-		: (per === 'h' ? t('nextfleet', 'Trips (hours)') : t('nextfleet', 'Trips (km)'))
+		: (per === 'h' ? t('nextfleet', 'Trips (hours)') : t('nextfleet', 'Trips ({unit})', { unit: unitWord(per, locale) }))
 
 	return {
 		columns: [

@@ -5,7 +5,7 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { formatCount, formatDay, nameOf, parseDay } from './format.js'
+import { formatCounter, formatDay, nameOf, parseDay } from './format.js'
 import { t } from './l10n.js'
 
 /** @typedef {import('../services/api.js').Reminder} Reminder */
@@ -118,7 +118,7 @@ export function dayWords(day) {
  * @return {string} when it comes due, by date, by counter or by both
  */
 export function dueWords(reminder, unit) {
-	const distance = reminder.due_odo === null ? '' : `${formatCount(reminder.due_odo)} ${unit}`
+	const distance = reminder.due_odo === null ? '' : formatCounter(reminder.due_odo, unit ?? '')
 	if (reminder.state === 'snoozed' && reminder.snoozed_until !== null) {
 		return t('nextfleet', 'Snoozed until {date}', { date: dayWords(reminder.snoozed_until) })
 	}

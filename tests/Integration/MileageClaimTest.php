@@ -173,6 +173,39 @@ class MileageClaimTest extends TestCase {
 		$this->assertStringContainsString('Kunde B', $claims[self::DRIVER][0]);
 	}
 
+	/** @return array<string, string> each column's text on the claim's first line */
+	private function firstLine(string $uuid): array {
+		$document = new \DOMDocument();
+		$this->assertTrue($document->loadHTML((string)$this->claim->year(self::AUTHOR, $uuid, 2024), LIBXML_NOERROR));
+		$page = new \DOMXPath($document);
+		$headers = array_map(static fn (\DOMNode $th): string => trim($th->textContent), iterator_to_array($page->query('//table/thead/tr/th') ?: []));
+		$cells = array_map(static fn (\DOMNode $td): string => trim((string)preg_replace('/\s+/u', ' ', $td->textContent)), iterator_to_array($page->query('//table/tbody/tr[1]/td') ?: []));
+
+		return array_combine($headers, $cells) + ['Summe' => trim((string)$page->evaluate('string(//table/tfoot)'))];
+	}
+
+	/**
+	 * The same route on a car counting kilometres and on one counting miles: 120 km read as
+	 * 1 000 → 1 120, and 75 mi read as 1 000 → 1 075. The miles stay as read, and are valued by
+	 * their own whole kilometres: 120.7008 km is 121 km, at 30 ct.
+	 */
+	public function testTheSameRouteInMilesIsValuedByItsKilometres(): void {
+		$km = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 134', 'jurisdiction' => 'de', 'vehicle_type' => 'car', 'odo_unit' => 'km'])->getUuid();
+		$mi = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-US 135', 'jurisdiction' => 'de', 'vehicle_type' => 'car', 'odo_unit' => 'mi'])->getUuid();
+		$day = gmmktime(7, 0, 0, 3, 4, 2024);
+		$this->trip($km, $day, ['start_odo' => 1000, 'end_odo' => 1120, 'purpose' => 'Kunde A']);
+		$this->trip($mi, $day, ['start_odo' => 1000, 'end_odo' => 1075, 'purpose' => 'Kunde A']);
+
+		$kilometres = $this->firstLine($km);
+		$miles = $this->firstLine($mi);
+
+		$this->assertArrayNotHasKey('Meilen', $kilometres);
+		$this->assertSame(['120', '0,30 €', '36,00 €'], [$kilometres['Kilometer'], $kilometres['Satz je km'], $kilometres['Betrag']]);
+		$this->assertSame(['75', '121', '0,30 €', '36,30 €'], [$miles['Meilen'], $miles['Kilometer'], $miles['Satz je km'], $miles['Betrag']]);
+		$this->assertStringContainsString('121', $miles['Summe']);
+		$this->assertStringContainsString('36,30 €', $miles['Summe']);
+	}
+
 	/** Under `generic` there is no rate, so there is no claim - not one of 0,00 €. */
 	public function testAGenericVehicleHasNoClaim(): void {
 		$uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 132', 'jurisdiction' => 'generic', 'currency' => 'EUR'])->getUuid();

@@ -87,7 +87,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** Most urgent first, a template's title in words, as the dashboard shows them. */
 	public function testItListsTheUsersDueRemindersMostUrgentFirst(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 1']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 1', 'jurisdiction' => 'de']);
 		$later = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Insurance', 'mode' => 'date', 'due_date' => '2099-01-31']);
 		$overdue = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2020-05-31']);
 
@@ -101,6 +101,7 @@ class RemindersCommandTest extends TestCase {
 				'title' => 'Technical inspection (HU/AU)',
 				'due_date' => '2020-05-31',
 				'due_odo' => null,
+				'odo_unit' => 'km',
 				'estimate' => null,
 				'state' => 'overdue',
 				'snoozed_until' => null,
@@ -112,11 +113,25 @@ class RemindersCommandTest extends TestCase {
 				'title' => 'Insurance',
 				'due_date' => '2099-01-31',
 				'due_odo' => null,
+				'odo_unit' => 'km',
 				'estimate' => null,
 				'state' => 'planned',
 				'snoozed_until' => null,
 			],
 		], json_decode($this->command->getDisplay(), true));
+	}
+
+	/** A due reading names the vehicle's unit beside it, so an admin reads 10000 mi as miles. */
+	public function testADueReadingNamesItsUnit(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'odo_unit' => 'mi']);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 10000]);
+
+		$this->assertSame(0, $this->command->execute(['uid' => self::OWNER, '--output' => 'json']), $this->command->getDisplay());
+
+		$this->assertSame([[10000, 'mi']], array_map(
+			static fn (array $row): array => [$row['due_odo'], $row['odo_unit']],
+			json_decode($this->command->getDisplay(), true),
+		));
 	}
 
 	public function testPlainSaysWhenNothingIsDue(): void {
@@ -148,7 +163,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** The job's run: states persisted, the digest mailed, and a second run that day mails nobody again. */
 	public function testSendRunsTheJobAndMailsOnceADay(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'reminder_mail' => 'daily']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'reminder_mail' => 'daily', 'jurisdiction' => 'de']);
 		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
 
 		$this->assertSame(0, $this->commandAt('2031-05-03 07:00')->execute(['--send' => true]));
@@ -160,7 +175,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** With a uid too, the list follows the run. */
 	public function testSendWithAUidListsAfterTheRun(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 3']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 3', 'jurisdiction' => 'de']);
 		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2020-05-31']);
 
 		$this->assertSame(0, $this->command->execute(['uid' => self::OWNER, '--send' => true, '--output' => 'json']));

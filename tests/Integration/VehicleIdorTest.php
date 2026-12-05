@@ -31,6 +31,7 @@ use OCA\NextFleet\Controller\ReportController;
 use OCA\NextFleet\Controller\StatisticsController;
 use OCA\NextFleet\Controller\TimelineController;
 use OCA\NextFleet\Controller\TripController;
+use OCA\NextFleet\Controller\UnitController;
 use OCA\NextFleet\Controller\VehicleController;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
@@ -67,6 +68,7 @@ use OCA\NextFleet\Service\StatisticsService;
 use OCA\NextFleet\Service\SyncService;
 use OCA\NextFleet\Service\TimelineService;
 use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\UnitChange;
 use OCA\NextFleet\Service\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -157,6 +159,7 @@ class VehicleIdorTest extends TestCase {
 	private SyncService $syncing;
 	private AccessMapper $grants;
 	private PartnerService $partners;
+	private UnitChange $units;
 	private CostCentreService $centres;
 	private BudgetService $budgets;
 	private Vehicle $vehicle;
@@ -206,6 +209,7 @@ class VehicleIdorTest extends TestCase {
 		$this->grants = \OCP\Server::get(AccessMapper::class);
 
 		$this->partners = \OCP\Server::get(PartnerService::class);
+		$this->units = \OCP\Server::get(UnitChange::class);
 
 		$this->forgetTestRows();
 		$this->vehicle = $this->service->create(self::OWNER, ['plate' => self::PLATE]);
@@ -279,6 +283,12 @@ class VehicleIdorTest extends TestCase {
 	private function controller(string $userId, array $params): VehicleController|Ocs\VehicleController {
 		/** @var VehicleController|Ocs\VehicleController */
 		return $this->door(VehicleController::class, $this->service, $userId, $params);
+	}
+
+	/** @param array<string, mixed> $params */
+	private function unitRoute(string $userId, array $params): UnitController|Ocs\UnitController {
+		/** @var UnitController|Ocs\UnitController */
+		return $this->door(UnitController::class, $this->units, $userId, $params);
 	}
 
 	/** @param array<string, mixed> $params */
@@ -513,6 +523,9 @@ class VehicleIdorTest extends TestCase {
 			// Walked against a live vehicle on purpose: a restore that answered 404 for one would
 			// be telling a stranger which uuids exist and which are in somebody's trash.
 			'vehicle#restore' => $this->controller(self::STRANGER, $params)->restore($uuid),
+			'unit#preview' => $this->unitRoute(self::STRANGER, $params + ['odo_unit' => 'mi'])->preview($uuid),
+			'unit#change' => $this->unitRoute(self::STRANGER, $params + ['odo_unit' => 'mi'])->change($uuid),
+			'unit#undo' => $this->unitRoute(self::STRANGER, $params)->undo($uuid),
 			'odometer#index' => $this->odometer(self::STRANGER, $params)->index($uuid),
 			'odometer#create' => $this->odometer(self::STRANGER, $params)->create($uuid),
 			// Walked against Readings that are not there, for the reason the trip's are below.
@@ -785,6 +798,8 @@ class VehicleIdorTest extends TestCase {
 			'vehicle#update' => $this->controller($who, $body + ['updated_at' => $token])->update($uuid),
 			'vehicle#delete' => $this->controller($who, ['updated_at' => $token])->delete($uuid),
 			'vehicle#restore' => $this->controller($who, ['updated_at' => $token])->restore($uuid),
+			'unit#preview' => $this->unitRoute($who, ['odo_unit' => 'mi'])->preview($uuid),
+			'unit#change' => $this->unitRoute($who, ['updated_at' => $token, 'odo_unit' => 'mi'])->change($uuid),
 			'grant#index' => $this->grantRoute($who, [])->index($uuid),
 			'grant#create' => $this->grantRoute($who, ['grantee' => self::ACCOUNT, 'grantee_type' => 'user', 'role' => 'manager'])->create($uuid),
 			// A manager must not promote anybody, themselves included.
@@ -825,6 +840,9 @@ class VehicleIdorTest extends TestCase {
 			// The car is the owner's: deleting and restoring it is theirs alone, a manager included.
 			yield "vehicle#delete by the $role" => ['vehicle#delete', $role, $owner ? Http::STATUS_OK : Http::STATUS_FORBIDDEN, $owner, []];
 			yield "vehicle#restore by the $role" => ['vehicle#restore', $role, $owner ? Http::STATUS_OK : Http::STATUS_FORBIDDEN, !$owner, []];
+			// What its numbers mean is the owner's to say, as its currency is.
+			yield "unit#preview by the $role" => ['unit#preview', $role, $owner ? Http::STATUS_OK : Http::STATUS_FORBIDDEN, false, []];
+			yield "unit#change by the $role" => ['unit#change', $role, $owner ? Http::STATUS_OK : Http::STATUS_FORBIDDEN, false, []];
 			// Access is the owner's alone, reading who holds it included.
 			foreach (['grant#index', 'grant#create', 'grant#update', 'grant#delete'] as $route) {
 				yield "$route by the $role" => [$route, $role, $owner ? Http::STATUS_OK : Http::STATUS_FORBIDDEN, false, []];

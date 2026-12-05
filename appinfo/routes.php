@@ -20,6 +20,11 @@ return [
 		// Undo, the only way out of the trash in v1 (docs/ui.md). Its own verb and path: it writes
 		// whether there is a vehicle, not the vehicle.
 		['name' => 'vehicle#restore', 'url' => '/api/vehicles/{uuid}/restore', 'verb' => 'POST'],
+		// A frozen unit changed after all, by the owner (docs/architecture.md#the-unit-change). The
+		// preview writes nothing, so it is a read; the undo takes back the newest change.
+		['name' => 'unit#preview', 'url' => '/api/vehicles/{uuid}/units/preview', 'verb' => 'GET'],
+		['name' => 'unit#change', 'url' => '/api/vehicles/{uuid}/units', 'verb' => 'POST'],
+		['name' => 'unit#undo', 'url' => '/api/vehicles/{uuid}/units/undo', 'verb' => 'POST'],
 
 		// A Reading belongs to a vehicle and is reached through it, so one access check covers
 		// both (docs/adr/0001-own-access-table.md).
@@ -213,6 +218,9 @@ return [
 		['name' => 'Ocs\Vehicle#update', 'url' => '/api/v1/vehicles/{uuid}', 'verb' => 'PUT'],
 		['name' => 'Ocs\Vehicle#delete', 'url' => '/api/v1/vehicles/{uuid}', 'verb' => 'DELETE'],
 		['name' => 'Ocs\Vehicle#restore', 'url' => '/api/v1/vehicles/{uuid}/restore', 'verb' => 'POST'],
+		['name' => 'Ocs\Unit#preview', 'url' => '/api/v1/vehicles/{uuid}/units/preview', 'verb' => 'GET'],
+		['name' => 'Ocs\Unit#change', 'url' => '/api/v1/vehicles/{uuid}/units', 'verb' => 'POST'],
+		['name' => 'Ocs\Unit#undo', 'url' => '/api/v1/vehicles/{uuid}/units/undo', 'verb' => 'POST'],
 
 		['name' => 'Ocs\Odometer#index', 'url' => '/api/v1/vehicles/{uuid}/readings', 'verb' => 'GET'],
 		['name' => 'Ocs\Odometer#create', 'url' => '/api/v1/vehicles/{uuid}/readings', 'verb' => 'POST'],

@@ -24,7 +24,7 @@ final class Field {
 	public const MONEY = 1_000_000_000_000;
 	/** An odometer, an hour counter or a distance: a billion of its unit. */
 	public const COUNTER = 1_000_000_000;
-	/** Millilitres or watt-hours of one fill-up: a billion litres or a terawatt-hour. */
+	/** Thousandths of a volume or gas unit, or watt-hours, of one fill-up: a billion units or a terawatt-hour. */
 	public const AMOUNT = 1_000_000_000_000;
 	/** A tank or a battery: smaller than AMOUNT, since its column is a 32-bit INTEGER. */
 	public const CAPACITY = 1_000_000_000;

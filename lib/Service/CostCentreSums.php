@@ -30,10 +30,12 @@ final class CostCentreSums {
 	 * @param list<list<Trip>> $trips each vehicle's driven in the range, by its index
 	 * @param array<string, CostCentre> $centres the records the rows name, by uuid
 	 * @param bool $net whether VAT comes off, as the reader's costs count it
+	 * @param ?FigureUnits $units what the distances are shown in; each vehicle's own by default
 	 * @return list<CentreSum> by code and name, the entries naming none last; a row has every
 	 *                         currency and unit any row has, by code
 	 */
-	public static function of(array $vehicles, array $entries, array $trips, array $centres, bool $net): array {
+	public static function of(array $vehicles, array $entries, array $trips, array $centres, bool $net, ?FigureUnits $units = null): array {
+		$units ??= FigureUnits::each();
 		/** @var array<string, array<string, int>> $costs by cost centre ('' for none), then currency */
 		$costs = [];
 		foreach ($entries as $i => $rows) {
@@ -50,11 +52,12 @@ final class CostCentreSums {
 		/** @var array<string, array<string, array{int, int}>> $distance by cost centre, then unit: trips and distance */
 		$distance = [];
 		foreach ($trips as $i => $driven) {
-			$per = $vehicles[$i]->getOdoUnit();
+			$own = $vehicles[$i]->getOdoUnit();
+			$per = $units->counter($own);
 			foreach ($driven as $trip) {
 				$key = (string)$trip->getCostCentreUuid();
 				[$count, $moved] = $distance[$key][$per] ?? [0, 0];
-				$distance[$key][$per] = [$count + 1, $moved + (int)$trip->kilometres()];
+				$distance[$key][$per] = [$count + 1, $moved + $units->distance((int)$trip->travelled(), $own)];
 			}
 		}
 

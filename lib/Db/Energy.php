@@ -12,9 +12,10 @@ use OCP\DB\Types;
 
 /**
  * One fill-up or charging session, one property per column of `fleet_energy`
- * (docs/architecture.md#data-model). `amount` is millilitres or watt-hours per `energy`; money is
- * gross cents, `unitPrice` tenths of a cent per litre or kWh, `vatRate` basis points or null for
- * "not stated". Either counter is optional, and the Reading it writes is its own row.
+ * (docs/architecture.md#data-model). `amount` is thousandths of the vehicle's `volume_unit` for a
+ * liquid, of its `gas_unit` for CNG and watt-hours for electricity; money is gross cents, `unitPrice`
+ * tenths of a cent per one of what `amount` counts thousandths of, `vatRate` basis points or null
+ * for "not stated". Either counter is optional, and the Reading it writes is its own row.
  *
  * @method int getVehicleId()
  * @method void setVehicleId(int $vehicleId)
@@ -45,6 +46,11 @@ use OCP\DB\Types;
  */
 class Energy extends BaseEntity implements \JsonSerializable, CostCentred {
 	use NamesCostCentre;
+
+	/** The energies filled as a liquid, whose `amount` counts thousandths of the vehicle's `volume_unit`. */
+	public const LIQUIDS = ['petrol', 'diesel', 'lpg'];
+	/** The energy filled as a gas, whose `amount` counts thousandths of the vehicle's `gas_unit`. */
+	public const GAS = 'cng';
 
 	protected int $vehicleId = 0;
 	protected int $filledAt = 0;

@@ -28,6 +28,13 @@ describe('the rate table', () => {
 		})
 	})
 
+	it('rates a series in miles per 100 miles', () => {
+		const table = rateTableOf({ ...EUROS_PER_KM, currency: 'USD', per: 'mi' }, ['Jan', 'Feb', 'Mar'], 'en-US')
+
+		expect(table.rows.map(({ label }) => label)).toEqual(['Costs', 'Distance', 'Cost per 100 mi'])
+		expect(table.rows[1].cells[1]).toBe('800 mi')
+	})
+
 	it('compares the vehicles over the whole period, the fleet last', () => {
 		const series = {
 			...EUROS_PER_KM,
@@ -72,9 +79,11 @@ const DIESEL = {
 	amount: 88000,
 	distance: 1600,
 	value: 5.5,
+	unit: 'l_100km',
+	amount_unit: 'l',
 	segments: [
-		{ energy: 'diesel', closes: 'x', filled_at: 1739613600, amount: 40000, distance: 800, per: 'km', value: 5 },
-		{ energy: 'diesel', closes: 'y', filled_at: 1742032800, amount: 48000, distance: 800, per: 'km', value: 6 },
+		{ energy: 'diesel', closes: 'x', filled_at: 1739613600, amount: 40000, distance: 800, per: 'km', value: 5, unit: 'l_100km' },
+		{ energy: 'diesel', closes: 'y', filled_at: 1742032800, amount: 48000, distance: 800, per: 'km', value: 6, unit: 'l_100km' },
 	],
 }
 
@@ -89,8 +98,24 @@ describe('the consumption tables', () => {
 		})
 	})
 
+	it('lists one vehicle\'s segments in the units its line names', () => {
+		/** @type {import('../services/api.js').Consumption} */
+		const segment = { energy: 'petrol', closes: 'x', filled_at: 1739613600, amount: 10000, distance: 300, per: 'mi', value: 30, unit: 'mpg_us' }
+
+		expect(segmentsTableOf({ ...DIESEL, energy: 'petrol', per: 'mi', amount_unit: 'us_gal', segments: [segment] }, 'en-US', 'America/New_York').rows[0].cells)
+			.toEqual(['300 mi', '10 gal', '30.0 mpg'])
+	})
+
+	it('lists CNG in the gas unit its line names', () => {
+		/** @type {import('../services/api.js').Consumption} */
+		const segment = { energy: 'cng', closes: 'x', filled_at: 1739613600, amount: 8250, distance: 300, per: 'mi', value: 2.75, unit: null }
+
+		expect(segmentsTableOf({ ...DIESEL, energy: 'cng', per: 'mi', amount_unit: 'gge', segments: [segment] }, 'en-US', 'America/New_York').rows[0].cells)
+			.toEqual(['300 mi', '8.25 GGE', '2.8 GGE/100 mi'])
+	})
+
 	it('lists each vehicle\'s average per energy', () => {
-		const electric = { ...DIESEL, energy: 'electric', amount: 36000, distance: 200, value: 18, segments: null }
+		const electric = { ...DIESEL, energy: 'electric', amount: 36000, distance: 200, value: 18, unit: null, amount_unit: null, segments: null }
 
 		expect(averagesTableOf([{ ...DIESEL, segments: null }, electric], { a: 'Golf' }, 'en-GB')).toEqual({
 			columns: ['Energy', 'Distance', 'Average'],
@@ -99,6 +124,14 @@ describe('the consumption tables', () => {
 				{ key: 'a:electric', label: 'Golf', cells: ['Electric', '200 km', '18.0 kWh/100 km'] },
 			],
 		})
+	})
+
+	/** A counter of hours has no consumption unit, so the volume per hour is in the line's volume unit. */
+	it('states each vehicle\'s average per hour in the volume unit its line names', () => {
+		/** @type {import('../services/api.js').ConsumptionLine} */
+		const tractor = { ...DIESEL, uuid: 't', per: 'h', amount: 12000, distance: 10, value: 1.2, unit: null, amount_unit: 'us_gal', segments: null }
+
+		expect(averagesTableOf([tractor], { t: 'Tractor' }, 'en-US').rows[0].cells).toEqual(['Diesel', '10 h', '1.2 gal/h'])
 	})
 })
 

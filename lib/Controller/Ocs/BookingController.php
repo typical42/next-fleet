@@ -180,6 +180,7 @@ class BookingController extends OCSController {
 	 * @param int|null $at_off required: the caller's UTC offset in minutes now
 	 * @param int|null $level the tank or battery, a percentage
 	 * @param string|null $notes the state it is in
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetBooking, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_CONFLICT, NextFleetBookingConflict, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the booking is not the caller's to take
 	 * @throws OCSNotFoundException no such vehicle or booking
@@ -187,7 +188,7 @@ class BookingController extends OCSController {
 	 * 200: the booking, `out`
 	 * 400: a field is not what it holds, or the booking is not `booked` or is over
 	 * 409: another booking of the vehicle is `out`, or holds the moment
-	 * 412: another write to the booking raced this one; read it again
+	 * 412: another write to the booking raced this one; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -198,6 +199,7 @@ class BookingController extends OCSController {
 		mixed $at_off = null,
 		mixed $level = null,
 		mixed $notes = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->booked(fn (): DataResponse => new DataResponse(
 			$this->service->checkOut($this->userId(), $uuid, $booking, $this->request->getParams()),
@@ -215,13 +217,14 @@ class BookingController extends OCSController {
 	 * @param int|null $at_off required: the caller's UTC offset in minutes now
 	 * @param int|null $level the tank or battery, a percentage
 	 * @param string|null $notes the state it is in
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetBooking, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the booking is not the caller's to give back
 	 * @throws OCSNotFoundException no such vehicle or booking
 	 *
 	 * 200: the booking, back, with its `trip_draft`
 	 * 400: a field is not what it holds, or the car is not out
-	 * 412: another write to the booking raced this one; read it again
+	 * 412: another write to the booking raced this one; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -232,6 +235,7 @@ class BookingController extends OCSController {
 		mixed $at_off = null,
 		mixed $level = null,
 		mixed $notes = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => new DataResponse(
 			$this->service->checkIn($this->userId(), $uuid, $booking, $this->request->getParams()),

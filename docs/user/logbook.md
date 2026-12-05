@@ -18,6 +18,9 @@ It accepts an electronic logbook only if no entry changes without a record.
 - The printed logbook lists each void and each late change.
   The logbook prints the partner as the trip text, and no cost centre.
   So a change to the [partner list](partners.md#partners) or to the cost centre of a trip is not a late change.
+- The numbers of the trips do not convert to a different unit.
+  You can only change the name of the unit ([Change the units of a vehicle](vehicles.md#change-the-units-of-a-vehicle)).
+  The printed logbook shows that change as a dated line, not as a late change.
 
 The necessary fields depend on the category of the trip:
 
@@ -54,11 +57,23 @@ A trip that started while the mode was on keeps its audit trail.
 
 A German vehicle gets a German **Fahrtenbuch**.
 Other vehicles get a plain logbook in your language.
+The logbook shows the odometer and the distances in the unit of the vehicle.
+
+If a German vehicle counts miles, the Fahrtenbuch shows the miles as you recorded them.
+Each trip also shows its kilometres, rounded to a whole kilometre.
+A note under the table gives the factor: 1 mile is 1.609344 kilometres.
+
+If the owner converted the odometer of a German vehicle to a different unit, the trips recorded before the conversion show converted numbers.
+The Fahrtenbuch of each year with such trips shows the date and time of the conversion.
+The note under the table says that these numbers were converted and not read.
+The mileage claim shows the same line and note.
 
 ## Print the mileage claim
 
 The mileage claim lists the business trips that you recorded on one vehicle in one year, with the flat rate per kilometre.
-It exists for German vehicles that count kilometres.
+It exists for German vehicles that count kilometres or miles.
+If the vehicle counts miles, the claim shows the miles of each trip and its kilometres.
+The amount uses the kilometres.
 If the owner keeps the costs from you, you get no mileage claim ([Access](access.md#keep-the-costs-from-drivers-and-viewers)).
 
 1. In **Reports**, select the **Vehicle** and the **Year**.

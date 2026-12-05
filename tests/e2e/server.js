@@ -6,7 +6,8 @@
 import { request } from 'node:http'
 
 /**
- * What only the server side can do: run the reminder job at a moved clock. Through the Docker
+ * What only the server side can do: run the reminder job at a moved clock, and date a vehicle's
+ * creation back. Through the Docker
  * Engine API on its socket rather than the docker CLI, because `npm run test:e2e:docker` runs
  * inside Playwright's image, which has the socket mounted and no CLI.
  */
@@ -89,4 +90,16 @@ async function exec(project, command) {
  */
 export function runJobAt(project, at) {
 	return exec(project, ['php', 'custom_apps/nextfleet/tests/e2e/job.php', at.toISOString()])
+}
+
+/**
+ * Dates a vehicle's creation back (tests/e2e/age.php).
+ *
+ * @param {string} project - `testInfo.project.name`
+ * @param {string} uuid - the vehicle's
+ * @param {Date} at - when it shall have been created
+ * @return {Promise<string>} what it printed
+ */
+export function createdAt(project, uuid, at) {
+	return exec(project, ['php', 'custom_apps/nextfleet/tests/e2e/age.php', uuid, String(Math.floor(at.getTime() / 1000))])
 }

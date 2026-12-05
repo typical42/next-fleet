@@ -50,15 +50,37 @@ class JurisdictionsTest extends TestCase {
 		}
 	}
 
-	public function testTheRegistrationListHoldsBothProfilesAndTheDefaultIsOneOfThem(): void {
+	public function testTheRegistrationListHoldsBothProfilesAndTheFallbackIsOneOfThem(): void {
 		$keys = array_map(
 			static fn (IJurisdiction $profile): string => $profile->key(),
 			$this->jurisdictions()->all(),
 		);
 
 		$this->assertSame(['de', 'generic'], $keys);
-		$this->assertContains(Jurisdictions::DEFAULT, $keys);
 		$this->assertContains(Jurisdictions::FALLBACK, $keys);
+	}
+
+	/** A country's key is its region code in lower case, so a region with a profile finds it. */
+	public function testARegionWithAProfileTakesIt(): void {
+		$this->assertSame('de', $this->jurisdictions()->ofRegion('DE'));
+	}
+
+	/** No country is guessed: a region without a profile, or no region, is generic. */
+	public function testAnyOtherRegionIsGeneric(): void {
+		$this->assertSame('generic', $this->jurisdictions()->ofRegion('US'));
+		$this->assertSame('generic', $this->jurisdictions()->ofRegion('AT'));
+		$this->assertSame('generic', $this->jurisdictions()->ofRegion(null));
+	}
+
+	/**
+	 * A locale without a region names only a language. German counts as Germany; English names no
+	 * country, and above all not the United States.
+	 */
+	public function testOnlyALanguageTheListNamesGivesARegion(): void {
+		$this->assertSame('DE', $this->jurisdictions()->regionOfLanguage('de'));
+		$this->assertNull($this->jurisdictions()->regionOfLanguage('en'));
+		$this->assertNull($this->jurisdictions()->regionOfLanguage('fr'));
+		$this->assertNull($this->jurisdictions()->regionOfLanguage(''));
 	}
 
 	/**
@@ -72,12 +94,11 @@ class JurisdictionsTest extends TestCase {
 		}
 	}
 
-	/** What a new vehicle takes when the create sheet does not ask (docs/ui.md). */
-	public function testGermanyStatesEurosAndKilometres(): void {
+	/** The currency a new vehicle under it takes, before the region's (`UnitDefaults::currency()`). */
+	public function testGermanyStatesEuros(): void {
 		$de = $this->jurisdictions()->get('de');
 
 		$this->assertSame('EUR', $de->currency());
-		$this->assertSame('km', $de->odoUnit());
 		$this->assertNotSame('', $de->displayName());
 	}
 
@@ -89,7 +110,6 @@ class JurisdictionsTest extends TestCase {
 		$generic = $this->jurisdictions()->get('generic');
 
 		$this->assertNull($generic->currency());
-		$this->assertSame('km', $generic->odoUnit());
 		$this->assertNotSame('', $generic->displayName());
 	}
 }

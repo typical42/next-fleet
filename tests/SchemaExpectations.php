@@ -187,6 +187,11 @@ trait SchemaExpectations {
 			// Null until the first reading; a cache, recomputed, never incremented.
 			'odo_value' => 'bigint, null',
 			'odo_unit' => 'string(8), not null',
+			// What a liquid fill-up's amount and the tank count in. Defaulted, so the vehicles
+			// already there keep counting litres without a backfill.
+			'volume_unit' => "string(8), not null, default 'l'",
+			'gas_unit' => "string(8), not null, default 'kg'",
+			'consumption_unit' => "string(8), not null, default 'l_100km'",
 			'purchase_price' => 'bigint, null',
 			'residual_est' => 'bigint, null',
 			'currency' => 'string(3), null',

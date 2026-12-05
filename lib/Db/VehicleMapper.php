@@ -128,6 +128,32 @@ class VehicleMapper extends BaseMapper {
 	}
 
 	/**
+	 * hold(), then the vehicle's units and tank read again onto `$vehicle`: the copy read before
+	 * the hold misses a unit change that committed in between, and a value written in its units
+	 * would mean another (docs/architecture.md#the-unit-change).
+	 *
+	 * @throws DoesNotExistException
+	 * @throws \OCP\DB\Exception
+	 */
+	public function holdUnits(Vehicle $vehicle): void {
+		$this->hold((int)$vehicle->getId());
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('odo_unit', 'volume_unit', 'gas_unit', 'tank_ml')
+			->from($this->tableName)
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), IQueryBuilder::PARAM_INT)));
+		$result = $qb->executeQuery();
+		$row = $result->fetch();
+		$result->closeCursor();
+		if (!is_array($row)) {
+			throw new DoesNotExistException('vehicle ' . (string)$vehicle->getId());
+		}
+		$vehicle->setOdoUnit((string)$row['odo_unit']);
+		$vehicle->setVolumeUnit((string)$row['volume_unit']);
+		$vehicle->setGasUnit((string)$row['gas_unit']);
+		$vehicle->setTankMl($row['tank_ml'] === null ? null : (int)$row['tank_ml']);
+	}
+
+	/**
 	 * Who owns the vehicle as the database has it now: under the vehicle's hold, a transfer has
 	 * either committed or not begun (TransferService holds it too).
 	 *

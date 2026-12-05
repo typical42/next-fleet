@@ -61,10 +61,7 @@ class RateProviderTest extends TestCase {
 		$this->assertSame(['insurance', 'tax', 'fine'], (new De\RateProvider())->vatFreeCategories());
 	}
 
-	/**
-	 * Grams of CO₂ per litre burnt, tank to wheel. CNG is sold by the kilogram and entered here in
-	 * litres of nobody knows what pressure, so it has no factor rather than a wrong one.
-	 */
+	/** Grams of CO₂ per litre burnt, or per kilogram of CNG, tank to wheel. */
 	public function testFuelsBurnAtTheirEmissionFactor(): void {
 		$rates = new De\RateProvider();
 		$day = new \DateTimeImmutable('2025-03-01T12:00:00+01:00');
@@ -72,7 +69,8 @@ class RateProviderTest extends TestCase {
 		$this->assertSame(2280, $rates->emissionFactorAt('petrol', $day));
 		$this->assertSame(2650, $rates->emissionFactorAt('diesel', $day));
 		$this->assertSame(1640, $rates->emissionFactorAt('lpg', $day));
-		$this->assertNull($rates->emissionFactorAt('cng', $day));
+		$this->assertSame(2620, $rates->emissionFactorAt('cng', $day));
+		$this->assertSame(2620, $rates->emissionFactorAt('cng', new \DateTimeImmutable('1990-01-01T12:00:00+01:00')));
 		$this->assertNull($rates->emissionFactorAt('electric', $day), 'electricity is the grid factor');
 	}
 

@@ -16,11 +16,15 @@ service and inspection dates, a trip log, and who has the car when.
 
 - **Odometer that adds up.** Readings are kept as history, not as a running total. Enter a distance
   and NextFleet derives the reading; enter what the dashboard actually says and that wins.
-- **Costs and consumption** in cents, millilitres and watt-hours — never rounded floats. The vehicle
-  page shows the cost per 100 km and the total cost of ownership.
-- **Statistics** for all your vehicles or one, over a year, all time or the days you choose: the
-  costs by category, the cost per 100 km over time, the consumption, a CO₂ estimate, and the
-  distance by trip type and by driver. Trips, fill-ups, maintenance and expenses export as CSV.
+- **Your units.** Each vehicle keeps its values as you read them: kilometres or miles, litres or US
+  or UK gallons, and the consumption in l/100 km, km/l or mpg. A new vehicle takes them from your
+  Nextcloud locale.
+- **Costs and consumption** in whole numbers — never rounded floats. The vehicle page shows the
+  cost per 100 km or per 100 mi and the total cost of ownership.
+- **Statistics** for all your vehicles or one, over a year, all time or the days you choose, in
+  your units or in each vehicle's: the costs by category, the cost per distance over time, the
+  consumption, a CO₂ estimate, and the distance by trip type and by driver. Trips, fill-ups,
+  maintenance and expenses export as CSV.
 - **Reminders** for HU/AU, service or anything you name, by date or by distance, as notifications,
   a mail digest and a dashboard widget.
 - **Trip log** with the fields a German Fahrtenbuch needs, and the mileage claim for business
@@ -60,11 +64,15 @@ hat.
 - **Kilometerstände, die stimmen.** Ablesungen werden als Verlauf gespeichert, nicht als laufende
   Summe. Wer eine Strecke einträgt, bekommt einen abgeleiteten Stand; ein abgelesener Stand hat
   Vorrang.
-- **Kosten und Verbrauch** ohne Rundungsfehler. Die Fahrzeugseite zeigt die Kosten je 100 km und
-  die Gesamtbetriebskosten.
+- **Ihre Einheiten.** Jedes Fahrzeug behält seine Werte, wie Sie sie ablesen: Kilometer oder
+  Meilen, Liter oder US- oder britische Gallonen, den Verbrauch in l/100 km, km/l oder mpg. Ein
+  neues Fahrzeug übernimmt sie aus Ihrem Gebietsschema in Nextcloud.
+- **Kosten und Verbrauch** ohne Rundungsfehler. Die Fahrzeugseite zeigt die Kosten je 100 km oder
+  je 100 Meilen und die Gesamtbetriebskosten.
 - **Statistik** für alle Ihre Fahrzeuge oder eines, über ein Jahr, die ganze Zeit oder Tage Ihrer
-  Wahl: die Kosten nach Kategorie, die Kosten je 100 km im Verlauf, den Verbrauch, eine
-  CO₂-Schätzung und die Strecke nach Fahrtart und nach Fahrer. Fahrten, Tankvorgänge, Wartung und
+  Wahl, in Ihren Einheiten oder in denen jedes Fahrzeugs: die Kosten nach Kategorie, die Kosten je
+  Strecke im Verlauf, den Verbrauch, eine CO₂-Schätzung und die Strecke nach Fahrtart und nach
+  Fahrer. Fahrten, Tankvorgänge, Wartung und
   Ausgaben lassen sich als CSV exportieren.
 - **Erinnerungen** an HU/AU, Wartung oder was Sie selbst benennen, nach Datum oder nach Strecke,
   als Benachrichtigung, Mail-Zusammenfassung und Dashboard-Widget.
@@ -103,7 +111,7 @@ dass das Ergebnis von einem Finanzamt, einer Prüferin oder einem Gericht anerka
 und Sätze stammen aus öffentlichen Quellen, können falsch sein und veralten. Fragen Sie Ihre eigene
 Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
   ]]></description>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Johannes Kolb</author>
   <namespace>NextFleet</namespace>
@@ -153,6 +161,7 @@ Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
     <command>OCA\NextFleet\Command\RemindersCommand</command>
     <command>OCA\NextFleet\Command\MailTestCommand</command>
     <command>OCA\NextFleet\Command\RestoreCommand</command>
+    <command>OCA\NextFleet\Command\UnitsCommand</command>
   </commands>
   <settings>
     <personal>OCA\NextFleet\Settings\Personal</personal>

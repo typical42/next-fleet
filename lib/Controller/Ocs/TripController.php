@@ -64,6 +64,7 @@ class TripController extends OCSController {
 	 * @param string|null $booking_uuid the booking it was driven on
 	 * @param string|null $client_uuid a uuid of the client's for the new row: a retry under it answers that row
 	 * @param string|null $cost_centre_uuid a cost centre of the vehicle owner's; left out, the vehicle's default; null for none
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_CREATED, NextFleetTrip, array{}>|DataResponse<Http::STATUS_OK, NextFleetTrip, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_CONFLICT, NextFleetBookingConflict, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not log on this vehicle, or the booking is not theirs
 	 * @throws OCSNotFoundException no such vehicle or booking
@@ -72,7 +73,7 @@ class TripController extends OCSController {
 	 * 200: the trip an earlier create under the same `client_uuid` wrote
 	 * 400: a field is not what it holds; the message names it
 	 * 409: the booking is not back yet, or has its trip
-	 * 412: a row the trip follows changed meanwhile; send it again
+	 * 412: a row the trip follows changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -93,6 +94,7 @@ class TripController extends OCSController {
 		mixed $booking_uuid = null,
 		mixed $client_uuid = null,
 		mixed $cost_centre_uuid = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->booked(fn (): DataResponse => $this->created(
 			fn (): array => $this->service->record($this->userId(), $uuid, $this->request->getParams())->jsonSerialize(),
@@ -142,13 +144,14 @@ class TripController extends OCSController {
 	 * @param string|null $partner whom it was driven for
 	 * @param string|null $category required: business, private or commute
 	 * @param string|null $cost_centre_uuid a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetTrip, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not edit this trip
 	 * @throws OCSNotFoundException no such vehicle or trip
 	 *
 	 * 200: the trip as edited, with its new `updated_at`; a save that changed nothing writes nothing and keeps it
 	 * 400: a field is not what it holds; the message names it
-	 * 412: the trip changed since `updated_at`; read it again
+	 * 412: the trip changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -169,6 +172,7 @@ class TripController extends OCSController {
 		mixed $partner = null,
 		mixed $category = null,
 		mixed $cost_centre_uuid = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => new DataResponse(
 			$this->service->update($this->userId(), $uuid, $trip, $this->token(), $this->request->getParams())->jsonSerialize(),

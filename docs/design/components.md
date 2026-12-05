@@ -181,6 +181,33 @@ flowchart TB
     Emission & Preferences & Completeness --> Jurisdictions
 ```
 
+#### Units
+
+`UnitDefaults` gives a new vehicle and a reader their units, `UnitChange` changes a vehicle's ([values](../architecture.md#values), [the unit change](../architecture.md#the-unit-change)).
+`Units`, the one table of factors, is a static helper that every figure and conversion calls; `RegionUnits` is generated from CLDR.
+
+```mermaid
+flowchart LR
+    Change["UnitChange"]
+    Defaults["UnitDefaults"]
+    Region["RegionUnits"]
+    Vehicle["VehicleService"]
+    Preferences["PreferencesService"]
+    Statistics["StatisticsService"]
+    Partner["PartnerService"]
+    Odometer["OdometerService"]
+    Periods["LogbookPeriods"]
+    Jurisdictions["Jurisdictions"]
+    Change --> Vehicle
+    Change -->|"settleMain()"| Odometer
+    Change -->|a kept logbook| Periods
+    Vehicle -->|a new vehicle's units and country| Defaults
+    Preferences -->|the defaults on the settings page| Defaults
+    Statistics & Partner -->|the reader's units| Defaults
+    Defaults --> Jurisdictions
+    Defaults -.->|"of(region)"| Region
+```
+
 #### Reminders and notices
 
 `ReminderEngine` is pure: it computes a state and stores nothing.
@@ -319,7 +346,9 @@ flowchart LR
     ImportSheet["ImportSheet"]
     Leave["LeaveVehicle"]
     Inspection["InspectionSticker"]
-    VehicleView --> Sticker & Kpi & Due & Bookings & Documents & Timeline & Entry & ImportSheet & Leave
+    UnitHint["UnitHint"]
+    UnitSheet["UnitSheet"]
+    VehicleView --> Sticker & Kpi & Due & Bookings & Documents & Timeline & Entry & ImportSheet & Leave & UnitHint & UnitSheet
     Kpi --> Tile
     Due --> ReminderSheet & Inspection
     Bookings --> BookingSheet & Handover

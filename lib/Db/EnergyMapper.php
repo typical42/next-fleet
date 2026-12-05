@@ -42,6 +42,66 @@ class EnergyMapper extends BaseMapper {
 		return $this->findEntities($qb);
 	}
 
+	/**
+	 * Whether one vehicle has a fill-up of a liquid (Energy::LIQUIDS), deleted ones included.
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function hasLiquid(int $vehicleId): bool {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+			->andWhere(InList::in($qb, 'energy', Energy::LIQUIDS, IQueryBuilder::PARAM_STR_ARRAY))
+			->setMaxResults(1);
+		$result = $qb->executeQuery();
+		try {
+			return $result->fetchOne() !== false;
+		} finally {
+			$result->closeCursor();
+		}
+	}
+
+	/**
+	 * Whether one vehicle has a fill-up of CNG, deleted ones included.
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function hasGas(int $vehicleId): bool {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('energy', $qb->createNamedParameter(Energy::GAS)))
+			->setMaxResults(1);
+		$result = $qb->executeQuery();
+		try {
+			return $result->fetchOne() !== false;
+		} finally {
+			$result->closeCursor();
+		}
+	}
+
+	/** @throws \OCP\DB\Exception */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, ['odo']);
+	}
+
+	/**
+	 * hasLiquid(), hasGas() and hasCounted() for many vehicles: one query each.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array{liquid: array<int, true>, gas: array<int, true>, counted: array<int, true>}
+	 * @throws \OCP\DB\Exception
+	 */
+	public function measuredAmong(array $vehicleIds): array {
+		return [
+			'liquid' => $this->vehiclesWhere($vehicleIds, static fn (IQueryBuilder $qb) => InList::in($qb, 'energy', Energy::LIQUIDS, IQueryBuilder::PARAM_STR_ARRAY)),
+			'gas' => $this->vehiclesWhere($vehicleIds, static fn (IQueryBuilder $qb) => $qb->expr()->eq('energy', $qb->createNamedParameter(Energy::GAS))),
+			'counted' => $this->anySetAmong($vehicleIds, ['odo']),
+		];
+	}
+
 	/** @throws \OCP\DB\Exception */
 	public function hasMoney(int $vehicleId): bool {
 		return $this->anySet($vehicleId, ['unit_price', 'total']);

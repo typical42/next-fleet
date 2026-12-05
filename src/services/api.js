@@ -23,7 +23,10 @@ import { t } from '../utils/l10n.js'
  * @property {string} [model] - what they call it
  * @property {string} [engine] - the drivetrain classification (CONTEXT.md)
  * @property {number|null} [odo_value] - the newest Reading, cached; null until one exists
- * @property {string} [odo_unit] - `km` or `h`, the vehicle's own
+ * @property {string} [odo_unit] - `km`, `mi` or `h`, the vehicle's own
+ * @property {string} [volume_unit] - `l`, `us_gal` or `uk_gal`, what a liquid is filled in
+ * @property {string} [gas_unit] - `kg`, `m3` or `gge`, what CNG is filled in
+ * @property {string} [consumption_unit] - `l_100km`, `km_l`, `mpg_us` or `mpg_uk`, how a liquid's consumption is shown
  * @property {string|null} [second_unit] - `h` when engine hours are counted beside the kilometres
  * @property {number|null} [second_value] - the newest hour Reading, cached; null until one exists
  * @property {string} [lifecycle] - `active`, `laid_up` or `disposed` (CONTEXT.md)
@@ -32,7 +35,7 @@ import { t } from '../utils/l10n.js'
  * @property {string|null} [vin] - the vehicle's identity as its maker stamped it
  * @property {string|null} [first_reg] - the day it was first registered, `YYYY-MM-DD`
  * @property {string[]|null} [energy_types] - the energy it actually accepts (CONTEXT.md)
- * @property {number|null} [tank_ml] - the tank, in millilitres
+ * @property {number|null} [tank_ml] - the tank, in thousandths of `volume_unit`
  * @property {number|null} [battery_wh] - the battery, in watt-hours
  * @property {string|null} [currency] - the code its costs are in; null leaves them unsummed
  * @property {string} [reminder_mail] - how often the reminder digest covers it: `off`, `daily`,
@@ -45,6 +48,7 @@ import { t } from '../utils/l10n.js'
  *   `booking_approval_rule` makes it
  * @property {'default'|'always'|'never'} [booking_approval_rule] - whether it does as the owner's
  *   default says, always or never; the owner's to change
+ * @property {number} [created_at] - when it was created, seconds
  * @property {string[]} [may] - what the session may do on it: `view`, `log`, `edit`, `delete`,
  *   `own`, `costs`, `take_now` (CONTEXT.md, Vehicle Access), and `book` - `log` on a car in service; the
  *   server's answer, never a field a client sends
@@ -60,6 +64,8 @@ import { t } from '../utils/l10n.js'
  * @property {string|null} [cost_centre_uuid] - the cost centre a new entry takes; null for none
  * @property {boolean} [uses_cost_centres] - whether the owner uses cost centres, so the sheets ask
  *   for one; the server's answer
+ * @property {{odo_unit: boolean, volume_unit: boolean, gas_unit: boolean}} [units_frozen] - the
+ *   units the edit refuses, because values are recorded in them
  */
 
 /**
@@ -102,13 +108,13 @@ import { t } from '../utils/l10n.js'
  */
 
 /**
- * One fill-up or charging session (docs/architecture.md#data-model): `amount` in millilitres or
- * watt-hours by `energy`, money in gross cents.
+ * One fill-up or charging session (docs/architecture.md#data-model): `amount` in thousandths of
+ * its unit by `energy` (amountUnit() in format.js), money in gross cents.
  *
  * @typedef {object} Energy
  * @property {string} uuid - identity
  * @property {string} energy - petrol, diesel, lpg, cng or electric
- * @property {number} amount - millilitres or watt-hours
+ * @property {number} amount - thousandths of its unit (amountUnit() in format.js)
  * @property {number|null} total - what it cost, cents
  * @property {boolean} full_tank - filled to the brim
  * @property {boolean} missed_previous - a fill-up before it was not recorded
@@ -178,10 +184,11 @@ import { t } from '../utils/l10n.js'
  * @property {string} energy - the energy both ends were filled with
  * @property {string} closes - the uuid of the fill-up that closes it
  * @property {number} filled_at - when that fill-up was, seconds
- * @property {number} amount - millilitres or watt-hours that went in after the opening fill-up
+ * @property {number} amount - thousandths of its unit that went in after the opening fill-up
  * @property {number} distance - how far the counter moved, in its unit
- * @property {'km'|'h'} per - the counter's unit
- * @property {number} value - litres or kWh per 100 km, or per hour
+ * @property {'km'|'mi'|'h'} per - the counter's unit
+ * @property {number} value - in `unit`, or where it is null the amount's unit per 100 of `per`, or per hour
+ * @property {string|null} unit - the vehicle's `consumption_unit` for a liquid on a distance counter
  */
 
 /**
@@ -190,10 +197,11 @@ import { t } from '../utils/l10n.js'
  *
  * @typedef {object} PeriodConsumption
  * @property {string} energy - the energy
- * @property {number} amount - millilitres or watt-hours
+ * @property {number} amount - thousandths of its unit (amountUnit() in format.js)
  * @property {number} distance - in the measuring counter's unit
- * @property {'km'|'h'} per - the measuring counter's unit
- * @property {number} value - litres or kWh per 100 km, or per hour
+ * @property {'km'|'mi'|'h'} per - the measuring counter's unit
+ * @property {number} value - as a Consumption's
+ * @property {string|null} unit - as a Consumption's
  */
 
 /**
@@ -204,7 +212,7 @@ import { t } from '../utils/l10n.js'
  * @typedef {object} Cost
  * @property {string|null} currency - null when the vehicle has none
  * @property {boolean} net - whether rows count net of their VAT rate
- * @property {'km'|'h'} per - the main counter's unit
+ * @property {'km'|'mi'|'h'} per - the main counter's unit
  * @property {number|null} distance - how far the main counter moved in the period
  * @property {number|null} hours - how far the second counter moved in it; null without one
  * @property {number|null} total - every cost in the period
@@ -232,7 +240,7 @@ import { t } from '../utils/l10n.js'
  * @property {string[]} measured - the energies that ever closed a segment, in any period
  * @property {string[]|null} measured_per_hour - the same against the engine hours; null on a vehicle
  *   that counts none
- * @property {{amount: number, distance: number, per: 'km'|'h', value: number}|null} wall_side - the
+ * @property {{amount: number, distance: number, per: 'km'|'mi'|'h', value: number}|null} wall_side - the
  *   rolling electric figure, counted at the charger
  * @property {Cost} cost - what it cost
  * @property {number|null} hours - how far the second counter moved; null on a vehicle without one
@@ -272,7 +280,7 @@ import { t } from '../utils/l10n.js'
 /**
  * @typedef {object} PerDistance
  * @property {string} currency - what every sum in it is in
- * @property {'km'|'h'} per - the unit the counters count
+ * @property {'km'|'mi'|'h'} per - the unit the counters count
  * @property {DistanceCost[]} buckets - one per bucket, in order
  * @property {DistanceCost} range - the whole range's
  * @property {{uuid: string, range: DistanceCost}[]} vehicles - each vehicle's whole range
@@ -284,10 +292,12 @@ import { t } from '../utils/l10n.js'
  * @typedef {object} ConsumptionLine
  * @property {string} uuid - the vehicle's
  * @property {string} energy - which energy
- * @property {'km'|'h'} per - the counter's unit
- * @property {number} amount - millilitres or watt-hours, summed
+ * @property {'km'|'mi'|'h'} per - the counter's unit
+ * @property {number} amount - thousandths of the amount's unit (amountUnit() in format.js), summed
  * @property {number} distance - the segments' distances, summed
- * @property {number} value - litres or kWh per 100 km, or per hour, the amount over the distance
+ * @property {number} value - the amount over the distance, as a Consumption's
+ * @property {string|null} unit - as a Consumption's
+ * @property {string|null} amount_unit - what `amount` and its segments' count thousandths of; null for watt-hours
  * @property {Consumption[]|null} segments - oldest first; null when every vehicle is read
  */
 
@@ -303,7 +313,7 @@ import { t } from '../utils/l10n.js'
 
 /**
  * @typedef {object} DistanceSeries
- * @property {'km'|'h'} per - the unit the counters count
+ * @property {'km'|'mi'|'h'} per - the unit the counters count
  * @property {TripDistance[]} buckets - one per bucket, in order
  * @property {TripDistance} range - the whole range's
  */
@@ -321,7 +331,7 @@ import { t } from '../utils/l10n.js'
 
 /**
  * @typedef {object} DriverSeries
- * @property {'km'|'h'} per - the unit the counters count
+ * @property {'km'|'mi'|'h'} per - the unit the counters count
  * @property {Driver[]} drivers - by name
  */
 
@@ -357,7 +367,7 @@ import { t } from '../utils/l10n.js'
  * @property {string|null} code - the record's
  * @property {string|null} name - the record's; null for none
  * @property {{currency: string, total: number}[]} costs - cents, by currency
- * @property {{per: 'km'|'h', trips: number, distance: number}[]} distance - by unit
+ * @property {{per: 'km'|'mi'|'h', trips: number, distance: number}[]} distance - by unit
  */
 
 /**
@@ -521,6 +531,14 @@ import { t } from '../utils/l10n.js'
  * @property {number} [level] - the tank or battery, percent
  * @property {string} [notes] - anything worth telling the next driver or the owner
  * @property {number} at_off - the UTC offset now, minutes
+ * @property {ShownUnits} [units] - the counter unit the sheet showed
+ */
+
+/**
+ * The vehicle's units as a sheet showed them, only those its numbers count in
+ * (docs/api.md#units-the-sheet-showed).
+ *
+ * @typedef {{odo_unit?: string, volume_unit?: string, gas_unit?: string}} ShownUnits
  */
 
 /**
@@ -543,15 +561,18 @@ import { t } from '../utils/l10n.js'
  * The options travel with the values because a dropdown needs both.
  *
  * @typedef {object} Settings
- * @property {{ jurisdiction: string, dismissed_hints: string[], dismissed_logbook_hints: string[], reclaim_vat: boolean, kpi_period: string, grid_factor: number|null, inbox_folder: number|null, booking_approval?: boolean, cost_centres?: boolean }} preferences -
- *   this user's own choices: the country new vehicles are kept under, the vehicles whose "complete
- *   this vehicle" hint they have answered, whether cost figures are net of VAT, the period the
+ * @property {{ jurisdiction: string, odo_unit: string, volume_unit: string, gas_unit: string, consumption_unit: string, dismissed_hints: string[], dismissed_logbook_hints: string[], dismissed_unit_hints?: string[], reclaim_vat: boolean, kpi_period: string, figure_units: string, grid_factor: number|null, inbox_folder: number|null, booking_approval?: boolean, cost_centres?: boolean }} preferences -
+ *   this user's own choices: the country and the four units new vehicles take, stored or from
+ *   the region of their locale, the vehicles whose "complete
+ *   this vehicle" hint, Logbook Mode question and unit question they have answered, whether cost figures are net of VAT, the period the
  *   vehicle header shows, their electricity's grams of CO₂ per kWh (null for the country's),
  *   the file id of their inbox folder (null for none; kept even once the folder is gone), and
  *   whether bookings wait for an answer on their vehicles that follow this default, and whether
  *   they use cost centres and budgets although they share no vehicle
  * @property {boolean} [owns_shared] - whether they own a vehicle somebody else uses or used, the
  *   vehicles that default is for
+ * @property {number|null} [units_since] - when vehicles began to name their units, seconds: one
+ *   created earlier took kilometres and litres, whatever its owner measured in
  * @property {{ key: string, name: string, logbook_export: boolean, mileage_claim: boolean, logbook_rules: boolean, grid_factor: {grams: number, year: number, source: string}|null }[]} jurisdictions -
  *   the registered countries, English, whether each prints a logbook and a mileage claim, and its grid average
  */
@@ -583,7 +604,7 @@ import { t } from '../utils/l10n.js'
  * @property {number} file_id - the file in the person's own Files
  * @property {string} importer - `lubelogger` or `spritmonitor`
  * @property {string} record_type - one of the importer's
- * @property {{distance: string, volume: string}} units - what the file does not say
+ * @property {{distance: string, volume: string, gas?: string}} units - what the file does not say, which each value converts from to the vehicle's units
  * @property {string} tz - an IANA zone
  * @property {string} [date_order] - `dmy` or `mdy`
  * @property {string} [energy] - one of the vehicle's energy types
@@ -597,7 +618,7 @@ import { t } from '../utils/l10n.js'
  * @typedef {object} ImportProposal
  * @property {number} row - the spreadsheet row; the header is 1
  * @property {string} kind - `energy`, `maintenance`, `expense` or `odometer`
- * @property {Record<string, unknown>} fields - the entry's fields in canonical units; empty when unreadable
+ * @property {Record<string, unknown>} fields - the entry's fields in the vehicle's units; empty when unreadable
  * @property {'duplicate'|'unreadable'|null} outcome - what becomes of it
  * @property {string|null} reason - why it is not new
  * @property {string|null} column - the header blamed
@@ -634,6 +655,13 @@ import { t } from '../utils/l10n.js'
  * sheet answers it differently: the values are fine, the version is not.
  */
 export class ConflictError extends Error {}
+
+/**
+ * The vehicle's units changed since the sheet read it, so every number on it may mean something
+ * else (docs/api.md#units-the-sheet-showed). Not a ConflictError: here the values are in doubt,
+ * and the same values sent again would be wrong.
+ */
+export class UnitsChangedError extends Error {}
 
 /**
  * Something the request named is not there for this user. Its own class because the server's
@@ -695,10 +723,12 @@ export class RefusedError extends Error {
 	/**
 	 * @param {string} message - the server's words
 	 * @param {string} reason - the reason word
+	 * @param {'entry'|'edit'|'vehicle'|null} [ended] - with `not_undoable`, what came after the unit change
 	 */
-	constructor(message, reason) {
+	constructor(message, reason, ended = null) {
 		super(message)
 		this.reason = reason
+		this.ended = ended
 	}
 
 }
@@ -1349,10 +1379,11 @@ export async function readKpis(uuid, { from, to, net }) {
  * @param {string} [asked.to] - the day after the last
  * @param {string} asked.tz - the reader's IANA zone
  * @param {boolean} asked.net - whether the person reclaims VAT
+ * @param {'mine'|'vehicle'} asked.units - the reader's default units, or each vehicle's own
  * @return {Promise<Statistics>} the range
  */
-export async function readStatistics({ vehicle, from, to, tz, net }) {
-	return request('GET', `/api/statistics${queryOf({ vehicle, from, to, tz, net: String(net) })}`)
+export async function readStatistics({ vehicle, from, to, tz, net, units }) {
+	return request('GET', `/api/statistics${queryOf({ vehicle, from, to, tz, net: String(net), units })}`)
 }
 
 /**
@@ -1447,9 +1478,9 @@ export function csvUrl(uuid, year, table) {
 /**
  * @typedef {object} PartnerTrips
  * @property {Partner} partner - the record
- * @property {{vehicle_uuid: string, distance: number|null, trip: Trip}[]} trips - its live trips on the owner's vehicles, by the time
- *   they set off, each with its distance as the sum counts it
- * @property {{per: 'km'|'h', trips: number, distance: number}[]} distance - their sum per counter unit
+ * @property {{vehicle_uuid: string, distance: number|null, per: 'km'|'mi'|'h', trip: Trip}[]} trips - its live trips on the owner's vehicles, by the time
+ *   they set off, each with its distance as the sum counts it, in `per`
+ * @property {{per: 'km'|'mi'|'h', trips: number, distance: number}[]} distance - their sum per counter unit
  */
 
 /**
@@ -1505,10 +1536,11 @@ export async function deletePartner(partner) {
  *
  * @param {string} uuid - the record
  * @param {Days} days - the period
+ * @param {'mine'|'vehicle'} units - the reader's default units, or each vehicle's own
  * @return {Promise<PartnerTrips>} the trips and their distance
  */
-export async function readPartnerTrips(uuid, days) {
-	return request('GET', `/api/partners/${uuid}/trips${queryOf(days)}`)
+export async function readPartnerTrips(uuid, days, units) {
+	return request('GET', `/api/partners/${uuid}/trips${queryOf({ ...days, units })}`)
 }
 
 /**
@@ -1516,10 +1548,11 @@ export async function readPartnerTrips(uuid, days) {
  *
  * @param {string} uuid - the record
  * @param {Days} days - the period
+ * @param {'mine'|'vehicle'} units - as for readPartnerTrips()
  * @return {string} the file's address
  */
-export function partnerCsvUrl(uuid, days) {
-	return generateUrl(`/apps/nextfleet/partners/${uuid}/csv${queryOf(days)}`)
+export function partnerCsvUrl(uuid, days, units) {
+	return generateUrl(`/apps/nextfleet/partners/${uuid}/csv${queryOf({ ...days, units })}`)
 }
 
 /**
@@ -1750,6 +1783,76 @@ export async function undoImport(uuid, created) {
 }
 
 /**
+ * What a unit change asks for: each unit it changes, and those whose numbers convert. Every other
+ * changed unit is relabelled, its numbers kept.
+ *
+ * @typedef {object} UnitsAsked
+ * @property {string} [odo_unit] - the counter unit
+ * @property {string} [volume_unit] - the volume unit
+ * @property {string} [gas_unit] - the gas unit
+ * @property {string[]} convert - the unit columns whose values convert
+ */
+
+/**
+ * What a unit change would do (docs/architecture.md#the-unit-change). A value is an integer in
+ * the unit, or thousandth of it, its column keeps.
+ *
+ * @typedef {object} UnitPreview
+ * @property {Record<string, {from: string, to: string, convert: boolean}>} units - each unit that changes
+ * @property {{before: number, after: number}|null} reading - the newest live Reading
+ * @property {{energy: string, before: {odo: number|null, amount: number, unit_price: number|null}, after: {odo: number|null, amount: number, unit_price: number|null}}|null} fill_up - the newest live fill-up
+ * @property {{before: number, after: number}|null} tank_ml - the tank
+ * @property {number} values - how many stored values change
+ * @property {{uuid: string, started_at: number, started_at_off: number, distance: number, counted: number}[]} unfit -
+ *   the trips with a distance and no counter pair whose converted distance no longer matches the
+ *   converted counter; `counted` is what the counter gives
+ */
+
+/**
+ * What changing a vehicle's units would do. Written nowhere.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {UnitsAsked} asked - the units and what converts
+ * @return {Promise<UnitPreview>} the preview
+ * @throws {RefusedError} `logbook_kept` when a logbook keeps the numbers
+ */
+export async function previewUnits(uuid, asked) {
+	const query = new URLSearchParams()
+	for (const column of /** @type {('odo_unit'|'volume_unit'|'gas_unit')[]} */ (['odo_unit', 'volume_unit', 'gas_unit'])) {
+		const unit = asked[column]
+		if (unit) {
+			query.set(column, unit)
+		}
+	}
+	query.set('convert', asked.convert.join(','))
+
+	return request('GET', `/api/vehicles/${uuid}/units/preview?${query}`)
+}
+
+/**
+ * Change a vehicle's units, all its rows in one go. Only the owner.
+ *
+ * @param {Vehicle} vehicle - the vehicle as read, carrying its token
+ * @param {UnitsAsked} asked - the units and what converts
+ * @return {Promise<Vehicle>} the vehicle in its new units
+ * @throws {ConflictError} when the vehicle or one of its rows moved on since it was read
+ */
+export async function changeUnits(vehicle, asked) {
+	return request('POST', `/api/vehicles/${vehicle.uuid}/units`, { ...asked, updated_at: vehicle.updated_at })
+}
+
+/**
+ * Take back the vehicle's newest unit change, until a value in one of its units changes.
+ *
+ * @param {Vehicle} vehicle - the vehicle as read, carrying its token
+ * @return {Promise<Vehicle>} the vehicle in its former units
+ * @throws {RefusedError} `not_undoable` once such a value changed, `ended` naming how
+ */
+export async function undoUnits(vehicle) {
+	return request('POST', `/api/vehicles/${vehicle.uuid}/units/undo`, { updated_at: vehicle.updated_at })
+}
+
+/**
  * One vehicle's bookings from a week ago on, by start: the coming ones and the last week's.
  *
  * @param {string} uuid - the vehicle
@@ -1974,7 +2077,7 @@ function refusal(response, answer) {
 	// Nextcloud answers its own failed CSRF check with 412 as well, so the conflict is the one
 	// the body claims, not the one the status suggests.
 	if (response.status === 412 && answer?.conflict === true) {
-		return new ConflictError(answer.message)
+		return answer.reason === 'units_changed' ? new UnitsChangedError(answer.message) : new ConflictError(answer.message)
 	}
 	if (response.status === 404) {
 		return new NotFoundError(answer?.message ?? 'Not found')
@@ -1992,7 +2095,7 @@ function refusal(response, answer) {
 		return new LockedError(answer?.message ?? 'Locked')
 	}
 	if (response.status === 400 && typeof answer?.reason === 'string') {
-		return new RefusedError(answer.message, answer.reason)
+		return new RefusedError(answer.message, answer.reason, answer.ended ?? null)
 	}
 	if (response.status >= 500 || answer === null) {
 		return new UnansweredError(answer?.message ?? `The server answered ${response.status}`)

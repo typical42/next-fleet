@@ -34,7 +34,7 @@ class ExportService {
 	 */
 	private const HEADERS = [
 		'trips' => ['uuid', 'started', 'started_offset_min', 'ended', 'ended_offset_min', 'start_odo', 'end_odo', 'distance', 'odo_unit', 'from', 'to', 'purpose', 'partner', 'category', 'reconciled', 'voided', 'created_at', 'entered_by', 'cost_centre_code', 'cost_centre_name'],
-		'energy' => ['uuid', 'filled', 'filled_offset_min', 'odo', 'second_odo', 'odo_unit', 'energy', 'amount', 'unit_price', 'total', 'currency', 'vat_rate', 'full_tank', 'missed_previous', 'station', 'is_dc', 'location_kind', 'entered_by', 'cost_centre_code', 'cost_centre_name'],
+		'energy' => ['uuid', 'filled', 'filled_offset_min', 'odo', 'second_odo', 'odo_unit', 'energy', 'amount', 'unit_price', 'total', 'currency', 'vat_rate', 'full_tank', 'missed_previous', 'station', 'is_dc', 'location_kind', 'entered_by', 'cost_centre_code', 'cost_centre_name', 'volume_unit', 'gas_unit'],
 		'maintenance' => ['uuid', 'done', 'done_offset_min', 'odo', 'second_odo', 'odo_unit', 'type', 'title', 'vendor', 'cost', 'currency', 'vat_rate', 'notes', 'entered_by', 'cost_centre_code', 'cost_centre_name'],
 		'expenses' => ['uuid', 'spent', 'spent_offset_min', 'category', 'amount', 'currency', 'vat_rate', 'notes', 'entered_by', 'cost_centre_code', 'cost_centre_name'],
 	];
@@ -75,7 +75,7 @@ class ExportService {
 		// The money tables as the reader may see them (CostsShown), as the timeline shows them.
 		$rows = match ($table) {
 			'trips' => $this->rows($vehicle, $year, $this->trips->findAnyStartedBetween($id, $start, $end), self::trip(...)),
-			'energy' => $this->rows($vehicle, $year, $this->costs->entries($userId, $vehicle, $this->energy->findBetween($id, $start, $end)), self::fillUp(...)),
+			'energy' => $this->rows($vehicle, $year, $this->costs->entries($userId, $vehicle, $this->energy->findBetween($id, $start, $end)), self::fillUp(...), [$vehicle->getVolumeUnit(), $vehicle->getGasUnit()]),
 			'maintenance' => $this->rows($vehicle, $year, $this->costs->entries($userId, $vehicle, $this->maintenance->findBetween($id, $start, $end)), self::record(...)),
 			'expenses' => $this->rows($vehicle, $year, $this->costs->entries($userId, $vehicle, $this->expenses->findBetween($id, $start, $end)), self::expense(...)),
 		};
@@ -98,16 +98,18 @@ class ExportService {
 	}
 
 	/**
-	 * Each row ends in `entered_by`, which follows the timeline's rule (`EnteredBy::names()`), then
-	 * the code and name of the cost centre it names: only a live one, as its answer names it.
+	 * Each row gains `entered_by`, which follows the timeline's rule (`EnteredBy::names()`), then
+	 * the code and name of the cost centre it names: only a live one, as its answer names it. Then
+	 * `$last`, the columns added after 1.0.0, so a reader that finds a column by its place still finds it.
 	 *
 	 * @template E of Trip|Energy|Maintenance|Expense
 	 * @param list<E> $entities
 	 * @param \Closure(Vehicle, int, E): ?list<int|string|null> $row
+	 * @param list<string> $last
 	 * @return list<?list<int|string|null>>
 	 * @throws \OCP\DB\Exception
 	 */
-	private function rows(Vehicle $vehicle, int $year, array $entities, \Closure $row): array {
+	private function rows(Vehicle $vehicle, int $year, array $entities, \Closure $row, array $last = []): array {
 		$names = $this->enteredBy->names($vehicle, array_map(static fn (BaseEntity $entity): string => $entity->getCreatedBy(), $entities));
 		$named = [];
 		foreach ($entities as $entity) {
@@ -117,7 +119,7 @@ class ExportService {
 		}
 		$centres = $this->costCentres->findAnyOf(array_keys($named));
 
-		return array_map(/** @param E $entity */ static function (BaseEntity $entity) use ($vehicle, $year, $row, $names, $centres): ?array {
+		return array_map(/** @param E $entity */ static function (BaseEntity $entity) use ($vehicle, $year, $row, $names, $centres, $last): ?array {
 			$fields = $row($vehicle, $year, $entity);
 			if ($fields === null) {
 				return null;
@@ -127,7 +129,7 @@ class ExportService {
 			$fields[] = $centre?->getCode();
 			$fields[] = $centre?->getName();
 
-			return $fields;
+			return [...$fields, ...$last];
 		}, $entities);
 	}
 

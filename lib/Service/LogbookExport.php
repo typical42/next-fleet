@@ -27,8 +27,12 @@ use Psr\Log\LoggerInterface;
  * @psalm-import-type LateChange from LogbookReport
  */
 class LogbookExport {
-	/** The trail's word for the entry itself (TripService), which is never a late change. */
-	private const CREATED = 'created';
+	/**
+	 * The trail's words that are never a late change: the entry itself (TripService), and a unit
+	 * change, which the page states once in its own line (UnitChange). A conversion is refused for a
+	 * trip of a kept logbook, so it reaches only trips the logbook never vouched for.
+	 */
+	private const NOT_LATE = ['created', UnitChange::CONVERTED];
 
 	public function __construct(
 		private VehicleService $fleet,
@@ -79,6 +83,7 @@ class LogbookExport {
 			$jurisdiction->logbookRules()?->sourceUrl(),
 			$this->enteredBy->names($vehicle, array_map(static fn (array $line): string => $line['trip']->getCreatedBy(), $lines)),
 			$this->zone->getTimeZone(),
+			LogbookPeriods::onPage($this->modePeriods->counterUnits($vehicle), $year, $this->zone->getTimeZone(), array_map(static fn (array $line): Trip => $line['trip'], $lines)),
 		));
 	}
 
@@ -181,7 +186,7 @@ class LogbookExport {
 			$earliest[$id] = min($earliest[$id], $endedBy);
 			// A link is no logbook field (ADR 0013), so a merge over a locked year changes no line.
 			$printed = array_diff_key($fields, array_flip(Trip::LINKS));
-			if ($delayDays !== null && $change !== self::CREATED && $printed !== [] && $at > $earliest[$id] + $delayDays * 86400) {
+			if ($delayDays !== null && !in_array($change, self::NOT_LATE, true) && $printed !== [] && $at > $earliest[$id] + $delayDays * 86400) {
 				$late[$id][] = ['change' => $change, 'at' => $at, 'fields' => $printed, 'offsets' => $before];
 			}
 		}

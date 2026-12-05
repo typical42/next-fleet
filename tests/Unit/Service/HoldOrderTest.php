@@ -32,6 +32,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\AfterCommit;
 use OCA\NextFleet\Service\BookingNotices;
@@ -55,6 +56,7 @@ use OCA\NextFleet\Service\Sharable;
 use OCA\NextFleet\Service\SyncEpoch;
 use OCA\NextFleet\Service\TransferService;
 use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\UnitDefaults;
 use OCA\NextFleet\Service\UserZone;
 use OCA\NextFleet\Service\VehicleAccess;
 use OCA\NextFleet\Service\VehicleService;
@@ -80,6 +82,12 @@ class HoldOrderTest extends TestCase {
 	private const CLIENT_UUID = '0195e2f1-0000-4000-8000-000000000003';
 	private const NOW = 1790000000;
 	private const TOKEN = 1789990000;
+	/** What each Entry kind's sheet sends at least. */
+	private const BODIES = [
+		'energy' => ['filled_at' => 1750000000, 'filled_at_off' => 120, 'energy' => 'diesel', 'amount' => 42000],
+		'expense' => ['spent_at' => 1750000000, 'spent_at_off' => 120, 'amount' => 6400],
+		'maintenance' => ['done_at' => 1750000000, 'done_at_off' => 120, 'title' => 'Oil change'],
+	];
 
 	/** @var list<string> */
 	private array $calls = [];
@@ -88,8 +96,11 @@ class HoldOrderTest extends TestCase {
 	private VehicleMapper&MockObject $vehicles;
 	private IDBConnection&MockObject $db;
 	private OdometerService&MockObject $odometer;
+	/** The counter unit a unit change committed before the hold, if one did. */
+	private ?string $heldOdoUnit = null;
 
 	protected function setUp(): void {
+		$this->heldOdoUnit = null;
 		$this->calls = [];
 		$this->vehicle = new Vehicle();
 		$this->vehicle->setId(7);
@@ -98,6 +109,9 @@ class HoldOrderTest extends TestCase {
 		$this->vehicle->setLifecycle(Vehicle::ACTIVE);
 		$this->vehicle->setEnergyTypes(['diesel']);
 		$this->vehicle->setJurisdiction('generic');
+		$this->vehicle->setOdoUnit('km');
+		$this->vehicle->setVolumeUnit('l');
+		$this->vehicle->setGasUnit('kg');
 		// What the gate leaves for the owner, who sees every row and paper.
 		$this->vehicle->setMay(['view', 'log', 'edit', 'delete', 'own', 'costs']);
 
@@ -106,6 +120,11 @@ class HoldOrderTest extends TestCase {
 		$this->fleet->method('change')->willReturnCallback($this->noted('change'));
 		$this->vehicles = $this->createMock(VehicleMapper::class);
 		$this->vehicles->method('hold')->willReturnCallback($this->noted('hold'));
+		$this->vehicles->method('holdUnits')->willReturnCallback($this->noted('hold', function (Vehicle $vehicle): void {
+			if ($this->heldOdoUnit !== null) {
+				$vehicle->setOdoUnit($this->heldOdoUnit);
+			}
+		}));
 		$this->db = $this->createMock(IDBConnection::class);
 		$this->db->method('beginTransaction')->willReturnCallback($this->noted('begin'));
 		$this->db->method('commit')->willReturnCallback($this->noted('commit'));
@@ -255,11 +274,7 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, string, array<string, mixed>, list<string>}> */
 	public static function entryWrites(): iterable {
-		$bodies = [
-			'energy' => ['filled_at' => 1750000000, 'filled_at_off' => 120, 'energy' => 'diesel', 'amount' => 42000],
-			'expense' => ['spent_at' => 1750000000, 'spent_at_off' => 120, 'amount' => 6400],
-			'maintenance' => ['done_at' => 1750000000, 'done_at_off' => 120, 'title' => 'Oil change'],
-		];
+		$bodies = self::BODIES;
 		$expected = [
 			'energy' => [
 				'record' => ['begin', 'hold', 'client uuid', 'insert', 'reading', 'commit'],
@@ -360,6 +375,67 @@ class HoldOrderTest extends TestCase {
 		yield 'cancel' => ['cancel', Booking::BOOKED, ['begin', 'hold', 'find', 'update', 'commit']];
 		yield 'check out' => ['check out', Booking::BOOKED, ['begin', 'hold', 'find', 'out', 'update', 'commit']];
 		yield 'check in' => ['check in', Booking::OUT, ['begin', 'hold', 'find', 'update', 'commit']];
+	}
+
+	/**
+	 * A write that carries a counter compares the units its sheet showed with the vehicle's as read
+	 * under the hold, not with the copy read before it: a unit change can commit in between.
+	 *
+	 * @dataProvider measuredWrites
+	 */
+	public function testAUnitChangedBeforeTheHoldRefusesTheWrite(string $kind, string $action): void {
+		$this->heldOdoUnit = 'mi';
+
+		try {
+			$this->measured($kind, $action, ['units' => ['odo_unit' => 'km']]);
+			$this->fail('written in a unit the vehicle no longer has');
+		} catch (UnitsChangedException) {
+		}
+
+		$begin = array_search('begin', $this->calls, true);
+		$this->assertIsInt($begin);
+		$this->assertSame(['begin', 'hold'], array_slice($this->calls, $begin, 2));
+		$this->assertSame([], array_intersect(['insert', 'update', 'reading'], $this->calls), 'nothing written');
+		if ($action !== 'record') {
+			// A row that is gone or not the user's answers 404 or 403, not 412.
+			$this->assertContains($kind === 'booking' ? 'find' : 'change', $this->calls, 'the gate before the units');
+		}
+		$this->assertContains('rollback', $this->calls);
+	}
+
+	/** @dataProvider measuredWrites */
+	public function testTheUnitsTheVehicleHasUnderTheHoldAreTaken(string $kind, string $action): void {
+		$this->heldOdoUnit = 'mi';
+
+		$this->measured($kind, $action, ['units' => ['odo_unit' => 'mi']]);
+
+		$this->assertContains($action === 'record' ? 'insert' : 'update', $this->calls);
+		$this->assertContains('commit', $this->calls);
+	}
+
+	/** @param array<string, mixed> $shown */
+	private function measured(string $kind, string $action, array $shown): void {
+		if ($kind === 'booking') {
+			$this->calls = [];
+			$handover = ['odo' => 52000, 'at_off' => 120] + $shown;
+			$action === 'check out'
+				? $this->pool($this->booking(Booking::BOOKED))->checkOut(self::OWNER, self::VEHICLE, self::ROW, $handover)
+				: $this->pool($this->booking(Booking::OUT))->checkIn(self::OWNER, self::VEHICLE, self::ROW, $handover);
+
+			return;
+		}
+		$this->entry($kind, $action, self::BODIES[$kind] + ['odo' => 52000] + $shown);
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function measuredWrites(): iterable {
+		foreach (['energy', 'maintenance'] as $kind) {
+			foreach (['record', 'update'] as $action) {
+				yield "$kind $action" => [$kind, $action];
+			}
+		}
+		yield 'check out' => ['booking', 'check out'];
+		yield 'check in' => ['booking', 'check in'];
 	}
 
 	private function papers(Document $found): DocumentService {
@@ -516,7 +592,7 @@ class HoldOrderTest extends TestCase {
 		$partners->method('softDelete')->willReturnCallback($this->noted('erase', static fn (Partner $partner): Partner => $partner));
 		$tripService = $this->createMock(TripService::class);
 		$tripService->method('relink')->willReturnCallback($this->noted('relink'));
-		$service = new PartnerService($partners, $trips, $vehicles, $this->fleet, $tripService, $this->db, $this->createMock(LoggerInterface::class));
+		$service = new PartnerService($partners, $trips, $vehicles, $this->fleet, $tripService, $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class));
 
 		match ($action) {
 			'merge' => $service->merge(self::OWNER, self::ROW, self::TOKEN, self::CLIENT_UUID),

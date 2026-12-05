@@ -707,6 +707,49 @@ abstract class BaseMapper extends QBMapper {
 		}
 	}
 
+	/**
+	 * anySet() for many vehicles in one query: those of `$vehicleIds` with such a row.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @param non-empty-list<string> $columns
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	protected function anySetAmong(array $vehicleIds, array $columns): array {
+		return $this->vehiclesWhere(
+			$vehicleIds,
+			static fn (IQueryBuilder $qb) => $qb->expr()->orX(...array_map(static fn (string $column) => $qb->expr()->isNotNull($column), $columns)),
+		);
+	}
+
+	/**
+	 * Those of `$vehicleIds` with a row, deleted ones too, that `$where` takes: one query for the
+	 * whole list.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @param \Closure(IQueryBuilder): (string|\OCP\DB\QueryBuilder\ICompositeExpression) $where
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	protected function vehiclesWhere(array $vehicleIds, \Closure $where): array {
+		if ($vehicleIds === []) {
+			return [];
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where(InList::in($qb, 'vehicle_id', $vehicleIds, IQueryBuilder::PARAM_INT_ARRAY))
+			->andWhere($where($qb));
+		$result = $qb->executeQuery();
+		$ids = [];
+		while (($id = $result->fetchOne()) !== false) {
+			$ids[(int)$id] = true;
+		}
+		$result->closeCursor();
+
+		return $ids;
+	}
+
 	private function byUuid(string $uuid): IQueryBuilder {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')

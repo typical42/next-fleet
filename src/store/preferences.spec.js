@@ -22,7 +22,7 @@ vi.mock('../services/api.js', () => ({
  * @return {import('../services/api.js').Settings} the whole state of the screen
  */
 function settings(dismissed, more = {}) {
-	return { preferences: { jurisdiction: 'de', dismissed_hints: dismissed, dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null, ...more }, jurisdictions: [] }
+	return { preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: dismissed, dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null, ...more }, jurisdictions: [] }
 }
 
 describe('preferences store', () => {
@@ -113,6 +113,20 @@ describe('preferences store', () => {
 		expect(store.period).toBe('this-year')
 	})
 
+	it('shows figures in the reader\'s own units until told otherwise, and keeps a pick', async () => {
+		const store = usePreferencesStore()
+		expect(store.figureUnits).toBe('mine')
+
+		vi.mocked(getPreferences).mockResolvedValue(settings([], { figure_units: 'vehicle' }))
+		await store.load()
+		expect(store.figureUnits).toBe('vehicle')
+
+		vi.mocked(savePreferences).mockRejectedValue(new Error('nope'))
+		await expect(store.chooseFigureUnits('mine')).rejects.toThrow('nope')
+		expect(savePreferences).toHaveBeenCalledWith({ figure_units: 'mine' })
+		expect(store.figureUnits).toBe('mine')
+	})
+
 	it('holds a chosen period before it is stored, and after a refusal', async () => {
 		vi.mocked(savePreferences).mockRejectedValue(new Error('nope'))
 		const store = usePreferencesStore()
@@ -143,5 +157,32 @@ describe('preferences store', () => {
 		pending[1]()
 		await latest
 		expect(store.period).toBe('this-year')
+	})
+
+	it('holds the unit question apart from the other hints', async () => {
+		vi.mocked(getPreferences).mockResolvedValue({ ...settings([], { dismissed_unit_hints: ['a'] }), units_since: 1764806400 })
+		vi.mocked(savePreferences).mockResolvedValue(settings([], { dismissed_unit_hints: ['a', 'b'] }))
+		const store = usePreferencesStore()
+		await store.load()
+
+		expect(store.isUnitsDismissed('a')).toBe(true)
+		expect(store.isDismissed('a')).toBe(false)
+		expect(store.unitsSince).toBe(1764806400)
+
+		await store.dismissUnits('b')
+
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_unit_hints: ['a', 'b'] })
+		expect(store.isUnitsDismissed('b')).toBe(true)
+	})
+
+	/** A server from before the unit question sends neither field: nothing is asked. */
+	it('asks about no units when the server does not say since when', async () => {
+		vi.mocked(getPreferences).mockResolvedValue(settings([]))
+		const store = usePreferencesStore()
+
+		await store.load()
+
+		expect(store.unitsSince).toBeNull()
+		expect(store.isUnitsDismissed('a')).toBe(false)
 	})
 })

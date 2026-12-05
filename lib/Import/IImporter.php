@@ -57,8 +57,10 @@ interface IImporter {
 	 * @param array<string, mixed> $answers to questions() and to Proposals::$open, keyed by
 	 *                                      question, plus what the vehicle says and the user is
 	 *                                      not asked: `tz`, the zone a date is local to,
-	 *                                      `currency`, its ISO 4217 code or null, and
-	 *                                      `energies`, the energy types it takes
+	 *                                      `currency`, its ISO 4217 code or null,
+	 *                                      `energies`, the energy types it takes, and
+	 *                                      `vehicle_units`, the unit of each kind it
+	 *                                      stores, which every value converts into
 	 * @throws \InvalidArgumentException for an answer missing or not one the question takes
 	 * @throws \OCA\NextFleet\Exception\ImportRefusedException from the rows, midway
 	 */

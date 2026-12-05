@@ -31,7 +31,7 @@ class StatisticsController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
-	/** The vehicle, the range, the zone and the net preference are the query string's. */
+	/** The vehicle, the range, the zone, the net preference and the units are the query string's. */
 	#[NoAdminRequired]
 	public function index(): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse(

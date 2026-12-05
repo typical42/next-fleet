@@ -15,6 +15,7 @@ import { getCanonicalLocale } from '@nextcloud/l10n'
 import { computed, ref, watch } from 'vue'
 
 import { ConflictError, deletePartner, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
+import { usePreferencesStore } from '../store/preferences.js'
 import { formatDate, nameOf } from '../utils/format.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
@@ -44,6 +45,8 @@ const props = defineProps({
 // `saved` carries the record as the server now holds it, `merged` {gone, into}, `deleted` the uuid
 // that went; `reload` asks for the list anew, which holds a record that moved on since it was read.
 const emit = defineEmits(['back', 'saved', 'merged', 'deleted', 'reload'])
+// The Statistics screen's choice of units, which the trips follow (docs/ui.md).
+const preferences = usePreferencesStore()
 
 const name = ref('')
 const address = ref('')
@@ -193,15 +196,15 @@ const trips = ref(null)
 const tripsFailure = ref('')
 
 // The period and the partner both decide which trips are meant; a late answer for another one is dropped.
-watch([days, () => props.partner.uuid], async ([asked, uuid]) => {
+watch([days, () => props.partner.uuid, () => preferences.figureUnits], async ([asked, uuid, units]) => {
 	trips.value = null
 	tripsFailure.value = ''
 	if (asked === null) {
 		return
 	}
-	const current = () => days.value === asked && props.partner.uuid === uuid
+	const current = () => days.value === asked && props.partner.uuid === uuid && preferences.figureUnits === units
 	try {
-		const answer = await readPartnerTrips(uuid, asked)
+		const answer = await readPartnerTrips(uuid, asked, units)
 		if (current()) {
 			trips.value = answer
 		}
@@ -212,12 +215,12 @@ watch([days, () => props.partner.uuid], async ([asked, uuid]) => {
 	}
 }, { immediate: true })
 
-const csv = computed(() => days.value === null ? undefined : partnerCsvUrl(props.partner.uuid, days.value))
+const csv = computed(() => days.value === null ? undefined : partnerCsvUrl(props.partner.uuid, days.value, preferences.figureUnits))
 
 const vehicleOf = computed(() => new Map(props.vehicles.map((one) => [one.uuid, one])))
 const locale = getCanonicalLocale()
 
-const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid, distance: moved, trip }) => {
+const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid, distance: moved, per, trip }) => {
 	const vehicle = vehicleOf.value.get(uuid)
 	return {
 		uuid: trip.uuid,
@@ -225,7 +228,7 @@ const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid
 		vehicle: vehicle ? nameOf(vehicle) : '',
 		route: [trip.from_label, trip.to_label].filter(Boolean).join(' → '),
 		partner: trip.partner ?? '',
-		distance: moved === null ? '' : distanceOf(moved, vehicle?.odo_unit === 'h' ? 'h' : 'km', locale),
+		distance: moved === null ? '' : distanceOf(moved, per, locale),
 	}
 }))
 

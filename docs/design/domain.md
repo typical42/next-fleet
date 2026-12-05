@@ -30,6 +30,9 @@ classDiagram
         odo_value
         second_unit
         second_value
+        volume_unit
+        gas_unit
+        consumption_unit
         currency
         jurisdiction
         logbook_mode
@@ -443,7 +446,6 @@ classDiagram
     class IJurisdiction {
         <<interface>>
         key()
-        odoUnit()
         currency()
     }
     class ILogbookRules {
@@ -456,6 +458,7 @@ classDiagram
         vatRateAt(when)
         emissionFactorAt(energy, when)
         mileageRateAt(vehicleType, when)
+        mileageUnit()
     }
     class IReportRenderer {
         <<interface>>

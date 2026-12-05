@@ -129,9 +129,9 @@ of the cluster behind it. It is never Flagged, and the counter's Segments start 
 distance adds up the Segments on either side.
 
 **Gap**:
-Kilometres before a Trip that no Trip accounts for: its `start_odo` above the Reading the last Trip
+Distance before a Trip that no Trip accounts for: its `start_odo` above the Reading the last Trip
 before it left. A Reading with no journey around it proves the counter moved and accounts for no
-kilometre. Closed one at a time by a Reconciliation Trip, never in bulk.
+distance. Closed one at a time by a Reconciliation Trip, never in bulk.
 
 **Reconciliation Trip**:
 A private Trip created to close a Gap. Marked in the audit trail as derived rather than observed.
@@ -308,12 +308,12 @@ _Avoid_: Fahrtenbuch mode (in code), strict mode, compliance mode
 **Unit**:
 What the stored numbers of one Vehicle count. A Vehicle names four: the Counter Unit, the Volume
 Unit, the Gas Unit and the Consumption Unit. A value is stored in the unit it was measured in and is
-never converted ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)).
+never converted, except by a Unit Change ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)).
 _Avoid_: Display unit, unit system, metric, imperial
 
 **Counter Unit**:
 What the main counter counts: kilometres, miles or engine hours (`odo_unit`). Readings, Trip
-distances and a Reminder's points are in it.
+distances, a Reminder's points and every other stored counter value are in it.
 
 **Volume Unit**:
 What a liquid is filled in: litres, US gallons or imperial gallons. A fill-up's amount, its unit
@@ -327,7 +327,14 @@ How a liquid's consumption is shown. It holds no stored value, so it changes at 
 
 **Unit Defaults**:
 The units, the currency and the Jurisdiction a new Vehicle takes, from the region of its Owner's
-Nextcloud locale. Shown in Personal settings, where the Owner changes them.
+Nextcloud locale. Shown in Personal settings, where the Owner changes the units and the
+Jurisdiction; the currency follows the Jurisdiction, else the region. The units are also the
+reader's units on Statistics and Partners.
+
+**Figure Units**:
+The reader's choice on Statistics and Partners: "My units" converts every Worked-out Figure to the
+reader's Unit Defaults; "Each vehicle's units" shows one section per unit. Engine hours stand apart
+under both.
 
 **Unit Change**:
 The Owner's change of a unit that already holds values. A Relabel changes the unit and no value. A
@@ -368,7 +375,8 @@ _Avoid_: Limit, cap
 
 **Mileage Claim**:
 The business Trips one person entered on one vehicle in one year, each valued at its
-jurisdiction's statutory rate per km on its own day. Commutes are not on it, nor anyone else's
+jurisdiction's statutory rate on its own day. The rate names its distance unit; a Trip in another
+converts alone, half up to a whole unit. Commutes are not on it, nor anyone else's
 Trips.
 _Avoid_: Mileage report, Reisekosten (in code)
 

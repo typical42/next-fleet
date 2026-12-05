@@ -32,6 +32,16 @@ describe('what a vehicle is still missing', () => {
 			.toEqual(['battery_wh'])
 	})
 
+	it('asks a CNG vehicle for no tank, since the tank holds liquids only', () => {
+		expect(missingFrom({ vin: 'X', first_reg: '2019-03-14', currency: 'EUR', energy_types: ['cng'] }))
+			.toEqual([])
+	})
+
+	it('asks a vehicle with CNG and petrol for the petrol tank', () => {
+		expect(missingFrom({ vin: 'X', first_reg: '2019-03-14', currency: 'EUR', energy_types: ['cng', 'petrol'] }))
+			.toEqual(['tank_ml'])
+	})
+
 	it('asks a plug-in hybrid for both', () => {
 		expect(missingFrom({ vin: 'X', first_reg: '2019-03-14', currency: 'EUR', energy_types: ['petrol', 'electric'] }))
 			.toEqual(['tank_ml', 'battery_wh'])

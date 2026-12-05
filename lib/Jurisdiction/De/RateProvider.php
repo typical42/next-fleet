@@ -29,13 +29,15 @@ class RateProvider implements IRateProvider {
 	 * base year of the national inventory. Petrol is the source's own figure for Super E5 as sold
 	 * now, bio share included; the pure fossil petrol of earlier years burnt at about 2370, which
 	 * the source does not state per litre. Diesel and LPG are its t CO₂/TJ at typical densities.
-	 * CNG is sold by the kilogram but entered in litres, of gas at no stated pressure, so it has
-	 * none.
+	 * CNG counts per kilogram and is an estimate: the source states none, so it is the carbon share
+	 * of the measured H-gas and L-gas make-up (its tables 20 and 21) times 44/12, weighted by the
+	 * national split of its table 22 (85.4 % H-gas).
 	 */
 	private const EMISSIONS = [
 		'petrol' => ['1990-01-01' => 2280],
 		'diesel' => ['1990-01-01' => 2650],
 		'lpg' => ['1990-01-01' => 1640],
+		'cng' => ['1990-01-01' => 2620],
 	];
 
 	/**
@@ -72,6 +74,11 @@ class RateProvider implements IRateProvider {
 
 	public function mileageRateAt(string $vehicleType, \DateTimeInterface $when): ?int {
 		return self::on(self::MILEAGE[$vehicleType] ?? [], $when);
+	}
+
+	/** §9 (1) 3 Nr. 4a EStG pays per kilometre driven. */
+	public function mileageUnit(): string {
+		return 'km';
 	}
 
 	/** §9 (1) 3 Nr. 4a EStG, which sets the flat rate for a business trip by one's own car. */

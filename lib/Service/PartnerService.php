@@ -40,8 +40,11 @@ class PartnerService {
 	/** The record a merge goes into is not on the list, most likely merged or deleted meanwhile. */
 	public const TARGET_GONE = 'target_gone';
 
-	/** The CSV of a partner's trips, one line per trip. */
-	private const HEADER = ['vehicle_uuid', 'plate', 'trip_uuid', 'started', 'started_offset_min', 'ended', 'ended_offset_min', 'from', 'to', 'purpose', 'partner', 'category', 'distance', 'odo_unit'];
+	/**
+	 * The CSV of a partner's trips, one line per trip: the distance as read, then as the screen shows
+	 * it (FigureUnits), last because a column added after 1.0.0 goes at the end.
+	 */
+	private const HEADER = ['vehicle_uuid', 'plate', 'trip_uuid', 'started', 'started_offset_min', 'ended', 'ended_offset_min', 'from', 'to', 'purpose', 'partner', 'category', 'distance', 'odo_unit', 'shown_distance', 'shown_unit'];
 
 	public function __construct(
 		private PartnerMapper $partners,
@@ -51,6 +54,7 @@ class PartnerService {
 		private TripService $tripService,
 		private IDBConnection $db,
 		private LoggerInterface $logger,
+		private UnitDefaults $defaults,
 	) {
 	}
 
@@ -193,9 +197,10 @@ class PartnerService {
 	/**
 	 * The record's live trips on the owner's vehicles that set off in a period by their own clock,
 	 * as the Fahrtenbuch dates them, and the distance in each unit. The owner's alone, as the list
-	 * is.
+	 * is. Each trip's distance is shown in `units` (FigureUnits), and the sums add up those.
 	 *
-	 * @param array<string, mixed> $fields `from` and `to`, calendar days, `to` the day after the last; neither for all of it
+	 * @param array<string, mixed> $fields `from` and `to`, calendar days, `to` the day after the last; neither for all of it;
+	 *                                     `units`, `mine` or `vehicle`
 	 * @return NextFleetPartnerTrips
 	 * @throws DoesNotExistException
 	 * @throws AccessDeniedException if the caller does not own the list
@@ -204,20 +209,23 @@ class PartnerService {
 	 */
 	public function trips(string $userId, string $uuid, array $fields): array {
 		[$partner, $rows] = $this->tripsOf($userId, $uuid, $fields);
+		$units = $this->defaults->figures($userId, $fields['units'] ?? null);
 
 		$distance = [];
+		$lines = [];
 		foreach ($rows as [$vehicle, $trip]) {
-			$per = $vehicle->getOdoUnit();
+			[$moved, $per] = self::shown($vehicle, $trip, $units);
 			$distance[$per] ??= ['per' => $per, 'trips' => 0, 'distance' => 0];
 			$distance[$per]['trips']++;
-			$distance[$per]['distance'] += (int)$trip->kilometres();
+			$distance[$per]['distance'] += (int)$moved;
+			// Each row's distance as the sum counts it, so a client does not repeat the rule.
+			$lines[] = ['vehicle_uuid' => $vehicle->getUuid(), 'distance' => $moved, 'per' => $per, 'trip' => $trip->jsonSerialize()];
 		}
 		ksort($distance);
 
 		return [
 			'partner' => self::wire($partner, true),
-			// Each row's distance as the sum counts it, so a client does not repeat the rule.
-			'trips' => array_map(static fn (array $row): array => ['vehicle_uuid' => $row[0]->getUuid(), 'distance' => $row[1]->kilometres(), 'trip' => $row[1]->jsonSerialize()], $rows),
+			'trips' => $lines,
 			'distance' => array_values($distance),
 		];
 	}
@@ -234,6 +242,7 @@ class PartnerService {
 	 */
 	public function csv(string $userId, string $uuid, array $fields): array {
 		[$partner, $rows] = $this->tripsOf($userId, $uuid, $fields);
+		$units = $this->defaults->figures($userId, $fields['units'] ?? null);
 		$lines = array_map(static fn (array $row): array => [
 			$row[0]->getUuid(),
 			$row[0]->getPlate(),
@@ -247,8 +256,9 @@ class PartnerService {
 			$row[1]->getPurpose(),
 			$row[1]->getPartner(),
 			$row[1]->getCategory(),
-			$row[1]->kilometres(),
+			$row[1]->travelled(),
 			$row[0]->getOdoUnit(),
+			...self::shown($row[0], $row[1], $units),
 		], $rows);
 
 		// docs/security.md#what-is-logged, as every CSV export.
@@ -260,6 +270,18 @@ class PartnerService {
 		]);
 
 		return ['name' => 'partner-' . $partner->getUuid() . '.csv', 'body' => Csv::of(self::HEADER, $lines)];
+	}
+
+	/**
+	 * A trip's distance and its unit as `$units` show them; none where it has no distance.
+	 *
+	 * @return array{?int, string}
+	 */
+	private static function shown(Vehicle $vehicle, Trip $trip, FigureUnits $units): array {
+		$own = $vehicle->getOdoUnit();
+		$travelled = $trip->travelled();
+
+		return [$travelled === null ? null : $units->distance($travelled, $own), $units->counter($own)];
 	}
 
 	/**

@@ -37,6 +37,8 @@ use OCP\AppFramework\Utility\ITimeFactory;
  * @psalm-import-type NextFleetStatistics from \OCA\NextFleet\ResponseDefinitions as Statistics
  * @psalm-import-type NextFleetCostCentreSum from \OCA\NextFleet\ResponseDefinitions as CentreSum
  * @psalm-import-type NextFleetBudgetUse from \OCA\NextFleet\ResponseDefinitions as BudgetUse
+ * @psalm-import-type NextFleetSegment from \OCA\NextFleet\ResponseDefinitions as Segment
+ * @psalm-import-type Run from ConsumptionService
  * @psalm-type Part = array{?int, ?int, int, int}
  */
 class StatisticsService {
@@ -60,13 +62,15 @@ class StatisticsService {
 		private CostCentreMapper $costCentres,
 		private BudgetMapper $budgets,
 		private BudgetWarnings $budgetWarnings,
+		private UnitDefaults $defaults,
 	) {
 	}
 
 	/**
 	 * @param array<string, mixed> $fields `vehicle`, a uuid, or none for all; `from` and `to`, days
 	 *                                     as YYYY-MM-DD, `to` the day after the last; `tz`, an IANA
-	 *                                     zone; `net` for "I reclaim VAT"
+	 *                                     zone; `net` for "I reclaim VAT"; `units`,
+	 *                                     `mine` or `vehicle` (FigureUnits)
 	 * @return Statistics
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user may not see the vehicle
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
@@ -76,6 +80,7 @@ class StatisticsService {
 	public function of(string $userId, array $fields): array {
 		$zone = Field::zone('tz', $fields['tz'] ?? null);
 		$net = Field::read('net', 'flag', null, $fields['net'] ?? null) === true;
+		$units = $this->defaults->figures($userId, self::given($fields, 'units'));
 		$uuid = self::given($fields, 'vehicle');
 		$vehicles = $uuid === null
 			? $this->fleet->list($userId)
@@ -107,11 +112,11 @@ class StatisticsService {
 				'drivers' => $this->access->mayCompareDrivers($userId, $vehicle),
 			], $vehicles),
 			'costs' => self::costs($costs),
-			'per_distance' => self::perDistance($vehicles, $costs),
-			'consumption' => $this->consumption($vehicles, $fills, $from->getTimestamp(), $to->getTimestamp(), $uuid !== null),
-			'distance' => self::distance($vehicles, $trips, $periods),
-			'by_driver' => $this->byDriver($userId, $vehicles, $trips),
-			'by_cost_centre' => $this->byCostCentre($vehicles, $entries, $trips, $net),
+			'per_distance' => self::perDistance($vehicles, $costs, $units),
+			'consumption' => $this->consumption($vehicles, $fills, $from->getTimestamp(), $to->getTimestamp(), $uuid !== null, $units),
+			'distance' => self::distance($vehicles, $trips, $periods, $units),
+			'by_driver' => $this->byDriver($userId, $vehicles, $trips, $units),
+			'by_cost_centre' => $this->byCostCentre($vehicles, $entries, $trips, $net, $units),
 			// At the reader's own grid factor, as KpiService::year() reads it.
 			'co2' => $uuid === null
 				? null
@@ -174,7 +179,7 @@ class StatisticsService {
 	 * @return list<CentreSum>
 	 * @throws \OCP\DB\Exception
 	 */
-	private function byCostCentre(array $vehicles, array $entries, array $trips, bool $net): array {
+	private function byCostCentre(array $vehicles, array $entries, array $trips, bool $net, FigureUnits $units): array {
 		$costed = array_map(static fn (array $rows): array => array_merge(...$rows), $entries);
 		// Only a live record is read as named (BaseMapper), and only that one is looked up.
 		$ids = [];
@@ -190,7 +195,7 @@ class StatisticsService {
 			$centres[$centre->getUuid()] = $centre;
 		}
 
-		return CostCentreSums::of($vehicles, $costed, $trips, $centres, $net);
+		return CostCentreSums::of($vehicles, $costed, $trips, $centres, $net, $units);
 	}
 
 	/**
@@ -282,17 +287,18 @@ class StatisticsService {
 	}
 
 	/**
-	 * Cost per 100 km, or per hour, in one series per currency and unit, and each vehicle's over
+	 * Cost per 100 of the counter's distance unit, or per hour, in one series per currency and unit, and each vehicle's over
 	 * the range beside it (whole()).
 	 *
 	 * @param list<Vehicle> $vehicles
 	 * @param array<int, non-empty-list<Cost>> $priced as priced() reads them
 	 * @return list<PerDistance> by currency code, then unit
 	 */
-	private static function perDistance(array $vehicles, array $priced): array {
+	private static function perDistance(array $vehicles, array $priced, FigureUnits $units): array {
 		/** @var array<string, array{currency: string, per: string, buckets: list<list<Part>>, ranges: list<Part>, vehicles: list<array{uuid: string, range: DistanceCost}>}> $series */
 		$series = [];
 		foreach ($priced as $i => $costs) {
+			$costs = self::shown($costs, $units);
 			$range = array_pop($costs);
 			$per = (string)$range['per'];
 			$key = $range['currency'] . ' ' . $per;
@@ -321,6 +327,39 @@ class StatisticsService {
 	}
 
 	/**
+	 * One vehicle's costs with their distances in `$units`, for rate() to add up. Each bucket
+	 * converts alone, as a trip does. The range is its buckets' sum plus what of it no bucket
+	 * counts, so a range its buckets add up to still does, and its rate still lies between theirs.
+	 *
+	 * @param non-empty-list<Cost> $costs each period's, the range's last
+	 * @return non-empty-list<Cost>
+	 */
+	private static function shown(array $costs, FigureUnits $units): array {
+		$range = array_pop($costs);
+		$own = (string)$range['per'];
+		$per = $units->counter($own);
+		if ($per === $own) {
+			return [...$costs, $range];
+		}
+		$exact = 0;
+		$whole = 0;
+		foreach ($costs as $i => $cost) {
+			if ($cost['distance'] !== null) {
+				$exact += $cost['distance'];
+				$costs[$i]['distance'] = $units->distance($cost['distance'], $own);
+				$whole += $costs[$i]['distance'];
+			}
+			$costs[$i]['per'] = $per;
+		}
+		if ($range['distance'] !== null) {
+			$range['distance'] = $whole + $units->distance($range['distance'] - $exact, $own);
+		}
+		$range['per'] = $per;
+
+		return [...$costs, $range];
+	}
+
+	/**
 	 * One vehicle's range or bucket as rate() adds it up: what it cost and moved, and what of that
 	 * rates (CostService::rated()) over its buckets, a bucket over itself. A bucket that moved
 	 * without a cost rates 0. So a range lies between its lowest and highest bucket; a fill-up in
@@ -342,14 +381,20 @@ class StatisticsService {
 	 * @param list<Vehicle> $vehicles
 	 * @param list<list<Energy>> $fills each vehicle's, by its index in `$vehicles`
 	 * @param bool $segments whether each line carries its segments, which only one vehicle's draws
+	 * @param FigureUnits $units what each figure is shown in (FigureUnits::consumption())
 	 * @return list<ConsumptionLine> by vehicle, then the energy's first segment in the range
 	 * @throws \OCP\DB\Exception
 	 */
-	private function consumption(array $vehicles, array $fills, int $from, int $to, bool $segments): array {
+	private function consumption(array $vehicles, array $fills, int $from, int $to, bool $segments, FigureUnits $units): array {
 		$lines = [];
 		foreach ($vehicles as $i => $vehicle) {
 			$all = $this->consumption->ofFills($vehicle, $fills[$i]);
-			foreach (ConsumptionService::summed($all, $from, $to, ConsumptionService::per($vehicle))['period'] as $period) {
+			foreach (ConsumptionService::summed($all, $from, $to, $vehicle)['period'] as $summed) {
+				$shown = $units->consumption($summed, $vehicle);
+				if ($shown === null) {
+					continue;
+				}
+				$period = [...$summed, ...$shown];
 				$lines[] = [
 					'uuid' => $vehicle->getUuid(),
 					'energy' => $period['energy'],
@@ -357,9 +402,9 @@ class StatisticsService {
 					'amount' => $period['amount'],
 					'distance' => $period['distance'],
 					'value' => $period['value'],
-					'segments' => $segments
-						? array_values(array_filter($all, static fn (array $one): bool => $one['energy'] === $period['energy'] && $one['filled_at'] >= $from && $one['filled_at'] < $to))
-						: null,
+					'unit' => $period['unit'],
+					'amount_unit' => $units->amountUnit($period['energy'], $vehicle),
+					'segments' => $segments ? self::segments($all, $period['energy'], $from, $to, $vehicle, $units) : null,
 				];
 			}
 		}
@@ -368,8 +413,29 @@ class StatisticsService {
 	}
 
 	/**
+	 * One energy's segments that close in the range, each in `$units` as its line is.
+	 *
+	 * @param list<Run> $all the vehicle's
+	 * @return list<Segment>
+	 */
+	private static function segments(array $all, string $energy, int $from, int $to, Vehicle $vehicle, FigureUnits $units): array {
+		$segments = [];
+		foreach ($all as $one) {
+			if ($one['energy'] !== $energy || $one['filled_at'] < $from || $one['filled_at'] >= $to) {
+				continue;
+			}
+			$shown = $units->consumption($one, $vehicle);
+			if ($shown !== null) {
+				$segments[] = [...$one, ...$shown];
+			}
+		}
+
+		return $segments;
+	}
+
+	/**
 	 * The distance driven by trip category in one series per unit, each trip in the bucket it set
-	 * off in. A trip without kilometres (Trip::kilometres()) counts as a trip and adds no distance.
+	 * off in. A trip without a distance (Trip::travelled()) counts as a trip and adds no distance.
 	 * A unit no trip in the range was driven in has no series.
 	 *
 	 * @param list<Vehicle> $vehicles
@@ -377,17 +443,19 @@ class StatisticsService {
 	 * @param non-empty-list<array{int, int}> $periods
 	 * @return list<DistanceSeries> by unit
 	 */
-	private static function distance(array $vehicles, array $trips, array $periods): array {
+	private static function distance(array $vehicles, array $trips, array $periods, FigureUnits $units): array {
 		$none = ['trips' => 0, Trip::BUSINESS => 0, Trip::PRIVATE => 0, Trip::COMMUTE => 0];
 		/** @var array<string, non-empty-list<TripDistance>> $byUnit each period's, the range's last */
 		$byUnit = [];
 		foreach ($trips as $i => $driven) {
+			$own = $vehicles[$i]->getOdoUnit();
+			$per = $units->counter($own);
 			foreach ($driven as $trip) {
-				$per = $vehicles[$i]->getOdoUnit();
 				$byUnit[$per] ??= array_fill(0, count($periods) + 1, $none);
+				$travelled = $units->distance((int)$trip->travelled(), $own);
 				foreach ([self::periodOf($periods, $trip->getStartedAt()), count($periods)] as $j) {
 					$byUnit[$per][$j]['trips']++;
-					$byUnit[$per][$j][$trip->getCategory()] += (int)$trip->kilometres();
+					$byUnit[$per][$j][$trip->getCategory()] += $travelled;
 				}
 			}
 		}
@@ -411,23 +479,24 @@ class StatisticsService {
 	 * @param list<list<Trip>> $trips each vehicle's in the range, by its index in `$vehicles`
 	 * @return list<DriverSeries> by unit, each by name
 	 */
-	private function byDriver(string $userId, array $vehicles, array $trips): array {
+	private function byDriver(string $userId, array $vehicles, array $trips, FigureUnits $units): array {
 		/** @var array<string, array<string, array{trips: int, distance: int, business: int}>> $byUnit */
 		$byUnit = [];
 		foreach ($trips as $i => $driven) {
 			$every = $this->access->mayCompareDrivers($userId, $vehicles[$i]);
-			$per = $vehicles[$i]->getOdoUnit();
+			$own = $vehicles[$i]->getOdoUnit();
+			$per = $units->counter($own);
 			foreach ($driven as $trip) {
 				$driver = $trip->getCreatedBy();
 				if (!$every && $driver !== $userId) {
 					continue;
 				}
 				$byUnit[$per][$driver] ??= ['trips' => 0, 'distance' => 0, 'business' => 0];
-				$kilometres = (int)$trip->kilometres();
+				$travelled = $units->distance((int)$trip->travelled(), $own);
 				$byUnit[$per][$driver]['trips']++;
-				$byUnit[$per][$driver]['distance'] += $kilometres;
+				$byUnit[$per][$driver]['distance'] += $travelled;
 				if ($trip->getCategory() === Trip::BUSINESS) {
-					$byUnit[$per][$driver]['business'] += $kilometres;
+					$byUnit[$per][$driver]['business'] += $travelled;
 				}
 			}
 		}

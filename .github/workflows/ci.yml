@@ -125,9 +125,13 @@ jobs:
             # Its modal covers the page on a fresh install, and Playwright waits out the
             # whole timeout without ever naming what intercepted the click.
             docker compose -f .docker/compose.yml exec -T -u www-data "$service" php occ app:disable firstrunwizard
-            # The fixture tests/e2e/demo-fleet.spec.js reads: the rows that are awkward to
-            # make by hand, written through the services a request writes through.
-            docker compose -f .docker/compose.yml exec -T -u www-data "$service" php occ nextfleet:seed admin
+            # The fixture tests/e2e/demo-fleet.spec.js and units.spec.js read: the rows that are
+            # awkward to make by hand, written through the services a request writes through.
+            # A driver gives the vehicles in their own units the handover their bookings show.
+            for driver in anna ben; do
+              docker compose -f .docker/compose.yml exec -T -u www-data -e OC_PASS="$driver-Secret-2026!" "$service" php occ user:add --password-from-env "$driver"
+            done
+            docker compose -f .docker/compose.yml exec -T -u www-data "$service" php occ nextfleet:seed admin --grant-to anna --grant-to ben
           done
 
       - run: npm run test:e2e
@@ -202,7 +206,7 @@ jobs:
       matrix:
         db: [mariadb, pgsql]
         # The last release, the version users upgrade from. Each release moves it on.
-        base: [v0.6.2]
+        base: [v1.0.0]
     steps:
       # The base version is a commit, and the script builds it in a worktree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

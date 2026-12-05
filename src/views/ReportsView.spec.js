@@ -28,7 +28,7 @@ const HOURS = { uuid: 'v-hours', updated_at: 1, plate: 'GEN 1', jurisdiction: 'd
 const ELSEWHERE = { uuid: 'v-gen', updated_at: 1, plate: 'XX 42', jurisdiction: 'generic', lifecycle: 'active', odo_unit: 'km', may: ['view', 'costs'] }
 
 const settings = {
-	preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null },
+	preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 	jurisdictions: [
 		{ key: 'de', name: 'Germany', logbook_export: true, mileage_claim: true, logbook_rules: true, grid_factor: null },
 		{ key: 'generic', name: 'Generic', logbook_export: false, mileage_claim: false, logbook_rules: false, grid_factor: null },
@@ -203,6 +203,13 @@ describe('reports screen', () => {
 		const hours = await screen([HOURS])
 		expect(link(hours).exists()).toBe(true)
 		expect(claim(hours).exists()).toBe(false)
+	})
+
+	/** The server values each trip's miles as kilometres (docs/architecture.md#the-mileage-claim). */
+	it('offers the mileage claim for a vehicle counting miles', async () => {
+		const wrapper = await screen([{ ...GERMAN, odo_unit: 'mi' }])
+
+		expect(claim(wrapper).exists()).toBe(true)
 	})
 
 	/** The claim puts money on the trips, so it is the costs' (docs/api.md#costs). */

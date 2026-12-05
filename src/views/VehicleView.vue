@@ -13,6 +13,8 @@ import ImportSheet from '../components/ImportSheet.vue'
 import KpiHeader from '../components/KpiHeader.vue'
 import LeaveVehicle from '../components/LeaveVehicle.vue'
 import Timeline from '../components/Timeline.vue'
+import UnitHint from '../components/UnitHint.vue'
+import UnitSheet from '../components/UnitSheet.vue'
 import VehicleBookings from '../components/VehicleBookings.vue'
 import VehicleDocuments from '../components/VehicleDocuments.vue'
 import VehicleSheet from '../components/VehicleSheet.vue'
@@ -40,6 +42,8 @@ const holder = computed(() => holderWords(props.vehicle))
 const entering = ref(props.enter && logs.value)
 const editing = ref(false)
 const importing = ref(false)
+/** Where the unit sheet was opened from, or false while it is closed. */
+const reuniting = ref(/** @type {false|'hint'|'sheet'} */ (false))
 /**
  * The timeline row the sheet is open on, or null.
  *
@@ -143,6 +147,9 @@ useHotKey('n', () => {
 			</div>
 		</div>
 
+		<!-- Above the figures, which it may change. -->
+		<UnitHint :vehicle="vehicle" @change="reuniting = 'hint'" />
+
 		<KpiHeader ref="kpis" :vehicle="vehicle" />
 
 		<DueBanner :vehicle="vehicle" @done="closing = $event" />
@@ -192,6 +199,7 @@ useHotKey('n', () => {
 			:vehicle="vehicle"
 			@close="editing = false"
 			@import="editing = false; importing = true"
+			@units="editing = false; reuniting = 'sheet'"
 			@saved="editing = false; bookings?.reload()" />
 		<!-- Replaces the vehicle sheet: one dialog, one way out.
 		     Result and undo go to the toast. -->
@@ -199,6 +207,12 @@ useHotKey('n', () => {
 			:vehicle="vehicle"
 			@close="importing = false"
 			@imported="importing = false; written()" />
+		<!-- Replaces the vehicle sheet too. The undo goes to the toast. -->
+		<UnitSheet v-if="reuniting"
+			:vehicle="vehicle"
+			:from-hint="reuniting === 'hint'"
+			@close="reuniting = false"
+			@changed="reuniting = false; written()" />
 	</div>
 </template>
 

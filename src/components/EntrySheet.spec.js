@@ -17,7 +17,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BookingConflictError, ConflictError, RefusedError, deleteEntry, energyPrefill, expensePrefill, getVehicle, listCostCentres, listReminders, maintenancePrefill, readEntry, recordEnergy, recordExpense, recordMaintenance, recordReading, recordTrip, tripPrefill, updateEntry } from '../services/api.js'
+import { BookingConflictError, ConflictError, RefusedError, UnitsChangedError, changeUnits, deleteEntry, energyPrefill, expensePrefill, getVehicle, listBookings, listCostCentres, listReminders, maintenancePrefill, readEntry, recordEnergy, recordExpense, recordMaintenance, recordReading, recordTrip, tripPrefill, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import EntrySheet from './EntrySheet.vue'
 
@@ -25,10 +25,12 @@ import EntrySheet from './EntrySheet.vue'
 // is the only caller store.log() has, so the wiring through it is part of what is under test.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
+	changeUnits: vi.fn(),
 	deleteEntry: vi.fn(),
 	energyPrefill: vi.fn(),
 	expensePrefill: vi.fn(),
 	getVehicle: vi.fn(),
+	listBookings: vi.fn(),
 	listCostCentres: vi.fn(),
 	listReminders: vi.fn(),
 	maintenancePrefill: vi.fn(),
@@ -247,6 +249,14 @@ describe('the entry sheet', () => {
 		expect(field(wrapper, 'Counter reading').props('modelValue')).toBe('148320')
 	})
 
+	it('names the main counter of a vehicle in miles by its unit', async () => {
+		const wrapper = sheet({ ...TRUCK, odo_unit: 'mi' })
+
+		await choose(wrapper, 'Entry type', 'odometer')
+
+		expect(choices(wrapper, 'Which counter')).toEqual(['Miles', 'Engine hours'])
+	})
+
 	/** The hours are prefilled as they stand, like the kilometres. */
 	it('records engine hours on the hour chain', async () => {
 		const wrapper = sheet(TRUCK)
@@ -440,6 +450,152 @@ describe('the entry sheet', () => {
 		expect(sent[2]).not.toBe(sent[0])
 	})
 
+	/** docs/api.md#units-the-sheet-showed: the keys the write's numbers need, and no others. */
+	describe('the units it sends', () => {
+		const US = { ...VEHICLE, odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'gge', second_unit: 'h', second_value: 5004, energy_types: ['petrol', 'cng', 'electric'] }
+
+		/**
+		 * @param {import('@vue/test-utils').VueWrapper} wrapper - the mounted sheet, on a fill-up
+		 * @param {string} energy - the energy to pick
+		 * @param {Record<string, string>} typed - the fields to fill in, by their labels
+		 * @return {Promise<void>} when the write has been through
+		 */
+		async function fillUp(wrapper, energy, typed) {
+			await choose(wrapper, 'Entry type', 'energy')
+			await flushPromises()
+			await dropdown(wrapper, 'Energy').vm.$emit('update:modelValue', { id: energy, label: energy })
+			for (const [label, value] of Object.entries(typed)) {
+				await field(wrapper, label).vm.$emit('update:modelValue', value)
+			}
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+		}
+
+		it('sends the counter unit with a trip, by counter or by distance', async () => {
+			await record(sheet(US), { 'Odometer at arrival': '92150' })
+			const wrapper = sheet(US)
+			await choose(wrapper, 'Counter or distance', 'distance')
+			await record(wrapper, { Distance: '40' })
+
+			expect(vi.mocked(recordTrip).mock.calls.map(([, trip]) => /** @type {any} */ (trip).units)).toEqual([{ odo_unit: 'mi' }, { odo_unit: 'mi' }])
+		})
+
+		it('sends the volume with a liquid, the gas unit with CNG, and the counter unit only beside a counter', async () => {
+			await fillUp(sheet(US), 'petrol', { 'Amount (gal)': '10', 'Counter reading': '92150' })
+			await fillUp(sheet(US), 'cng', { 'Amount (GGE)': '8' })
+			await fillUp(sheet(US), 'electric', { 'Amount (kWh)': '40' })
+
+			expect(vi.mocked(recordEnergy).mock.calls.map(([, fill]) => /** @type {any} */ (fill).units)).toEqual([
+				{ odo_unit: 'mi', volume_unit: 'us_gal' },
+				{ gas_unit: 'gge' },
+				undefined,
+			])
+		})
+
+		it('sends the counter unit with a maintenance record only beside a counter, and none with an expense', async () => {
+			for (const odo of ['92150', '']) {
+				const wrapper = sheet(US)
+				await choose(wrapper, 'Entry type', 'maintenance')
+				await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Brakes')
+				await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', odo)
+				await saveButton(wrapper).vm.$emit('click')
+				await flushPromises()
+			}
+			const spending = sheet(US)
+			await choose(spending, 'Entry type', 'expense')
+			await field(spending, 'Amount').vm.$emit('update:modelValue', '12')
+			await saveButton(spending).vm.$emit('click')
+			await flushPromises()
+
+			expect(vi.mocked(recordMaintenance).mock.calls.map(([, work]) => /** @type {any} */ (work).units)).toEqual([{ odo_unit: 'mi' }, undefined])
+			expect(vi.mocked(recordExpense).mock.calls[0][1]).not.toHaveProperty('units')
+		})
+
+		/** Engine hours have no other unit, and no unit change touches them. */
+		it('sends the counter unit with a reading of the main counter, and none with one of the hours', async () => {
+			for (const chain of ['main', 'second']) {
+				const wrapper = sheet(US)
+				await choose(wrapper, 'Entry type', 'odometer')
+				await choose(wrapper, 'Which counter', chain)
+				await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '5011')
+				await saveButton(wrapper).vm.$emit('click')
+				await flushPromises()
+			}
+
+			expect(vi.mocked(recordReading).mock.calls.map(([, reading]) => /** @type {any} */ (reading).units)).toEqual([{ odo_unit: 'mi' }, undefined])
+		})
+
+		/**
+		 * 12 typed as gallons is not 12 litres. The sheet keeps every value for the driver to check
+		 * against the units the vehicle now has, and sends nothing until they save again.
+		 */
+		it('keeps every value and reads the vehicle again when its units changed meanwhile', async () => {
+			const METRIC = { ...US, odo_unit: 'km', volume_unit: 'l' }
+			vi.mocked(recordEnergy).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+			vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ (METRIC))
+			const wrapper = sheet(US)
+
+			await fillUp(wrapper, 'petrol', { 'Amount (gal)': '12', 'Total price': '40', 'Counter reading': '92150' })
+
+			expect(getVehicle).toHaveBeenCalledWith('v-1')
+			expect(wrapper.findComponent(NcNoteCard).props()).toMatchObject({ type: 'warning', text: 'The units of this vehicle changed while you had this open. Check the numbers before you save again.' })
+			expect(field(wrapper, 'Amount (gal)').props('modelValue')).toBe('12')
+			expect(field(wrapper, 'Total price').props('modelValue')).toBe('40')
+			expect(field(wrapper, 'Counter reading').props('modelValue')).toBe('92150')
+			expect(saveButton(wrapper).text()).toBe('Save')
+			expect(recordEnergy).toHaveBeenCalledTimes(1)
+			expect(wrapper.emitted('close')).toBeUndefined()
+
+			// The parent hands the sheet the vehicle the store read again.
+			await wrapper.setProps({ vehicle: METRIC })
+			await field(wrapper, 'Amount (l)').vm.$emit('update:modelValue', '45,4')
+			await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148302')
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+
+			const [first, second] = vi.mocked(recordEnergy).mock.calls.map(([, fill]) => /** @type {any} */ (fill))
+			expect(second).toEqual(expect.objectContaining({ amount: 45400, odo: 148302, units: { odo_unit: 'km', volume_unit: 'l' } }))
+			expect(second.client_uuid).toBe(first.client_uuid)
+			expect(wrapper.emitted('close')).toHaveLength(1)
+		})
+
+		/** What the server offered is in the old units too, and the driver checks against it. */
+		it('asks again for the last trip\'s counter and the station\'s price after a change of units', async () => {
+			const KM = { ...US, odo_unit: 'km', volume_unit: 'l' }
+			vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ (KM))
+			vi.mocked(recordTrip).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+			vi.mocked(tripPrefill).mockResolvedValueOnce({ places: [], purposes: [], partners: [], category: 'business', last: { ended_at: 1, ended_at_off: 0, end_odo: 92150 } })
+			vi.mocked(tripPrefill).mockResolvedValueOnce({ places: [], purposes: [], partners: [], category: 'business', last: { ended_at: 1, ended_at_off: 0, end_odo: 148302 } })
+			const trip = sheet(US)
+			await flushPromises()
+			await record(trip, { 'Odometer at arrival': '92200' })
+
+			expect(trip.find('.sheet__last').text()).toContain('Last trip ended at 148,302')
+
+			vi.mocked(recordEnergy).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+			vi.mocked(energyPrefill).mockResolvedValueOnce({ vat_rate: 1900, stations: [{ station: 'Shell', energy: 'petrol', unit_price: 3459 }] })
+			vi.mocked(energyPrefill).mockResolvedValueOnce({ vat_rate: 1900, stations: [{ station: 'Shell', energy: 'petrol', unit_price: 914 }] })
+			const fill = sheet(US)
+			await fillUp(fill, 'petrol', { Station: 'Shell', 'Amount (gal)': '12' })
+
+			expect(field(fill, 'Price per US gallon').props('modelValue')).toBe('0.914')
+		})
+
+		/** A new reading opens on the counter as it stood, which the vehicle read again states anew. */
+		it('opens a reading again on the counter as it stands after a change of units', async () => {
+			vi.mocked(recordReading).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+			vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...US, odo_unit: 'km', odo_value: 148302 }))
+			const wrapper = sheet({ ...US, odo_value: 92150 })
+			await choose(wrapper, 'Entry type', 'odometer')
+
+			expect(field(wrapper, 'Counter reading').props('modelValue')).toBe('92150')
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+
+			expect(field(wrapper, 'Counter reading').props('modelValue')).toBe('148302')
+		})
+	})
+
 	/** The server's arithmetic refusals name a reason, and the sheet says each in the driver's words. */
 	it.each([
 		['end_below_start', 'The counter at the end is below the start.'],
@@ -553,8 +709,86 @@ describe('the entry sheet', () => {
 			odo: 148402,
 			second_odo: 5011,
 			station: 'Shell Ring',
+			units: { odo_unit: 'km' },
 		})
 		expect(wrapper.emitted('close')?.length).toBe(1)
+	})
+
+	/** The pump's numbers in the vehicle's volume unit, kept to the thousandth of a gallon. */
+	it('writes a fill-up in gallons as the pump states it', async () => {
+		const wrapper = sheet({ ...VEHICLE, odo_unit: 'mi', volume_unit: 'us_gal', energy_types: ['petrol'] })
+
+		await choose(wrapper, 'Entry type', 'energy')
+		await flushPromises()
+		await field(wrapper, 'Amount (gal)').vm.$emit('update:modelValue', '10.532')
+		await field(wrapper, 'Price per US gallon').vm.$emit('update:modelValue', '3.459')
+		await field(wrapper, 'Total price').vm.$emit('update:modelValue', '36.43')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(recordEnergy).toHaveBeenCalledWith('v-1', expect.objectContaining({ energy: 'petrol', amount: 10532, unit_price: 3459, total: 3643 }))
+	})
+
+	/** CNG counts the vehicle's gas unit, whatever its liquids are filled in. */
+	it('writes a CNG fill-up in the gas unit of the vehicle', async () => {
+		const wrapper = sheet({ ...VEHICLE, odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'gge', energy_types: ['petrol', 'cng'] })
+
+		await choose(wrapper, 'Entry type', 'energy')
+		await flushPromises()
+		await dropdown(wrapper, 'Energy').vm.$emit('update:modelValue', { id: 'cng', label: 'CNG' })
+		await field(wrapper, 'Amount (GGE)').vm.$emit('update:modelValue', '8.25')
+		await field(wrapper, 'Price per GGE').vm.$emit('update:modelValue', '2.899')
+		await field(wrapper, 'Total price').vm.$emit('update:modelValue', '23.92')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(recordEnergy).toHaveBeenCalledWith('v-1', expect.objectContaining({ energy: 'cng', amount: 8250, unit_price: 2899, total: 2392 }))
+	})
+
+	/** The column keeps hundredths, so the third decimal of a dinar rounds, and the sheet says so. */
+	it('reads a dinar to the thousandth and shows what it saves', async () => {
+		const wrapper = sheet({ ...TRUCK, currency: 'KWD' })
+
+		await choose(wrapper, 'Entry type', 'energy')
+		await flushPromises()
+		await field(wrapper, 'Amount (l)').vm.$emit('update:modelValue', '48,2')
+		await field(wrapper, 'Total price').vm.$emit('update:modelValue', '1.234')
+		expect(field(wrapper, 'Total price').props('helperText')).toBe('Saved as KWD 1.230')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(recordEnergy).toHaveBeenCalledWith('v-1', expect.objectContaining({ total: 123 }))
+	})
+
+	it('takes whole yen and refuses a fraction of one', async () => {
+		const wrapper = sheet({ ...TRUCK, currency: 'JPY' })
+
+		await choose(wrapper, 'Entry type', 'expense')
+		await flushPromises()
+		await field(wrapper, 'Amount').vm.$emit('update:modelValue', '5000,5')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		expect(recordExpense).not.toHaveBeenCalled()
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('Type a whole amount: JPY has no decimals.')
+
+		await field(wrapper, 'Amount').vm.$emit('update:modelValue', '5000')
+		expect(field(wrapper, 'Amount').props('helperText')).toBe('')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		expect(recordExpense).toHaveBeenCalledWith('v-1', expect.objectContaining({ amount: 500000 }))
+	})
+
+	it('reads a maintenance cost in the currency\'s decimals', async () => {
+		const wrapper = sheet({ ...TRUCK, currency: 'KWD' })
+
+		await choose(wrapper, 'Entry type', 'maintenance')
+		await flushPromises()
+		await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Oil change')
+		await field(wrapper, 'Cost').vm.$emit('update:modelValue', '12.345')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(recordMaintenance).toHaveBeenCalledWith('v-1', expect.objectContaining({ cost: 1235 }))
 	})
 
 	/**
@@ -739,6 +973,7 @@ describe('the entry sheet', () => {
 			vat_rate: 1900,
 			odo: 148402,
 			second_odo: 5011,
+			units: { odo_unit: 'km' },
 		})
 		expect(wrapper.emitted('close')?.length).toBe(1)
 	})
@@ -814,6 +1049,22 @@ describe('the entry sheet', () => {
 			await saveButton(wrapper).vm.$emit('click')
 			await flushPromises()
 			expect(vi.mocked(recordMaintenance).mock.calls[0][1]).toMatchObject({ type: 'service', closes: 'rem-oil' })
+		})
+
+		/** Closing a reminder moves its due, a value in the counter unit, with no counter typed. */
+		it('ends the undo of a unit change with a record that closes a reminder', async () => {
+			useVehiclesStore().reunited = { vehicle: 'v-1' }
+			const wrapper = sheet()
+			await choose(wrapper, 'Entry type', 'maintenance')
+			await flushPromises()
+			await dropdown(wrapper, 'Type').vm.$emit('update:modelValue', { id: 'service', label: 'Service' })
+			await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Oil change')
+
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+
+			expect(vi.mocked(recordMaintenance).mock.calls[0][1]).toMatchObject({ closes: 'rem-oil' })
+			expect(useVehiclesStore().reunited).toBeNull()
 		})
 
 		/** A chip somebody tapped is their word, and the type no longer moves it. */
@@ -906,6 +1157,24 @@ describe('the entry sheet', () => {
 			notes: 'Full year',
 		})
 		expect(wrapper.emitted('close')?.length).toBe(1)
+	})
+
+	/** An Expense holds no value in a unit, so a unit change's undo outlives it (store.wrote()). */
+	it('leaves the undo of a unit change standing after a new expense', async () => {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000900 })
+		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		const wrapper = sheet()
+
+		await choose(wrapper, 'Entry type', 'expense')
+		await flushPromises()
+		await field(wrapper, 'Amount').vm.$emit('update:modelValue', '12,00')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(recordExpense).toHaveBeenCalled()
+		expect(store.reunited).toEqual({ vehicle: 'v-1' })
 	})
 
 	/** A VAT-free category opens the rate at 0, another restores the day's; a typed rate stays. */
@@ -1222,6 +1491,18 @@ describe('the entry sheet on an Entry from the timeline', () => {
 	})
 
 	/** A stored 0 is a stated rate: it opens as 0 and goes back as 0, not as "not stated". */
+	/** A fraction of a yen came from a file; an edit that does not touch the total keeps it. */
+	it('keeps a stored fraction of a yen through an edit', async () => {
+		const wrapper = sheet({ ...TRUCK, currency: 'JPY' }, { ...FILL_ROW, energy: { ...FILL, total: 500050 } })
+		await flushPromises()
+
+		expect(field(wrapper, 'Total price').props('modelValue')).toBe('5000.5')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(vi.mocked(updateEntry).mock.calls[0][3]).toHaveProperty('total', 500050)
+	})
+
 	it('keeps a rate of 0 through an edit', async () => {
 		const wrapper = sheet(TRUCK, { ...FILL_ROW, energy: { ...FILL, vat_rate: 0 } })
 		await flushPromises()
@@ -1251,13 +1532,17 @@ describe('the entry sheet on an Entry from the timeline', () => {
 			vat_rate: 1900,
 			odo: 148400,
 			station: 'Aral Hauptstr.',
+			units: { odo_unit: 'km' },
 		})
 		expect(recordEnergy).not.toHaveBeenCalled()
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 		expect(wrapper.emitted('close')).toHaveLength(1)
 	})
 
-	/** Undo writes the Entry as opened, price included, under the token the edit answered with. */
+	/**
+	 * Undo writes the Entry as opened, price included, under the token the edit answered with, and
+	 * in the units it was read in: a unit change since refuses it (docs/api.md#units-the-sheet-showed).
+	 */
 	it('leaves the way back to what the Entry said with the store', async () => {
 		const wrapper = sheet(TRUCK, FILL_ROW)
 		await field(wrapper, 'Total price').vm.$emit('update:modelValue', '84,10')
@@ -1268,7 +1553,7 @@ describe('the entry sheet on an Entry from the timeline', () => {
 			vehicle: 'v-1',
 			type: 'energy',
 			entry: expect.objectContaining({ uuid: 'e-1', updated_at: 1750000001 }),
-			before: expect.objectContaining({ total: 8210, unit_price: 1703, amount: 48200, full_tank: false }),
+			before: expect.objectContaining({ total: 8210, unit_price: 1703, amount: 48200, full_tank: false, units: { odo_unit: 'km' } }),
 		})
 	})
 
@@ -1302,6 +1587,54 @@ describe('the entry sheet on an Entry from the timeline', () => {
 		expect(readEntry).toHaveBeenCalledWith('v-1', 'energy', 'e-1')
 		expect(updateEntry).toHaveBeenLastCalledWith('v-1', 'energy', expect.objectContaining({ updated_at: 1750000900 }), expect.objectContaining({ amount: 48200 }))
 		expect(wrapper.emitted('close')).toHaveLength(1)
+	})
+
+	/**
+	 * A conversion moved the Entry's token as well, and what the sheet opened on is in units the
+	 * vehicle no longer has: the save after the check goes out under the token read back, and
+	 * offers no way back to the old numbers.
+	 */
+	it('reads the Entry back after a change of units, and offers no undo to what it opened on', async () => {
+		const GALLONS = { ...TRUCK, volume_unit: 'us_gal' }
+		vi.mocked(updateEntry).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ (GALLONS))
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ ...FILL_ROW, energy: { ...FILL, amount: 12733, updated_at: 1750000900 } }))
+		const wrapper = sheet({ ...TRUCK, volume_unit: 'l' }, FILL_ROW)
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(readEntry).toHaveBeenCalledWith('v-1', 'energy', 'e-1')
+		expect(field(wrapper, 'Amount (l)').props('modelValue')).toBe('12.733')
+		expect(saveButton(wrapper).text()).toBe('Save')
+
+		await wrapper.setProps({ vehicle: GALLONS })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateEntry).toHaveBeenLastCalledWith('v-1', 'energy', expect.objectContaining({ updated_at: 1750000900 }), expect.objectContaining({ amount: 12733, units: { odo_unit: 'km', volume_unit: 'us_gal' } }))
+		expect(useVehiclesStore().saved).toEqual(expect.objectContaining({ type: 'energy', before: null }))
+	})
+
+	/**
+	 * A counter the driver left as the Entry said is the old unit's number: saved under the new
+	 * units it would turn 12,000 km into 12,000 mi. The Entry read back says it in the new unit.
+	 * What the driver typed stays theirs to check.
+	 */
+	it('takes each number nobody typed from the Entry read back after a change of units', async () => {
+		const trip = { uuid: 't-1', updated_at: 1750000000, started_at: 1788391800, started_at_off: 120, ended_at: 1788397200, ended_at_off: 120, start_odo: 12000, end_odo: 12100, distance: null, from_label: 'Munich', to_label: 'Augsburg', purpose: 'Client visit', partner: null, category: 'business' }
+		const MILES = { ...TRUCK, odo_unit: 'mi' }
+		vi.mocked(updateEntry).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ (MILES))
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'trip', trip: { ...trip, start_odo: 7456, end_odo: 7519, updated_at: 1750000900 } }))
+		const wrapper = sheet(TRUCK, { type: 'trip', occurred_at: 1788391800, occurred_at_off: 120, trip, reading: null, may: ['edit', 'delete'] })
+		await field(wrapper, 'Purpose').vm.$emit('update:modelValue', 'Workshop')
+		await field(wrapper, 'Odometer at arrival').vm.$emit('update:modelValue', '12150')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(field(wrapper, 'Odometer at departure').props('modelValue')).toBe('7456')
+		expect(field(wrapper, 'Odometer at arrival').props('modelValue')).toBe('12150')
+		expect(field(wrapper, 'Purpose').props('modelValue')).toBe('Workshop')
 	})
 
 	/** Nothing asks "are you sure?": the way back is the toast's (src/components/UndoToast.vue). */
@@ -1442,6 +1775,22 @@ describe('the entry sheet on a returned booking', () => {
 		await flushPromises()
 
 		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('only a booking whose car is back is logged as a trip')
+	})
+
+	/** The handover's counters were converted with the booking, so the draft is read again. */
+	it('takes the handover\'s counters from the booking read back after a change of units', async () => {
+		vi.mocked(recordTrip).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, odo_unit: 'mi' }))
+		vi.mocked(listBookings).mockResolvedValue(/** @type {any} */ ([{ ...BACK, trip_draft: { ...BACK.trip_draft, start_odo: 32311, end_odo: 32398 } }]))
+		const wrapper = fromBooking()
+
+		await dropdown(wrapper, 'Category').vm.$emit('update:modelValue', { id: 'business', label: 'Business' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(listBookings).toHaveBeenCalledWith('v-1', { from: 1790935200 })
+		expect(field(wrapper, 'Odometer at departure').props('modelValue')).toBe('32311')
+		expect(field(wrapper, 'Odometer at arrival').props('modelValue')).toBe('32398')
 	})
 })
 

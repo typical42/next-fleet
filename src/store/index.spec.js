@@ -7,7 +7,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, createVehicle, deleteEntry, deleteVehicle, detachDocument, getVehicle, leaveVehicle, listVehicles, OfflineError, readInbox, recordMaintenance, recordReading, recordTrip, RefusedError, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, updateEntry, updateVehicle } from '../services/api.js'
+import { changeUnits, ConflictError, createVehicle, deleteEntry, deleteVehicle, detachDocument, getVehicle, leaveVehicle, listVehicles, OfflineError, readInbox, recordMaintenance, recordReading, recordTrip, RefusedError, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, undoUnits, updateEntry, updateVehicle } from '../services/api.js'
 import { useInboxStore } from './inbox.js'
 import { useVehiclesStore } from './index.js'
 
@@ -15,6 +15,7 @@ import { useVehiclesStore } from './index.js'
 // store does with the two answers it can get.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
+	changeUnits: vi.fn(),
 	createVehicle: vi.fn(),
 	deleteEntry: vi.fn(),
 	deleteVehicle: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../services/api.js', async (original) => ({
 	restoreVehicle: vi.fn(),
 	runImport: vi.fn(),
 	undoImport: vi.fn(),
+	undoUnits: vi.fn(),
 	updateEntry: vi.fn(),
 	updateVehicle: vi.fn(),
 }))
@@ -508,6 +510,121 @@ describe('vehicles store', () => {
 			store.forget()
 
 			expect(store.imported).toBeNull()
+		})
+	})
+
+	describe('a unit change', () => {
+		const ASKED = { odo_unit: 'mi', convert: ['odo_unit'] }
+
+		/** The vehicle's answer carries the new units and token; the undo is the toast's. */
+		it('holds the changed vehicle and offers the way back', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'mi', updated_at: 2 }))
+
+			await store.reunit('a', ASKED)
+
+			expect(changeUnits).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'a', updated_at: 1 }), ASKED)
+			expect(store.byUuid.get('a')?.odo_unit).toBe('mi')
+			expect(store.reunited).toEqual({ vehicle: 'a' })
+			expect(store.restored).toBe(1)
+		})
+
+		it('is undone on the token the change answered with', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'mi', updated_at: 2 }))
+			vi.mocked(undoUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'km', updated_at: 3 }))
+			await store.reunit('a', ASKED)
+
+			await store.restore()
+
+			expect(undoUnits).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 2 }))
+			expect(store.byUuid.get('a')?.odo_unit).toBe('km')
+			expect(store.reunited).toBeNull()
+			expect(store.restored).toBe(2)
+		})
+
+		/** Once a value in a unit changed the undo is refused; the toast says so and the offer is its to drop. */
+		it('keeps the offer when the undo is refused', async () => {
+			const store = useVehiclesStore()
+			const refusal = new RefusedError('later', 'not_undoable')
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			vi.mocked(undoUnits).mockRejectedValue(refusal)
+			await store.reunit('a', ASKED)
+
+			await expect(store.restore()).rejects.toBe(refusal)
+
+			expect(store.reunited).toEqual({ vehicle: 'a' })
+		})
+
+		/** An entry with a value in a unit ends the undo on the server, so the offer goes with it. */
+		it('is spent once an entry with a value in a unit is written to its vehicle', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			await store.reunit('a', ASKED)
+
+			store.wrote('a', 'odometer', { uuid: 'r-1', updated_at: 3 })
+
+			expect(store.reunited).toBeNull()
+		})
+
+		/** A value in a unit written another way, a reminder or a handover, ends it too. */
+		it('is spent on that vehicle only once a value in a unit is written', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			await store.reunit('a', ASKED)
+
+			store.measured('b')
+			expect(store.reunited).toEqual({ vehicle: 'a' })
+			store.measured('a')
+			expect(store.reunited).toBeNull()
+		})
+
+		/**
+		 * A reminder by the counter or a handover freezes the counter unit, and its write reads no
+		 * vehicle back: the edit sheet would offer the unit as free.
+		 */
+		it('reads the vehicle again whose counter a value written another way may have frozen', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', units_frozen: { odo_unit: false, volume_unit: false, gas_unit: false } }))
+			store.upsert(vehicle({ uuid: 'b', units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false } }))
+			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false } }))
+
+			await store.measured('b')
+			expect(getVehicle).not.toHaveBeenCalled()
+			await store.measured('a')
+
+			expect(getVehicle).toHaveBeenCalledWith('a')
+			expect(store.byUuid.get('a')?.units_frozen?.odo_unit).toBe(true)
+		})
+
+		/** One without, such as an expense, leaves it open there, so the offer stands. */
+		it('stands after an entry with no value in a unit', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			await store.reunit('a', ASKED)
+
+			store.wrote('a', 'expense', { uuid: 'x-1', updated_at: 3 }, null, false)
+
+			expect(store.reunited).toEqual({ vehicle: 'a' })
+		})
+
+		it('gives way to the next offer', async () => {
+			const store = useVehiclesStore()
+			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
+			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'x-1', updated_at: 2 })
+			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
+			await store.reunit('a', ASKED)
+
+			await store.strike('a', 'expense', { uuid: 'x-1', updated_at: 1 })
+
+			expect(store.reunited).toBeNull()
 		})
 	})
 

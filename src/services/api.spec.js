@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, checkIn, checkOut, closeGap, createBooking, ImportRefusedError, listBookers, listBookings, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, updateEntry, updateVehicle } from './api.js'
+import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, checkIn, checkOut, closeGap, createBooking, ImportRefusedError, listBookers, listBookings, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, UnitsChangedError, updateEntry, updateVehicle } from './api.js'
 
 vi.mock('@nextcloud/router', () => ({
 	generateUrl: (/** @type {string} */ path) => `/index.php${path}`,
@@ -234,22 +234,22 @@ describe('readKpis', () => {
 })
 
 describe('readStatistics', () => {
-	it('asks for one vehicle\'s range in the zone it names, and says whether VAT is reclaimed', async () => {
+	it('asks for one vehicle\'s range in the zone it names, and says whether VAT is reclaimed and in which units', async () => {
 		const fetch = answers(200, { bucket: 'month', buckets: [], vehicles: [], costs: [], co2: null })
 
-		await readStatistics({ vehicle: vehicle.uuid, from: '2026-01-01', to: '2027-01-01', tz: 'Europe/Berlin', net: false })
+		await readStatistics({ vehicle: vehicle.uuid, from: '2026-01-01', to: '2027-01-01', tz: 'Europe/Berlin', net: false, units: 'mine' })
 
 		const [url, options] = fetch.mock.calls[0]
-		expect(url).toBe(`/index.php/apps/nextfleet/api/statistics?vehicle=${vehicle.uuid}&from=2026-01-01&to=2027-01-01&tz=Europe%2FBerlin&net=false`)
+		expect(url).toBe(`/index.php/apps/nextfleet/api/statistics?vehicle=${vehicle.uuid}&from=2026-01-01&to=2027-01-01&tz=Europe%2FBerlin&net=false&units=mine`)
 		expect(options.method).toBe('GET')
 	})
 
 	it('names no vehicle and no days for all of every vehicle', async () => {
 		const fetch = answers(200, { bucket: 'year', buckets: [], vehicles: [], costs: [], co2: null })
 
-		await readStatistics({ vehicle: '', tz: 'UTC', net: true })
+		await readStatistics({ vehicle: '', tz: 'UTC', net: true, units: 'vehicle' })
 
-		expect(fetch.mock.calls[0][0]).toBe('/index.php/apps/nextfleet/api/statistics?tz=UTC&net=true')
+		expect(fetch.mock.calls[0][0]).toBe('/index.php/apps/nextfleet/api/statistics?tz=UTC&net=true&units=vehicle')
 	})
 })
 
@@ -306,6 +306,15 @@ describe('updateVehicle', () => {
 
 		expect(failure).toBeInstanceOf(RefusedError)
 		expect([failure.message, failure.reason]).toEqual(['currency stays', 'currency_in_use'])
+	})
+
+	/** A refused unit undo names what ended it (docs/api.md#the-unit-change). */
+	it('carries what ended an undo', async () => {
+		answers(400, { message: 'a new fill-up', reason: 'not_undoable', ended: 'entry' })
+
+		const failure = await updateVehicle(vehicle).catch((error) => error)
+
+		expect([failure.reason, failure.ended]).toEqual(['not_undoable', 'entry'])
 	})
 })
 
@@ -725,6 +734,19 @@ describe('the booking calls', () => {
 		expect(fetch.mock.calls[1][1].method).toBe('POST')
 		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(handover)
 	})
+
+	/**
+	 * The values are wrong this time, not the version: a sheet that offered "Save anyway" here
+	 * would store them in a unit nobody typed (docs/api.md#units-the-sheet-showed).
+	 */
+	it('tells a change of units apart from a conflict', async () => {
+		answers(412, { message: 'The units of the vehicle changed since you read it', conflict: true, reason: 'units_changed' })
+
+		const failure = await checkIn(vehicle.uuid, booking, { odo: 52150, at_off: 120, units: { odo_unit: 'km' } }).catch((error) => error)
+
+		expect(failure).toBeInstanceOf(UnitsChangedError)
+		expect(failure).not.toBeInstanceOf(ConflictError)
+	})
 })
 
 describe('the grant calls', () => {
@@ -781,12 +803,12 @@ describe('the partner calls', () => {
 		const fetch = answers(200, [])
 
 		await listPartners()
-		await readPartnerTrips('p-1', { from: '2026-01-01', to: '2027-01-01' })
-		await readPartnerTrips('p-1', {})
+		await readPartnerTrips('p-1', { from: '2026-01-01', to: '2027-01-01' }, 'mine')
+		await readPartnerTrips('p-1', {}, 'vehicle')
 
 		expect(fetch.mock.calls[0][0]).toBe(base)
-		expect(fetch.mock.calls[1][0]).toBe(`${base}/p-1/trips?from=2026-01-01&to=2027-01-01`)
-		expect(fetch.mock.calls[2][0]).toBe(`${base}/p-1/trips`)
+		expect(fetch.mock.calls[1][0]).toBe(`${base}/p-1/trips?from=2026-01-01&to=2027-01-01&units=mine`)
+		expect(fetch.mock.calls[2][0]).toBe(`${base}/p-1/trips?units=vehicle`)
 	})
 
 	it('writes the whole record, merges and deletes, each with the token it read', async () => {
@@ -807,9 +829,9 @@ describe('the partner calls', () => {
 	})
 
 	it('saves the trips of a period as CSV from a download address', () => {
-		expect(partnerCsvUrl('p-1', { from: '2026-01-01', to: '2027-01-01' }))
-			.toBe('/index.php/apps/nextfleet/partners/p-1/csv?from=2026-01-01&to=2027-01-01')
-		expect(partnerCsvUrl('p-1', {})).toBe('/index.php/apps/nextfleet/partners/p-1/csv')
+		expect(partnerCsvUrl('p-1', { from: '2026-01-01', to: '2027-01-01' }, 'mine'))
+			.toBe('/index.php/apps/nextfleet/partners/p-1/csv?from=2026-01-01&to=2027-01-01&units=mine')
+		expect(partnerCsvUrl('p-1', {}, 'vehicle')).toBe('/index.php/apps/nextfleet/partners/p-1/csv?units=vehicle')
 	})
 })
 

@@ -17,6 +17,9 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<Maintenance>
  */
 class MaintenanceMapper extends BaseMapper {
+	/** The columns that hold a value on the counter: the record's own Reading, a due its close kept or set. */
+	private const COUNTED = ['odo', 'closed_due_odo', 'next_due_odo'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_maintenance', Maintenance::class);
 	}
@@ -46,6 +49,26 @@ class MaintenanceMapper extends BaseMapper {
 	/** @throws \OCP\DB\Exception */
 	public function hasMoney(int $vehicleId): bool {
 		return $this->anySet($vehicleId, ['cost']);
+	}
+
+	/**
+	 * Whether any record, deleted ones included, holds a value on the counter (UnitRows).
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
+	/**
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
 	}
 
 	/**

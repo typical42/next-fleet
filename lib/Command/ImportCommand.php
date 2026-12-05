@@ -36,7 +36,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 class ImportCommand extends Command {
 	/** The dimensions a user states units for; the others have one unit each. */
-	private const ASKED_UNITS = ['distance', 'volume'];
+	private const ASKED_UNITS = ['distance', 'volume', 'gas'];
 
 	public function __construct(
 		private ImportService $import,
@@ -55,7 +55,7 @@ class ImportCommand extends Command {
 			->addArgument('path', InputArgument::REQUIRED, 'the file\'s path in the user\'s Files')
 			->addOption('importer', null, InputOption::VALUE_REQUIRED, 'lubelogger or spritmonitor')
 			->addOption('record-type', null, InputOption::VALUE_REQUIRED, 'what the file holds, e.g. fuel')
-			->addOption('units', null, InputOption::VALUE_REQUIRED, 'the file\'s distance and volume units, e.g. km,l or mi,us_gal')
+			->addOption('units', null, InputOption::VALUE_REQUIRED, 'the file\'s distance, volume and CNG units, e.g. km,l, mi,us_gal,gge or h,l; each value converts to the vehicle\'s')
 			->addOption('date-order', null, InputOption::VALUE_REQUIRED, 'dmy or mdy, when every date fits both')
 			->addOption('energy', null, InputOption::VALUE_REQUIRED, 'the energy of the fill-ups, when the vehicle takes several')
 			->addOption('map', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'a cost category text and what it becomes, e.g. "Steuer:expense.tax" or "Wäsche:skip"')
@@ -157,7 +157,8 @@ class ImportCommand extends Command {
 	}
 
 	/**
-	 * `km,l` as the screen's `{distance: km, volume: l}`: each unit names its own dimension.
+	 * `km,l` as the screen's `{distance: km, volume: l}`: each unit names its own dimension, since no
+	 * two dimensions share a unit's name.
 	 *
 	 * @return array<string, string>
 	 * @throws \InvalidArgumentException
@@ -165,7 +166,7 @@ class ImportCommand extends Command {
 	private static function units(mixed $option): array {
 		$dimensions = [];
 		foreach (self::ASKED_UNITS as $dimension) {
-			$dimensions += array_fill_keys(array_keys(Values::UNITS[$dimension]), $dimension);
+			$dimensions += array_fill_keys(Values::units($dimension), $dimension);
 		}
 		$units = [];
 		foreach ($option === null ? [] : explode(',', (string)$option) as $unit) {

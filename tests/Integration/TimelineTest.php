@@ -63,7 +63,7 @@ class TimelineTest extends TestCase {
 		$this->vehicles = \OCP\Server::get(VehicleService::class);
 
 		$this->forgetTestRows();
-		$this->uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 123'])->getUuid();
+		$this->uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 123', 'jurisdiction' => 'de'])->getUuid();
 	}
 
 	protected function tearDown(): void {

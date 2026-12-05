@@ -182,6 +182,33 @@ class LogbookExportTest extends TestCase {
 	}
 
 	/**
+	 * The same route on a car counting kilometres and on one counting miles: the Fahrtenbuch keeps
+	 * what each counter read, adds the kilometres of the trip in miles beside them, and names the
+	 * factor. 75 mi are 120.7008 km, so 121.
+	 */
+	public function testTheSameRouteInMilesKeepsItsMilesAndShowsItsKilometres(): void {
+		$km = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 134', 'jurisdiction' => 'de', 'odo_unit' => 'km'])->getUuid();
+		$mi = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-US 135', 'jurisdiction' => 'de', 'odo_unit' => 'mi'])->getUuid();
+		$january = gmmktime(8, 0, 0, 1, 10, $this->year);
+		$this->trip($km, $january, ['start_odo' => 1000, 'end_odo' => 1120]);
+		$this->trip($mi, $january, ['start_odo' => 1000, 'end_odo' => 1075]);
+
+		[$kmLines, $kmPage] = $this->printed($km, $this->year);
+		[$miLines, $miPage] = $this->printed($mi, $this->year);
+		$headers = static fn (\DOMXPath $page): array => array_map(
+			static fn (\DOMNode $th): string => trim($th->textContent),
+			iterator_to_array($page->query('//table/thead/tr/th') ?: []),
+		);
+
+		$this->assertSame(['Km-Stand Beginn', 'Km-Stand Ende', 'Kilometer', 'Abfahrtsort'], array_slice($headers($kmPage), 2, 4));
+		$this->assertStringContainsString('1.0001.120120', $kmLines[0]);
+		$this->assertSame(['Meilenstand Beginn', 'Meilenstand Ende', 'Meilen', 'Kilometer'], array_slice($headers($miPage), 2, 4));
+		$this->assertStringContainsString('1.0001.07575121', $miLines[0]);
+		$this->assertStringContainsString('Meilen × 1,609344', (string)$miPage->evaluate('string(//body)'));
+		$this->assertStringNotContainsString('Meilen', (string)$kmPage->evaluate('string(//body)'));
+	}
+
+	/**
 	 * A country nobody has written prints a plain listing (the generic profile), built by the app's
 	 * container with the reader's `IL10N`. Nextcloud's formatter has to read the trip's own offset:
 	 * half past midnight on New Year's Day in Berlin is 23:30 UTC the day before.

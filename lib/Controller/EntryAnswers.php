@@ -13,6 +13,7 @@ use OCA\NextFleet\Exception\AlreadyCreatedException;
 use OCA\NextFleet\Exception\BookingConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
@@ -44,6 +45,11 @@ trait EntryAnswers {
 		} catch (BookingConflictException $e) {
 			// The booking in the way travels with the refusal, so the sheet names it.
 			return new DataResponse(['message' => $e->getMessage(), 'booking' => $e->booking], Http::STATUS_CONFLICT);
+		} catch (UnitsChangedException $e) {
+			return new DataResponse(
+				['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => $e->reason],
+				Http::STATUS_PRECONDITION_FAILED,
+			);
 		} catch (StaleUpdateException) {
 			// `conflict` sets this apart from a failed CSRF check (docs/architecture.md#concurrency).
 			return new DataResponse(
@@ -51,7 +57,7 @@ trait EntryAnswers {
 				Http::STATUS_PRECONDITION_FAILED,
 			);
 		} catch (RefusedException $e) {
-			return new DataResponse(['message' => $e->getMessage(), 'reason' => $e->reason], Http::STATUS_BAD_REQUEST);
+			return new DataResponse($e->answer(), Http::STATUS_BAD_REQUEST);
 		} catch (\InvalidArgumentException $e) {
 			return new DataResponse(['message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}

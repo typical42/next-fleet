@@ -18,6 +18,7 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\CurrencyInUseException;
+use OCA\NextFleet\Exception\UnitInUseException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\BookingNotices;
 use OCA\NextFleet\Service\CostCentreLinks;
@@ -26,6 +27,8 @@ use OCA\NextFleet\Service\GrantNotices;
 use OCA\NextFleet\Service\MoneyRows;
 use OCA\NextFleet\Service\NotificationService;
 use OCA\NextFleet\Service\SyncEpoch;
+use OCA\NextFleet\Service\UnitDefaults;
+use OCA\NextFleet\Service\UnitRows;
 use OCA\NextFleet\Service\VehicleAccess;
 use OCA\NextFleet\Service\VehicleService;
 use OCA\NextFleet\Tests\Fixture\SharedCases;
@@ -34,6 +37,7 @@ use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IUserManager;
+use OCP\L10N\IFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -60,7 +64,10 @@ class VehicleServiceTest extends TestCase {
 	private IDBConnection&MockObject $db;
 	private IUserManager&MockObject $users;
 	private MoneyRows&MockObject $money;
+	private UnitRows&MockObject $unitRows;
 	private SyncEpoch&MockObject $epoch;
+	/** The owner's Nextcloud locale. */
+	private string $locale = 'de_DE';
 
 	protected function setUp(): void {
 		$this->epoch = $this->createMock(SyncEpoch::class);
@@ -93,9 +100,13 @@ class VehicleServiceTest extends TestCase {
 			$this->calls[] = 'rollBack';
 		});
 		$this->money = $this->createMock(MoneyRows::class);
+		$this->unitRows = $this->createMock(UnitRows::class);
 
+		// The owner reads German: the defaults a create takes are then Germany's (UnitDefaultsTest).
 		$this->config = $this->createMock(IConfig::class);
-		$this->config->method('getUserValue')->willReturnArgument(3);
+		$this->config->method('getUserValue')->willReturnCallback(
+			fn (string $uid, string $app, string $key, mixed $default): mixed => $app === 'core' && $key === 'locale' ? $this->locale : $default,
+		);
 
 		// The rules of who reaches what are VehicleAccess's own (VehicleAccessTest); here it
 		// stands for the answer: the owner may everything, a manager all but own, the driver may
@@ -117,7 +128,6 @@ class VehicleServiceTest extends TestCase {
 			$this->mapper,
 			$this->access,
 			$this->config,
-			$this->jurisdictions(),
 			$this->audit,
 			$this->db,
 			$this->createMock(ReminderRecipientMapper::class),
@@ -132,6 +142,8 @@ class VehicleServiceTest extends TestCase {
 			$this->createMock(AccessMapper::class),
 			$this->epoch,
 			$costCentres ?? $this->createMock(CostCentreLinks::class),
+			$this->unitRows,
+			new UnitDefaults($this->config, $this->createMock(IFactory::class), $this->users, $this->jurisdictions()),
 		);
 	}
 
@@ -207,11 +219,39 @@ class VehicleServiceTest extends TestCase {
 		$this->assertSame('uk', $vehicle->getJurisdiction());
 	}
 
-	/** Germany, the first jurisdiction, is what a user who never chose one gets. */
-	public function testCreateFallsBackToTheFirstJurisdiction(): void {
+	/** A user who never chose one gets the country of their locale's region (UnitDefaults). */
+	public function testCreateFallsBackToTheJurisdictionOfTheLocale(): void {
 		$vehicle = $this->service()->create('alice', []);
 
 		$this->assertSame('de', $vehicle->getJurisdiction());
+	}
+
+	/** The generic profile states no currency, so the region's is taken. */
+	public function testCreateUnderAProfileWithNoCurrencyTakesTheRegions(): void {
+		$this->locale = 'ja_JP';
+
+		$this->assertSame('JPY', $this->service()->create('alice', ['jurisdiction' => 'generic'])->getCurrency());
+	}
+
+	/** An owner in the United States gets miles, US gallons, mpg and dollars without choosing anything. */
+	public function testCreateTakesTheOwnersUnitDefaults(): void {
+		$this->locale = 'en_US';
+
+		$vehicle = $this->service()->create('alice', []);
+
+		$this->assertSame(
+			['generic', 'mi', 'us_gal', 'kg', 'mpg_us', 'USD'],
+			[$vehicle->getJurisdiction(), $vehicle->getOdoUnit(), $vehicle->getVolumeUnit(), $vehicle->getGasUnit(), $vehicle->getConsumptionUnit(), $vehicle->getCurrency()],
+		);
+	}
+
+	/** A unit the request states wins over the default, each on its own. */
+	public function testARequestOutranksTheUnitDefaults(): void {
+		$this->locale = 'en_US';
+
+		$vehicle = $this->service()->create('alice', ['volume_unit' => 'l', 'consumption_unit' => 'l_100km']);
+
+		$this->assertSame(['mi', 'l', 'l_100km'], [$vehicle->getOdoUnit(), $vehicle->getVolumeUnit(), $vehicle->getConsumptionUnit()]);
 	}
 
 	/**
@@ -222,13 +262,13 @@ class VehicleServiceTest extends TestCase {
 		$this->config = $this->createMock(IConfig::class);
 		$this->config->method('getUserValue')->willReturn('Bundesrepublik Deutschland');
 
-		$this->assertSame('de', $this->service()->create('alice', [])->getJurisdiction());
+		$this->assertSame('generic', $this->service()->create('alice', [])->getJurisdiction());
 	}
 
 	/**
 	 * The create sheet asks for four fields (docs/ui.md), so the rest of what a row needs is
-	 * decided here: a car, in service. The unit and the currency are the profile's
-	 * (testCreateTakesUnitsAndCurrencyFromTheProfile).
+	 * decided here: a car, in service. The units and the currency are the owner's defaults
+	 * (testCreateTakesUnitsAndCurrencyFromTheLocale).
 	 */
 	public function testCreateFillsInWhatTheSheetDoesNotAsk(): void {
 		$vehicle = $this->service()->create('alice', []);
@@ -237,12 +277,8 @@ class VehicleServiceTest extends TestCase {
 		$this->assertSame('active', $vehicle->getLifecycle());
 	}
 
-	/**
-	 * What a country decides is asked of its profile, not held as a literal here
-	 * (docs/contributing.md): under Germany a new vehicle counts kilometres and is priced in
-	 * euros.
-	 */
-	public function testCreateTakesUnitsAndCurrencyFromTheProfile(): void {
+	/** An owner in Germany gets kilometres, euros and the German rules. */
+	public function testCreateTakesUnitsAndCurrencyFromTheLocale(): void {
 		$vehicle = $this->service()->create('alice', []);
 
 		$this->assertSame('de', $vehicle->getJurisdiction());
@@ -252,9 +288,11 @@ class VehicleServiceTest extends TestCase {
 
 	/**
 	 * "I don't know" is an answer and has to break nothing: the generic profile names no
-	 * currency, so the vehicle carries none and states its own later.
+	 * currency, nor does a locale without a region, so the vehicle carries none and states its
+	 * own later.
 	 */
 	public function testCreateUnderAProfileWithNoCurrencyWritesNone(): void {
+		$this->locale = 'en';
 		$vehicle = $this->service()->create('alice', ['jurisdiction' => 'generic']);
 
 		$this->assertSame('generic', $vehicle->getJurisdiction());
@@ -281,6 +319,7 @@ class VehicleServiceTest extends TestCase {
 	 * and the generic profile answers for it (lib/Jurisdiction/Jurisdictions.php).
 	 */
 	public function testAnUnknownJurisdictionIsAnsweredByTheGenericProfile(): void {
+		$this->locale = 'en';
 		$vehicle = $this->service()->create('alice', ['jurisdiction' => 'uk']);
 
 		$this->assertSame('uk', $vehicle->getJurisdiction());
@@ -401,6 +440,207 @@ class VehicleServiceTest extends TestCase {
 		$this->assertSame('truck', $vehicle->getVehicleType());
 		$this->assertSame('km', $vehicle->getOdoUnit());
 		$this->assertSame('h', $vehicle->getSecondUnit());
+	}
+
+	/** A car bought abroad keeps the counter it was built with (docs/adr/0014-a-measured-value-keeps-its-unit.md). */
+	public function testAVehicleCountsMiles(): void {
+		$vehicle = $this->service()->create('alice', ['odo_unit' => 'mi']);
+
+		$this->assertSame('mi', $vehicle->getOdoUnit());
+	}
+
+	public function testATruckCountsEngineHoursBesideItsMiles(): void {
+		$vehicle = $this->service()->create('alice', ['vehicle_type' => 'truck', 'odo_unit' => 'mi', 'second_unit' => 'h']);
+
+		$this->assertSame(['mi', 'h'], [$vehicle->getOdoUnit(), $vehicle->getSecondUnit()]);
+	}
+
+	/**
+	 * Every Reading and trip is in the counter's unit, so once one is recorded the unit stays: a
+	 * new one would relabel every value without converting it. Checked under the vehicle's hold,
+	 * as the currency is. Sending it back as it is still saves.
+	 */
+	public function testTheCounterUnitStaysOnceTheVehicleHasAReadingOrATrip(): void {
+		$this->mapper->method('findByUuid')->willReturnCallback(fn (): Vehicle => $this->stored());
+		$this->mapper->method('hold')->willReturnCallback(function (): void {
+			$this->calls[] = 'hold';
+		});
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('counter')->willReturnCallback(function (int $vehicleId): bool {
+			$this->calls[] = 'counter';
+
+			return $vehicleId === 7;
+		});
+
+		$kept = $this->service()->update(self::OWNER, self::UUID, 1750000000, ['plate' => 'B-ZZ 9', 'odo_unit' => 'km']);
+		$this->assertSame('km', $kept->getOdoUnit());
+
+		$before = count($this->calls);
+		try {
+			$this->service()->update(self::OWNER, self::UUID, 1750000000, ['odo_unit' => 'mi']);
+			$this->fail('the counter unit changed under recorded Readings');
+		} catch (UnitInUseException $e) {
+			$this->assertSame('unit_in_use', $e->reason);
+		}
+		$this->assertSame(['begin', 'hold', 'counter', 'rollBack'], array_slice($this->calls, $before));
+	}
+
+	public function testTheCounterUnitOfAVehicleWithoutReadingsMayChange(): void {
+		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('counter')->willReturn(false);
+
+		$this->assertSame('mi', $this->service()->update(self::OWNER, self::UUID, 1750000000, ['odo_unit' => 'mi'])->getOdoUnit());
+	}
+
+	/** A car from abroad keeps the pump it was filled at (docs/adr/0014-a-measured-value-keeps-its-unit.md). */
+	public function testAVehicleFillsUpInGallons(): void {
+		$vehicle = $this->service()->create('alice', ['volume_unit' => 'us_gal', 'tank_ml' => 15850]);
+
+		$this->assertSame(['us_gal', 15850], [$vehicle->getVolumeUnit(), $vehicle->getTankMl()]);
+	}
+
+	/** A vehicle from before units, and one whose request names none, counts litres. */
+	public function testAVehicleThatNamesNoVolumeUnitCountsLitres(): void {
+		$this->assertSame('l', $this->stored()->getVolumeUnit());
+		$this->assertSame('l', $this->service()->create('alice', [])->getVolumeUnit());
+	}
+
+	public function testAVolumeUnitIsOneOfTheTable(): void {
+		$this->expectException(\InvalidArgumentException::class);
+
+		$this->service()->create('alice', ['volume_unit' => 'barrel']);
+	}
+
+	/**
+	 * A liquid fill-up's amount and price are in the volume unit, so the first one freezes it,
+	 * under the hold every fill-up takes. Sending it back as it is still saves.
+	 */
+	public function testTheVolumeUnitStaysOnceTheVehicleHasALiquidFillUp(): void {
+		$this->mapper->method('findByUuid')->willReturnCallback(fn (): Vehicle => $this->stored());
+		$this->mapper->method('hold')->willReturnCallback(function (): void {
+			$this->calls[] = 'hold';
+		});
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('volume')->willReturnCallback(function (int $vehicleId): bool {
+			$this->calls[] = 'volume';
+
+			return $vehicleId === 7;
+		});
+
+		$kept = $this->service()->update(self::OWNER, self::UUID, 1750000000, ['plate' => 'B-ZZ 9', 'volume_unit' => 'l']);
+		$this->assertSame('l', $kept->getVolumeUnit());
+
+		$before = count($this->calls);
+		try {
+			$this->service()->update(self::OWNER, self::UUID, 1750000000, ['volume_unit' => 'us_gal']);
+			$this->fail('the volume unit changed under recorded fill-ups');
+		} catch (UnitInUseException $e) {
+			$this->assertSame('unit_in_use', $e->reason);
+		}
+		$this->assertSame(['begin', 'hold', 'volume', 'rollBack'], array_slice($this->calls, $before));
+	}
+
+	/** The tank capacity is in the volume unit too. */
+	public function testTheVolumeUnitStaysOnceTheTankIsOnFile(): void {
+		$stored = $this->stored();
+		$stored->setTankMl(60000);
+		$stored->resetUpdatedFields();
+		$this->mapper->method('findByUuid')->willReturn($stored);
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('volume')->willReturn(false);
+
+		$this->expectException(UnitInUseException::class);
+
+		$this->service()->update(self::OWNER, self::UUID, 1750000000, ['volume_unit' => 'uk_gal', 'tank_ml' => 13200]);
+	}
+
+	public function testTheVolumeUnitOfAVehicleWithoutFillUpsMayChange(): void {
+		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('volume')->willReturn(false);
+
+		$this->assertSame('uk_gal', $this->service()->update(self::OWNER, self::UUID, 1750000000, ['volume_unit' => 'uk_gal'])->getVolumeUnit());
+	}
+
+	public function testAVehicleFillsUpCngInTheGasUnitItNames(): void {
+		$this->assertSame('gge', $this->service()->create('alice', ['gas_unit' => 'gge'])->getGasUnit());
+	}
+
+	/** CNG is sold by the kilogram; a vehicle from before units had its fill-ups read as such. */
+	public function testAVehicleThatNamesNoGasUnitCountsKilograms(): void {
+		$this->assertSame('kg', $this->stored()->getGasUnit());
+		$this->assertSame('kg', $this->service()->create('alice', [])->getGasUnit());
+	}
+
+	public function testAGasUnitIsOneOfTheTable(): void {
+		$this->expectException(\InvalidArgumentException::class);
+
+		$this->service()->create('alice', ['gas_unit' => 'l']);
+	}
+
+	/** A CNG fill-up's amount and price are in the gas unit, so the first one freezes it. */
+	public function testTheGasUnitStaysOnceTheVehicleHasACngFillUp(): void {
+		$this->mapper->method('findByUuid')->willReturnCallback(fn (): Vehicle => $this->stored());
+		$this->mapper->method('hold')->willReturnCallback(function (): void {
+			$this->calls[] = 'hold';
+		});
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('gas')->willReturnCallback(function (int $vehicleId): bool {
+			$this->calls[] = 'gas';
+
+			return $vehicleId === 7;
+		});
+
+		$this->assertSame('kg', $this->service()->update(self::OWNER, self::UUID, 1750000000, ['plate' => 'B-ZZ 9', 'gas_unit' => 'kg'])->getGasUnit());
+
+		$before = count($this->calls);
+		try {
+			$this->service()->update(self::OWNER, self::UUID, 1750000000, ['gas_unit' => 'm3']);
+			$this->fail('the gas unit changed under recorded fill-ups');
+		} catch (UnitInUseException $e) {
+			$this->assertSame('unit_in_use', $e->reason);
+		}
+		$this->assertSame(['begin', 'hold', 'gas', 'rollBack'], array_slice($this->calls, $before));
+	}
+
+	/** A tank capacity is in the volume unit, so it does not hold the gas unit. */
+	public function testTheGasUnitOfAVehicleWithoutCngFillUpsMayChange(): void {
+		$stored = $this->stored();
+		$stored->setTankMl(60000);
+		$stored->resetUpdatedFields();
+		$this->mapper->method('findByUuid')->willReturn($stored);
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('gas')->willReturn(false);
+		$this->unitRows->method('volume')->willReturn(true);
+
+		$this->assertSame('gge', $this->service()->update(self::OWNER, self::UUID, 1750000000, ['gas_unit' => 'gge'])->getGasUnit());
+	}
+
+	public function testAVehicleShowsItsConsumptionInTheFormItNames(): void {
+		$this->assertSame('mpg_us', $this->service()->create('alice', ['consumption_unit' => 'mpg_us'])->getConsumptionUnit());
+	}
+
+	/** A vehicle from before units, and one whose request names none, reads litres per 100 km. */
+	public function testAVehicleThatNamesNoConsumptionUnitReadsLitresPerHundredKilometres(): void {
+		$this->assertSame('l_100km', $this->stored()->getConsumptionUnit());
+		$this->assertSame('l_100km', $this->service()->create('alice', [])->getConsumptionUnit());
+	}
+
+	public function testAConsumptionUnitIsOneOfTheTable(): void {
+		$this->expectException(\InvalidArgumentException::class);
+
+		$this->service()->create('alice', ['consumption_unit' => 'l_100mi']);
+	}
+
+	/** It holds no value, so it never freezes: no hold is asked about it. */
+	public function testTheConsumptionUnitChangesUnderRecordedFillUps(): void {
+		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('updateChecked')->willReturnArgument(0);
+		$this->unitRows->method('volume')->willReturn(true);
+		$this->unitRows->method('counter')->willReturn(true);
+
+		$this->assertSame('km_l', $this->service()->update(self::OWNER, self::UUID, 1750000000, ['consumption_unit' => 'km_l'])->getConsumptionUnit());
 	}
 
 	public function testASecondCounterIsHoursOrNothing(): void {
@@ -863,6 +1103,24 @@ class VehicleServiceTest extends TestCase {
 		$listed = $this->service()->list(self::DRIVER);
 
 		$this->assertSame(['Alice Adler', 'Alice Adler'], array_map(static fn (Vehicle $one): ?string => $one->getOwnedBy(), $listed));
+	}
+
+	/** The frozen units of the whole list are read in one call, and each vehicle carries its own. */
+	public function testTheListReadsTheFrozenUnitsOfAllItsVehiclesAtOnce(): void {
+		$second = $this->stored();
+		$second->setId(9);
+		$this->mapper->method('findAllVisible')->willReturn([$this->stored(), $second]);
+		$this->unitRows->expects($this->once())
+			->method('frozen')
+			->willReturnCallback(static function (array $vehicles): void {
+				foreach ($vehicles as $vehicle) {
+					$vehicle->setUnitsFrozen(['odo_unit' => $vehicle->getId() === 9, 'volume_unit' => false, 'gas_unit' => false]);
+				}
+			});
+
+		$listed = $this->service()->list(self::OWNER);
+
+		$this->assertSame([false, true], array_map(static fn (Vehicle $one): bool => $one->jsonSerialize()['units_frozen']['odo_unit'], $listed));
 	}
 
 	/** A vehicle is found by its identity, never by the row number. */

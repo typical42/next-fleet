@@ -8,10 +8,12 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Import;
 
+use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Exception\UnreadableCellException;
 use OCA\NextFleet\Service\ExpenseService;
 use OCA\NextFleet\Service\Field;
 use OCA\NextFleet\Service\MaintenanceService;
+use OCA\NextFleet\Service\Units;
 use OCP\IL10N;
 
 /**
@@ -202,9 +204,10 @@ final class SpritmonitorImporter implements IImporter {
 
 		$zone = Field::zone('tz', $answers['tz'] ?? null);
 		$currency = Answers::currency($answers);
+		$units = Answers::vehicleUnits($answers);
 		$all = [];
 		foreach ($rows as $number => $row) {
-			$cells = new Cells($row, $columns, $marks, $order, $zone, $currency);
+			$cells = new Cells($row, $columns, $marks, $order, $zone, $currency, $units);
 			try {
 				$cells->fits($header);
 				[$kind, $fields] = $read($cells);
@@ -287,8 +290,8 @@ final class SpritmonitorImporter implements IImporter {
 	 */
 	private static function fuel(array $answers, string $distance, string $answered, array $named): \Closure {
 		$energies = array_map(static fn (?string $energy): string => $energy ?? $answered, $named);
-		// A file of charging sessions states no litres; one with any fuel in it does.
-		$volume = array_diff($energies, ['electric', ...self::NO_ENERGY]) === [] ? '' : Answers::unit($answers, 'volume');
+		// A file of charging sessions or CNG states no litres; one with any liquid in it does.
+		$volume = array_diff($energies, ['electric', Energy::GAS, ...self::NO_ENERGY]) === [] ? '' : Answers::unit($answers, 'volume');
 
 		return static function (Cells $cells) use ($answered, $distance, $volume): array {
 			$at = $cells->must('Datum', $cells->moment('Datum'));
@@ -311,9 +314,12 @@ final class SpritmonitorImporter implements IImporter {
 				'filled_at_off' => $at['off'],
 				'energy' => $energy,
 				'odo' => $cells->count('Km-Stand', 'distance', $distance),
-				'amount' => $cells->must('Spritmenge', $energy === 'electric'
-					? $cells->count('Spritmenge', 'energy', 'kwh')
-					: $cells->count('Spritmenge', 'volume', $volume)),
+				// Spritmonitor states CNG in kilograms, whatever its liquids are in.
+				'amount' => $cells->must('Spritmenge', match ($energy) {
+					'electric' => $cells->count('Spritmenge', 'energy', 'kwh'),
+					Energy::GAS => $cells->count('Spritmenge', Units::GAS, 'kg'),
+					default => $cells->count('Spritmenge', Units::VOLUME, $volume),
+				}),
 				'total' => $cells->money('Kosten'),
 				'full_tank' => $full,
 				'missed_previous' => $missed,

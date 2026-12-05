@@ -271,6 +271,17 @@ class BookingNotificationTest extends TestCase {
 		$this->assertStringStartsWith('The booking of NF-DE 100 by Ben now runs from ', $subjects[2]);
 	}
 
+	/** A check-in reads the counter in the vehicle's unit. */
+	public function testAReturnInMilesIsToldInMiles(): void {
+		$vehicle = $this->vehicle(['returned'], fields: ['odo_unit' => 'mi']);
+		$now = time();
+		$taken = $this->bookings->book(self::BEN, $vehicle->getUuid(), ['starts_at' => $now, 'starts_at_off' => 120, 'ends_at' => $now + self::HOUR, 'ends_at_off' => 120]);
+		$this->bookings->checkOut(self::BEN, $vehicle->getUuid(), $taken['uuid'], ['odo' => 1000, 'at_off' => 120]);
+		$this->bookings->checkIn(self::BEN, $vehicle->getUuid(), $taken['uuid'], ['odo' => 1042, 'at_off' => 120]);
+
+		$this->assertSame(['Ben returned NF-DE 100 at 1042 mi'], array_column($this->notifications(self::OWNER), 'subject'));
+	}
+
 	/**
 	 * A list that names anybody no longer means the owner. A group is its members, and only those
 	 * who see the car hear of it: being on the list grants nothing.
@@ -692,9 +703,10 @@ class BookingNotificationTest extends TestCase {
 	 *
 	 * @param list<string>|null $events what the list hears, the default when null
 	 * @param bool $approval whether its bookings wait for an answer
+	 * @param array<string, mixed> $fields more of the vehicle, such as its counter unit
 	 */
-	private function vehicle(?array $events = null, string $manager = '', bool $approval = false): Vehicle {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'NF-DE 100', 'booking_approval' => $approval] + ($events === null ? [] : ['booking_notices' => $events]));
+	private function vehicle(?array $events = null, string $manager = '', bool $approval = false, array $fields = []): Vehicle {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'NF-DE 100', 'booking_approval' => $approval] + ($events === null ? [] : ['booking_notices' => $events]) + $fields);
 		foreach ([self::BEN => 'driver', self::CLEO => $manager === self::CLEO ? 'manager' : 'viewer'] as $uid => $role) {
 			$grant = new Access();
 			$grant->setVehicleId((int)$vehicle->getId());

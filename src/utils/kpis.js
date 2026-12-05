@@ -6,7 +6,7 @@
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
 import { may } from './access.js'
-import { energyWord, formatConsumption, formatCount, formatMoney, formatOdometer, formatWallSide } from './format.js'
+import { energyWord, formatConsumption, formatCount, formatMoney, formatOdometer, formatWallSide, hundredOf } from './format.js'
 import { t } from './l10n.js'
 
 /**
@@ -65,11 +65,11 @@ function periodTiles(vehicle, now, before, locale) {
 	 */
 	const consumptionTile = (label, consumption, earlier, notes) => {
 		/** @type {(value: number) => string} */
-		const write = (value) => formatConsumption({ value, per: consumption.per }, consumption.energy, locale)
+		const write = (value) => formatConsumption({ ...consumption, value }, consumption.energy, vehicle, locale)
 		return {
 			label,
 			figure: write(consumption.value),
-			change: changeOf(consumption.value, earlier?.find((one) => one.energy === consumption.energy && one.per === consumption.per)?.value, write),
+			change: changeOf(consumption.value, earlier?.find((one) => one.energy === consumption.energy && one.per === consumption.per && one.unit === consumption.unit)?.value, write),
 			notes,
 		}
 	}
@@ -115,7 +115,7 @@ function periodTiles(vehicle, now, before, locale) {
 		tiles.push({
 			label: t('nextfleet', 'Electric, at the charger'),
 			figure: wall.figure,
-			change: changeOf(now.wall_side.value, before?.wall_side?.value, (value) => formatConsumption({ value, per }, 'electric', locale)),
+			change: changeOf(now.wall_side.value, before?.wall_side?.value, (value) => formatConsumption({ value, per }, 'electric', {}, locale)),
 			notes: [wall.note],
 		})
 	}
@@ -166,7 +166,7 @@ function costTiles(cost, before, engineHours, locale) {
 	const perDistance = cost.distance !== null
 	/** @type {(cents: number) => string} */
 	const write = perDistance
-		? (cents) => `${formatMoney(cents, cost.currency, locale)}${cost.per === 'h' ? '/h' : '/100 km'}`
+		? (cents) => `${formatMoney(cents, cost.currency, locale)}/${cost.per === 'h' ? 'h' : hundredOf(cost.per ?? '', locale)}`
 		: (cents) => formatMoney(cents, cost.currency, locale)
 	// A period before without a distance states a total, and a total is no rate to compare with.
 	const comparable = before !== null && before.currency === cost.currency && before.per === cost.per && (before.distance !== null) === perDistance

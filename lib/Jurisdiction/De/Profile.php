@@ -29,10 +29,6 @@ class Profile implements IJurisdiction {
 		return 'Germany';
 	}
 
-	public function odoUnit(): string {
-		return 'km';
-	}
-
 	public function currency(): ?string {
 		return 'EUR';
 	}

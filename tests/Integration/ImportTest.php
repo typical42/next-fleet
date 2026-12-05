@@ -17,6 +17,7 @@ use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Service\EnergyService;
 use OCA\NextFleet\Service\ImportService;
 use OCA\NextFleet\Service\OdometerService;
@@ -308,6 +309,37 @@ class ImportTest extends TestCase {
 		$this->assertSame(52310, $this->vehicles->find(self::OWNER, $vehicle->getUuid())->getOdoValue());
 	}
 
+	/** A file in the vehicle's own units keeps each number as written; nothing goes through km. */
+	public function testAFileInMilesAndUsGallonsKeepsEachNumberInSuchAVehicle(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['petrol'], 'odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'currency' => 'USD']);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$asked = $this->request($file, answers: ['units' => ['distance' => 'mi', 'volume' => 'us_gal']]);
+		$preview = $this->import->preview(self::OWNER, $vehicle->getUuid(), $asked);
+
+		$done = $this->import->import(self::OWNER, $vehicle->getUuid(), ['etag' => $preview['etag']] + $asked);
+
+		$entries = array_map(fn (array $created): array => $this->entry($vehicle, $created), $done['created']);
+		$this->assertSame([[52000, 10500, 4250], [52310, 9800, 3920]], array_map(
+			static fn (array $entry): array => [$entry['odo'], $entry['amount'], $entry['total']],
+			$entries,
+		));
+		$this->assertSame(52310, $this->vehicles->find(self::OWNER, $vehicle->getUuid())->getOdoValue());
+	}
+
+	/** The same file into a vehicle in kilometres and litres converts each value once. */
+	public function testAFileInMilesAndUsGallonsConvertsIntoAVehicleInKilometresAndLitres(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['petrol']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$asked = $this->request($file, answers: ['units' => ['distance' => 'mi', 'volume' => 'us_gal']]);
+		$preview = $this->import->preview(self::OWNER, $vehicle->getUuid(), $asked);
+
+		$done = $this->import->import(self::OWNER, $vehicle->getUuid(), ['etag' => $preview['etag']] + $asked);
+
+		// 52000 mi = 83685.888 km, 10.5 US gal = 39.746824 l.
+		$first = $this->entry($vehicle, $done['created'][0]);
+		$this->assertSame([83686, 39747], [$first['odo'], $first['amount']]);
+	}
+
 	/**
 	 * The user saw a preview of another file: they preview again rather than import unseen rows.
 	 * An etag that is not the file's stands in for a file written since, because within one PHP
@@ -404,6 +436,58 @@ class ImportTest extends TestCase {
 			->import(self::OWNER, $vehicle->getUuid(), $request);
 
 		$this->assertSame($first, $again);
+		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * The rows were converted into the units the vehicle had when it was read. A unit change
+	 * committed before the hold would give each number the meaning of the new unit.
+	 */
+	public function testAUnitChangeBeforeTheHoldRefusesTheImport(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$changed = static function () use ($vehicle): void {
+			$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->update('fleet_vehicles')
+				->set('odo_unit', $qb->createNamedParameter('mi'))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)));
+			$qb->executeStatement();
+		};
+
+		try {
+			$this->importHolding($changed)->import(self::OWNER, $vehicle->getUuid(), $request);
+			$this->fail('imported rows converted into units the vehicle no longer has');
+		} catch (UnitsChangedException) {
+		}
+		$this->assertSame([], $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * A twin that read the vehicle before its first try committed, then waited on the hold while a
+	 * unit change committed too: the import landed, so the twin gives its answer and keeps it.
+	 */
+	public function testATwinWhoseImportLandedGetsItsAnswerAfterAUnitChange(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		$answers = \OCP\Server::get(ICacheFactory::class)->createDistributed(Application::APP_ID . '-import');
+		$remembered = $answers->get((string)$vehicle->getId());
+		$answers->remove((string)$vehicle->getId());
+		$landed = static function () use ($answers, $vehicle, $remembered): void {
+			$answers->set((string)$vehicle->getId(), $remembered);
+			$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->update('fleet_vehicles')
+				->set('volume_unit', $qb->createNamedParameter('us_gal'))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)));
+			$qb->executeStatement();
+		};
+
+		$twin = $this->importHolding($landed)->import(self::OWNER, $vehicle->getUuid(), $request);
+
+		$this->assertSame($first, $twin);
+		$this->assertSame($first, $this->import->import(self::OWNER, $vehicle->getUuid(), $request));
 		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
 	}
 

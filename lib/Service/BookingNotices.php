@@ -91,7 +91,7 @@ class BookingNotices {
 			return;
 		}
 		$parameters = ['vehicle' => $vehicle->getUuid()] + ($event === Vehicle::NOTICE_RETURNED
-			? ['odo' => $booking->getInOdo(), 'level' => $booking->getInLevel()]
+			? ['odo' => $booking->getInOdo(), 'level' => $booking->getInLevel(), 'odo_unit' => $vehicle->getOdoUnit()]
 			: self::span($booking));
 		$skipped = [$actor, ...$told];
 		if ($event === Vehicle::NOTICE_CANCELLED) {

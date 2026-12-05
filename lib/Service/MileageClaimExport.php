@@ -13,6 +13,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Jurisdiction\MileageClaim;
+use OCP\IDateTimeZone;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -27,12 +28,15 @@ class MileageClaimExport {
 		private Jurisdictions $jurisdictions,
 		private Completeness $completeness,
 		private LoggerInterface $logger,
+		private LogbookPeriods $modePeriods,
+		private IDateTimeZone $zone,
 	) {
 	}
 
 	/**
 	 * The printable page, or null where there is no claim: the jurisdiction states no rate or
-	 * prints no claim, or the vehicle counts hours. Reading it takes seeing the costs, because it
+	 * prints no claim, or the vehicle counts hours. A trip in another distance than the rate pays
+	 * for is valued by its own distance converted and rounded alone, so the lines add up. Reading it takes seeing the costs, because it
 	 * puts a money value on the trips.
 	 *
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user may not see this vehicle's costs
@@ -44,7 +48,7 @@ class MileageClaimExport {
 		$jurisdiction = $this->jurisdictions->get($vehicle->getJurisdiction());
 		$rates = $jurisdiction->rates();
 		$renderer = $jurisdiction->claimRenderer();
-		if ($rates === null || $renderer === null || $vehicle->getOdoUnit() !== 'km') {
+		if ($rates === null || $renderer === null || !Units::hasFactor(Units::DISTANCE, $vehicle->getOdoUnit())) {
 			return null;
 		}
 
@@ -70,9 +74,11 @@ class MileageClaimExport {
 
 		$lines = [];
 		$total = null;
-		$kilometres = null;
+		$sum = null;
+		$unit = $rates->mileageUnit();
 		foreach ($trips as $trip) {
-			$distance = $trip->kilometres();
+			$read = $trip->travelled();
+			$distance = $read === null ? null : Units::whole($read, Units::DISTANCE, $vehicle->getOdoUnit(), $unit);
 			$rate = $rates->mileageRateAt($vehicle->getVehicleType(), Jurisdictions::localTime($trip->getStartedAt(), $trip->getStartedAtOff()));
 			// Rounded per line, so the lines printed add up to the sum printed.
 			$amount = $distance === null || $rate === null ? null : self::cents($distance * $rate);
@@ -82,12 +88,15 @@ class MileageClaimExport {
 			$reconciled = $trip->getReconciled();
 			if ($amount !== null && $missing === [] && !$reconciled) {
 				$total = ($total ?? 0) + $amount;
-				$kilometres = ($kilometres ?? 0) + $distance;
+				$sum = ($sum ?? 0) + $distance;
 			}
-			$lines[] = ['trip' => $trip, 'kilometres' => $distance, 'rate' => $rate, 'amount' => $amount, 'missing' => $missing, 'reconciled' => $reconciled];
+			$lines[] = ['trip' => $trip, 'read' => $read, 'distance' => $distance, 'rate' => $rate, 'amount' => $amount, 'missing' => $missing, 'reconciled' => $reconciled];
 		}
 
-		return $renderer->render(new MileageClaim($vehicle, $year, $lines, $total, $kilometres, $rates->mileageSourceUrl()));
+		$zone = $this->zone->getTimeZone();
+		$unitChanges = LogbookPeriods::onPage($this->modePeriods->counterUnits($vehicle), $year, $zone, array_values($trips));
+
+		return $renderer->render(new MileageClaim($vehicle, $year, $lines, $total, $sum, $rates->mileageSourceUrl(), $unit, $unitChanges, $zone));
 	}
 
 	/**

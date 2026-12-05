@@ -53,11 +53,12 @@ class ReminderWordsTest extends TestCase {
 	public static function units(): array {
 		return [
 			'kilometres' => ['km', 'Oil change is due at 15000 km'],
+			'miles' => ['mi', 'Oil change is due at 15000 mi'],
 			'engine hours' => ['h', 'Oil change is due at 15000 h'],
 		];
 	}
 
-	/** A tractor's lead names its hours, as its screens do. */
+	/** The lead names the vehicle's counter unit, as its screens do. */
 	#[DataProvider('units')]
 	public function testTheLeadByCounterNamesTheVehiclesUnit(string $unit, string $expected): void {
 		$l = $this->createMock(IL10N::class);

@@ -93,56 +93,117 @@ class ValuesTest extends TestCase {
 		$this->assertSame('too_large', self::reason(fn () => Values::decimal(str_repeat('9', 40), null)));
 	}
 
-	/** @return iterable<string, array{string, string, string, int}> worked by hand from the unit's definition */
+	/** @return iterable<string, array{string, string, string, ?string, int}> worked by hand from the unit's definition */
 	public static function conversions(): iterable {
-		yield 'kilometres stay' => ['12345', 'distance', 'km', 12345];
-		yield 'a mile is 1.609344 km' => ['100', 'distance', 'mi', 161];
-		yield 'three tenths of a mile, under half a km' => ['0.3', 'distance', 'mi', 0];
-		yield 'a litre is 1000 ml' => ['45.123', 'volume', 'l', 45123];
-		yield 'a US gallon is 3785.411784 ml' => ['10', 'volume', 'us_gal', 37854];
-		yield 'a UK gallon is 4546.09 ml' => ['10', 'volume', 'uk_gal', 45461];
-		yield 'a kWh is 1000 Wh' => ['42.5', 'energy', 'kwh', 42500];
-		yield 'money in cents' => ['65.4', 'money', 'major', 6540];
+		yield 'kilometres into kilometres stay' => ['12345', 'distance', 'km', 'km', 12345];
+		yield 'miles into miles stay' => ['12345', 'distance', 'mi', 'mi', 12345];
+		yield 'hours into hours stay' => ['812', 'distance', 'h', 'h', 812];
+		yield 'a mile is 1.609344 km' => ['100', 'distance', 'mi', 'km', 161];
+		yield 'three tenths of a mile, under half a km' => ['0.3', 'distance', 'mi', 'km', 0];
+		yield '100 km are 62.137 mi' => ['100', 'distance', 'km', 'mi', 62];
+		yield 'a litre is 1000 thousandths' => ['45.123', 'volume', 'l', 'l', 45123];
+		yield 'US gallons into US gallons stay' => ['10.532', 'volume', 'us_gal', 'us_gal', 10532];
+		yield 'a US gallon is 3785.411784 ml' => ['10', 'volume', 'us_gal', 'l', 37854];
+		yield 'a UK gallon is 4546.09 ml' => ['10', 'volume', 'uk_gal', 'l', 45461];
+		yield '40 l are 10.566882 US gal' => ['40', 'volume', 'l', 'us_gal', 10567];
+		yield 'a UK gallon is 1.200950 US gal' => ['1', 'volume', 'uk_gal', 'us_gal', 1201];
+		yield 'kilograms into kilograms stay' => ['12.34', 'gas', 'kg', 'kg', 12340];
+		yield '10 kg are 3.895598 GGE' => ['10', 'gas', 'kg', 'gge', 3896];
+		yield 'cubic metres into cubic metres stay' => ['20.5', 'gas', 'm3', 'm3', 20500];
+		yield 'a kWh is 1000 Wh' => ['42.5', 'energy', 'kwh', null, 42500];
+		yield 'money in cents' => ['65.4', 'money', 'major', null, 6540];
 	}
 
 	/** @dataProvider conversions */
-	public function testAValueBecomesItsCanonicalUnit(string $decimal, string $dimension, string $unit, int $canonical): void {
-		$this->assertSame($canonical, Values::canonical($decimal, $dimension, $unit));
+	public function testAValueBecomesTheIntegerOfTheVehiclesUnit(string $decimal, string $dimension, string $unit, ?string $into, int $stored): void {
+		$this->assertSame($stored, Values::stored($decimal, $dimension, $unit, $into));
+	}
+
+	/**
+	 * A value in the vehicle's own unit is stored as written, whatever the unit: what keeps each
+	 * number of a file in miles read into a vehicle in miles.
+	 */
+	public function testAValueInTheVehiclesUnitIsStoredAsWritten(): void {
+		$units = ['distance' => ['km', 'mi', 'h'], 'volume' => ['l', 'us_gal', 'uk_gal'], 'gas' => ['kg', 'm3', 'gge']];
+		$scales = ['distance' => 1, 'volume' => 1000, 'gas' => 1000];
+		mt_srand(14);
+		for ($i = 0; $i < 300; $i++) {
+			$dimension = array_rand($units);
+			$unit = $units[$dimension][array_rand($units[$dimension])];
+			$stored = mt_rand(0, 9_999_999);
+			$decimal = $scales[$dimension] === 1 ? (string)$stored : sprintf('%d.%03d', intdiv($stored, 1000), $stored % 1000);
+
+			$this->assertSame($stored, Values::stored($decimal, $dimension, $unit, $unit), $decimal . ' ' . $unit);
+		}
+	}
+
+	/** Hours and cubic metres of gas have no factor: a row in another unit cannot be stored in them. */
+	public function testAUnitWithoutAFactorTakesNoOtherUnit(): void {
+		$this->assertSame('unit', self::reason(fn () => Values::stored('100', 'distance', 'km', 'h')));
+		$this->assertSame('unit', self::reason(fn () => Values::stored('100', 'distance', 'h', 'mi')));
+		$this->assertSame('unit', self::reason(fn () => Values::stored('12.5', 'gas', 'kg', 'm3')));
+		$this->assertSame('unit', self::reason(fn () => Values::stored('12.5', 'gas', 'm3', 'kg')));
+	}
+
+	public function testAKindOfUnitsNeedsTheVehiclesUnit(): void {
+		$this->expectException(\InvalidArgumentException::class);
+		Values::stored('1', 'distance', 'km');
 	}
 
 	public function testRoundingIsHalfUpOnceAtTheEdge(): void {
-		$this->assertSame(101, Values::canonical('1.005', 'money', 'major'));
-		$this->assertSame(100, Values::canonical('1.00499999', 'money', 'major'));
-		$this->assertSame(-101, Values::canonical('-1.005', 'money', 'major'));
+		$this->assertSame(101, Values::stored('1.005', 'money', 'major'));
+		$this->assertSame(100, Values::stored('1.00499999', 'money', 'major'));
+		$this->assertSame(-101, Values::stored('-1.005', 'money', 'major'));
+	}
+
+	/** 0.804672 km is half a mile exactly: a float could read it a hair below and round down. */
+	public function testAConversionThatLandsOnAHalfRoundsUp(): void {
+		$this->assertSame(1, Values::stored('0.804672', 'distance', 'km', 'mi'));
+		$this->assertSame(0, Values::stored('0.804671', 'distance', 'km', 'mi'));
+		$this->assertSame(-1, Values::stored('-0.804672', 'distance', 'km', 'mi'));
 	}
 
 	public function testFloatNoiseInACellIsReadExactly(): void {
-		$this->assertSame(300, Values::canonical('0.30000000000000004', 'volume', 'l'));
+		$this->assertSame(300, Values::stored('0.30000000000000004', 'volume', 'l', 'l'));
 	}
 
 	public function testAValueBeyondAnIntegerIsTooLarge(): void {
-		$this->assertSame('too_large', self::reason(fn () => Values::canonical('99999999999999999999', 'money', 'major')));
+		$this->assertSame('too_large', self::reason(fn () => Values::stored('99999999999999999999', 'money', 'major')));
+		$this->assertSame('too_large', self::reason(fn () => Values::stored('999999999999999999', 'distance', 'mi', 'km')));
 	}
 
 	/** Eighteen digits are read, and a half on top of them still carries; nineteen are refused. */
 	public function testEighteenDigitsAreTheMostAValueKeeps(): void {
-		$this->assertSame(999_999_999_999_999_999, Values::canonical('999999999999999999', 'distance', 'km'));
-		$this->assertSame(1_000_000_000_000_000_000, Values::canonical('999999999999999999.5', 'distance', 'km'));
-		$this->assertSame('too_large', self::reason(fn () => Values::canonical('1000000000000000000', 'distance', 'km')));
+		$this->assertSame(999_999_999_999_999_999, Values::stored('999999999999999999', 'distance', 'km', 'km'));
+		$this->assertSame(1_000_000_000_000_000_000, Values::stored('999999999999999999.5', 'distance', 'km', 'km'));
+		$this->assertSame('too_large', self::reason(fn () => Values::stored('1000000000000000000', 'distance', 'km', 'km')));
 	}
 
 	/** A million gallons shows every digit of each factor: one rounded or cut short would differ here. */
 	public function testBothGallonsConvertByTheirFullDefinitions(): void {
-		$this->assertSame(3_785_411_784, Values::canonical('1000000', 'volume', 'us_gal'));
-		$this->assertSame(4_546_090_000, Values::canonical('1000000', 'volume', 'uk_gal'));
+		$this->assertSame(3_785_411_784, Values::stored('1000000', 'volume', 'us_gal', 'l'));
+		$this->assertSame(4_546_090_000, Values::stored('1000000', 'volume', 'uk_gal', 'l'));
 		// 0.5 US gal is 1892.705892 ml, which rounds up; 0.5 UK gal is 2273.045 ml, which does not.
-		$this->assertSame(1893, Values::canonical('0.5', 'volume', 'us_gal'));
-		$this->assertSame(2273, Values::canonical('0.5', 'volume', 'uk_gal'));
+		$this->assertSame(1893, Values::stored('0.5', 'volume', 'us_gal', 'l'));
+		$this->assertSame(2273, Values::stored('0.5', 'volume', 'uk_gal', 'l'));
+		// And back: 3785.411784 l are a thousand US gallons to the last digit.
+		$this->assertSame(1_000_000, Values::stored('3785.411784', 'volume', 'l', 'us_gal'));
 	}
 
 	public function testAUnitOfAnotherDimensionIsAProgrammingError(): void {
 		$this->expectException(\InvalidArgumentException::class);
-		Values::canonical('1', 'distance', 'l');
+		Values::stored('1', 'distance', 'l', 'km');
+	}
+
+	public function testAVehicleUnitOfAnotherDimensionIsAProgrammingError(): void {
+		$this->expectException(\InvalidArgumentException::class);
+		Values::stored('1', 'distance', 'km', 'l');
+	}
+
+	public function testAFileMayCountInEveryUnitAVehicleCounts(): void {
+		$this->assertSame(['km', 'mi', 'h'], Values::units('distance'));
+		$this->assertSame(['l', 'us_gal', 'uk_gal'], Values::units('volume'));
+		$this->assertSame(['kwh'], Values::units('energy'));
 	}
 
 	public function testAColumnOfSlashDatesShowsItsOrderWhenOneValueFitsOnlyOne(): void {

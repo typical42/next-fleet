@@ -503,6 +503,18 @@ class TimelineServiceTest extends TestCase {
 		$this->assertSame([EnergyService::FOREIGN_ENERGY], $flags[$foreign->getUuid()]);
 	}
 
+	/**
+	 * CNG counts its gas unit, a mass or a volume of gas, and the tank on file counts a liquid
+	 * volume: neither says anything about the other.
+	 */
+	public function testACngFillUpIsNotMeasuredAgainstTheTank(): void {
+		$cng = Energy::fromRow(['energy' => 'cng', 'amount' => 20000, 'total' => 2000]);
+		$tank = static fn (string $unit): Vehicle => Vehicle::fromRow(['energy_types' => '["petrol","cng"]', 'tank_ml' => 15000, 'volume_unit' => $unit]);
+
+		$this->assertSame([], EnergyService::flags($tank('l'), $cng));
+		$this->assertSame([], EnergyService::flags($tank('us_gal'), $cng));
+	}
+
 	/** Without a tank or battery on file there is nothing to overfill. */
 	public function testNoCapacityOnFileFlagsNoOverfill(): void {
 		$this->vehicleRow = ['energy_types' => '["petrol"]'];

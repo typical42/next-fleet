@@ -191,7 +191,8 @@ export function co2Of(co2, locale = getCanonicalLocale()) {
 		notes.push(t('nextfleet', 'Electricity at {grams} g/kWh, your own figure from the settings', { grams: grid.grams }))
 	}
 	if (co2.unstated) {
-		notes.push(t('nextfleet', 'Leaves out fill-ups of an energy with no emission factor'))
+		// CNG has a factor by mass, but none in cubic metres (EmissionService).
+		notes.push(t('nextfleet', 'Leaves out fill-ups with no emission factor for their energy or unit'))
 	}
 
 	// No grams with something left out means fill-ups without a factor, not a year without any.

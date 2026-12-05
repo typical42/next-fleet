@@ -69,7 +69,11 @@ class ImportServiceTest extends TestCase {
 	 */
 	private function service(string $fixture, array $etags = ['abc'], string $energies = '["petrol"]'): ImportService {
 		$fleet = $this->createMock(VehicleService::class);
-		$fleet->method('reach')->willReturn(Vehicle::fromRow(['id' => 7, 'uuid' => self::VEHICLE, 'plate' => 'B-XY 123', 'currency' => 'EUR', 'energy_types' => $energies]));
+		$vehicle = Vehicle::fromRow(['id' => 7, 'uuid' => self::VEHICLE, 'plate' => 'B-XY 123', 'odo_unit' => 'km', 'currency' => 'EUR', 'energy_types' => $energies]);
+		$fleet->method('reach')->willReturn($vehicle);
+		// Read again under the hold, with the units it was read with.
+		$vehicles = $this->createMock(VehicleMapper::class);
+		$vehicles->method('findAnyByUuid')->willReturn($vehicle);
 		$files = $this->createMock(OwnFiles::class);
 		$found = array_map($this->file(...), $etags);
 		$files->method('find')->willReturnCallback(static function () use (&$found): File {
@@ -94,7 +98,7 @@ class ImportServiceTest extends TestCase {
 			$this->createMock(MaintenanceService::class),
 			$this->createMock(ExpenseService::class),
 			$odometer,
-			$this->createMock(VehicleMapper::class),
+			$vehicles,
 			new AfterCommit($this->createMock(IDBConnection::class), $this->logger),
 			$this->logger,
 			$caches,

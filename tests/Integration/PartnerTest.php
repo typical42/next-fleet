@@ -402,7 +402,34 @@ class PartnerTest extends TestCase {
 		$this->assertSame([$car->getUuid(), $van->getUuid()], array_column($answer['trips'], 'vehicle_uuid'));
 		// Each row's own, as the sum and the CSV count it.
 		$this->assertSame([120, 40], array_column($answer['trips'], 'distance'));
+		$this->assertSame(['km', 'km'], array_column($answer['trips'], 'per'));
 		$this->assertSame([['per' => 'km', 'trips' => 2, 'distance' => 160]], $answer['distance']);
+	}
+
+	/**
+	 * "My units" shows each trip in the reader's unit, converted alone and rounded half up, and
+	 * sums them, so the rows add up to the sum: 100 mi is 161 km. Each vehicle's units keep a
+	 * sum per unit, as v1 answered.
+	 */
+	public function testMyUnitsShowAPartnersTripsInTheReadersUnit(): void {
+		$car = $this->vehicle('NF-PT 1');
+		$import = $this->vehicle('NF-PT 2', ['odo_unit' => 'mi']);
+		$march = (int)gmmktime(9, 0, 0, 3, 2, 2026);
+		$first = $this->trip($car, $march, 'Müller', ['start_odo' => 1000, 'end_odo' => 1120]);
+		$this->trip($import, $march + 86400, 'Müller', ['start_odo' => 10, 'end_odo' => 110]);
+		$period = ['from' => '2026-03-01', 'to' => '2026-04-01'];
+
+		$mine = $this->partners->trips(self::OWNER, $this->uuidOf($first), $period + ['units' => 'mine']);
+		$this->assertSame([[120, 'km'], [161, 'km']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $mine['trips']));
+		$this->assertSame([['per' => 'km', 'trips' => 2, 'distance' => 281]], $mine['distance']);
+
+		$each = $this->partners->trips(self::OWNER, $this->uuidOf($first), $period);
+		$this->assertSame([[120, 'km'], [100, 'mi']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $each['trips']));
+		$this->assertSame([['per' => 'km', 'trips' => 1, 'distance' => 120], ['per' => 'mi', 'trips' => 1, 'distance' => 100]], $each['distance']);
+
+		$lines = explode("\r\n", trim($this->partners->csv(self::OWNER, $this->uuidOf($first), $period + ['units' => 'mine'])['body']));
+		$this->assertStringEndsWith(',distance,odo_unit,shown_distance,shown_unit', $lines[0]);
+		$this->assertStringEndsWith(',100,mi,161,km', $lines[2], 'a trip keeps its distance as read beside the one shown');
 	}
 
 	public function testAPartnersTripsAreTheOwnersToRead(): void {
@@ -422,9 +449,9 @@ class PartnerTest extends TestCase {
 		$file = $this->partners->csv(self::OWNER, $this->uuidOf($trip), ['from' => '2026-03-01', 'to' => '2026-04-01']);
 
 		$lines = explode("\r\n", trim($file['body']));
-		$this->assertSame("\u{FEFF}vehicle_uuid,plate,trip_uuid,started,started_offset_min,ended,ended_offset_min,from,to,purpose,partner,category,distance,odo_unit", $lines[0]);
+		$this->assertSame("\u{FEFF}vehicle_uuid,plate,trip_uuid,started,started_offset_min,ended,ended_offset_min,from,to,purpose,partner,category,distance,odo_unit,shown_distance,shown_unit", $lines[0]);
 		$this->assertSame(
-			$vehicle->getUuid() . ',NF-PT 1,' . $trip->getUuid() . ',2026-03-02 10:00,60,2026-03-02 11:00,60,Kiel,Hamburg,Abnahme,Müller,business,120,km',
+			$vehicle->getUuid() . ',NF-PT 1,' . $trip->getUuid() . ',2026-03-02 10:00,60,2026-03-02 11:00,60,Kiel,Hamburg,Abnahme,Müller,business,120,km,120,km',
 			$lines[1],
 		);
 		$this->assertCount(2, $lines);

@@ -194,9 +194,10 @@ describe('the CO₂ estimate', () => {
 		expect(co2.sources).toEqual([{ label: 'Fuel factors', href: FUELS }])
 	})
 
-	it('says it left out what has no factor', () => {
+	/** CNG in cubic metres has no factor though CNG has one: the note names both causes. */
+	it('says it left out what has no factor for its energy or unit', () => {
 		expect(co2Of({ grams: 1000, unstated: true, source: FUELS, year: null, grid: null }, 'en').notes)
-			.toContain('Leaves out fill-ups of an energy with no emission factor')
+			.toContain('Leaves out fill-ups with no emission factor for their energy or unit')
 	})
 
 	/** A CNG-only year had fill-ups; none of them has a factor. */
@@ -204,7 +205,7 @@ describe('the CO₂ estimate', () => {
 		const co2 = co2Of({ grams: null, unstated: true, source: FUELS, year: null, grid: null }, 'en')
 
 		expect(co2.figure).toBe('Not stated')
-		expect(co2.notes).toContain('Leaves out fill-ups of an energy with no emission factor')
+		expect(co2.notes).toContain('Leaves out fill-ups with no emission factor for their energy or unit')
 	})
 
 	it('has no figure for a year with nothing burnt', () => {

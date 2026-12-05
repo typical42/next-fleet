@@ -17,6 +17,7 @@ use OCA\NextFleet\Db\Vehicle;
  * what each one leaves unstated, when Logbook Mode was on. A renderer decides only how that reads.
  *
  * @psalm-type LateChange = array{change: string, at: int, fields: array<string, array{mixed, mixed}>, offsets: array{started_at_off: int, ended_at_off: int}}
+ * @psalm-type CounterUnitChange = array{at: int, from: string, to: string, converted: bool, stands: bool}
  */
 final class LogbookReport {
 	/**
@@ -40,6 +41,10 @@ final class LogbookReport {
 	 *                                          logbook names nobody (EnteredBy)
 	 * @param \DateTimeZone $zone the reader's, to state the server instants in - when a trip was
 	 *                            entered, changed or voided and when the mode was switched - which carry no offset of their own
+	 * @param list<CounterUnitChange> $unitChanges each change of the counter unit made in the year,
+	 *                                             and each standing conversion of a trip listed, oldest first: the server instant, the
+	 *                                             units, whether the numbers were converted or only relabelled, and whether a conversion's
+	 *                                             numbers are still on the rows (LogbookPeriods::onPage()). The trips print in today's unit
 	 */
 	public function __construct(
 		public readonly Vehicle $vehicle,
@@ -49,6 +54,7 @@ final class LogbookReport {
 		public readonly ?string $sourceUrl,
 		public readonly ?array $enteredBy = null,
 		public readonly \DateTimeZone $zone = new \DateTimeZone('UTC'),
+		public readonly array $unitChanges = [],
 	) {
 	}
 }

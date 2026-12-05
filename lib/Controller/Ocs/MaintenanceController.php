@@ -60,6 +60,7 @@ class MaintenanceController extends OCSController {
 	 * @param string|null $closes the uuid of the reminder this work closes
 	 * @param string|null $client_uuid a uuid of the client's for the new row: a retry under it answers that row
 	 * @param string|null $cost_centre_uuid a cost centre of the vehicle owner's; left out, the vehicle's default; null for none
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_CREATED, NextFleetMaintenance, array{}>|DataResponse<Http::STATUS_OK, NextFleetMaintenance, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not log on this vehicle
 	 * @throws OCSNotFoundException no such vehicle
@@ -67,7 +68,7 @@ class MaintenanceController extends OCSController {
 	 * 201: the record
 	 * 200: the record an earlier create under the same `client_uuid` wrote
 	 * 400: a field is not what it holds; the message names it
-	 * 412: a row the record follows changed meanwhile; send it again
+	 * 412: a row the record follows changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -86,6 +87,7 @@ class MaintenanceController extends OCSController {
 		mixed $closes = null,
 		mixed $client_uuid = null,
 		mixed $cost_centre_uuid = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => $this->created(
 			fn (): array => $this->service->record($this->userId(), $uuid, $this->request->getParams()),
@@ -136,13 +138,14 @@ class MaintenanceController extends OCSController {
 	 * @param int|null $second_odo the engine hours, on a vehicle that counts them
 	 * @param string|null $closes the uuid of the reminder this work closes
 	 * @param string|null $cost_centre_uuid a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetMaintenance, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not edit this record
 	 * @throws OCSNotFoundException no such vehicle or record
 	 *
 	 * 200: the record as edited, with its new `updated_at`
 	 * 400: a field is not what it holds; the message names it
-	 * 412: the record changed since `updated_at`; read it again
+	 * 412: the record changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -162,6 +165,7 @@ class MaintenanceController extends OCSController {
 		mixed $second_odo = null,
 		mixed $closes = null,
 		mixed $cost_centre_uuid = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => new DataResponse(
 			$this->service->update($this->userId(), $uuid, $record, $this->token(), $this->request->getParams()),

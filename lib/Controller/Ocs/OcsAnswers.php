@@ -15,6 +15,7 @@ use OCA\NextFleet\Exception\AlreadyCreatedException;
 use OCA\NextFleet\Exception\BookingConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\ResponseDefinitions;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -61,7 +62,7 @@ trait OcsAnswers {
 		} catch (AccessDeniedException) {
 			throw new OCSForbiddenException('Not yours');
 		} catch (RefusedException $e) {
-			return new DataResponse(['message' => $e->getMessage(), 'reason' => $e->reason], Http::STATUS_BAD_REQUEST);
+			return new DataResponse($e->answer(), Http::STATUS_BAD_REQUEST);
 		} catch (\InvalidArgumentException $e) {
 			return new DataResponse(['message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
@@ -84,6 +85,8 @@ trait OcsAnswers {
 	private function write(\Closure $call): DataResponse {
 		try {
 			return $this->read($call);
+		} catch (UnitsChangedException $e) {
+			return new DataResponse(['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => $e->reason], Http::STATUS_PRECONDITION_FAILED);
 		} catch (StaleUpdateException) {
 			// `conflict` sets this apart from a failed CSRF check (docs/architecture.md#concurrency).
 			return new DataResponse(['message' => 'Changed since you read it', 'conflict' => true], Http::STATUS_PRECONDITION_FAILED);

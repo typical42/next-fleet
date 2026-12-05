@@ -32,6 +32,8 @@ class UpgradeCheckScriptTest extends TestCase {
 	private const APPROVAL_RULE = '000011Date20261104000000';
 	/** The migration that makes each partner text a record and links it. */
 	private const PARTNERS = '000013Date20261125000000';
+	/** The migration that names each vehicle's units. */
+	private const UNITS = '000014Date20261204000000';
 	/** The stub's tables and columns when the vehicles carry an approval. */
 	private const WITH_APPROVAL = ['CHECK_TABLES' => 'oc_fleet_trips oc_fleet_vehicles', 'CHECK_COLUMNS' => 'booking_approval id'];
 
@@ -144,7 +146,7 @@ class UpgradeCheckScriptTest extends TestCase {
 								echo '{"level":3,"app":"nextfleet","message":"the upgraded app failed a request"}' >>"$state/$server/data/nextcloud.log"
 							fi
 							case $* in
-								*/maintenance) printf '{}\n201\n' ;;
+								*/maintenance | *' -X POST '*/api/vehicles | */energy) printf '{}\n201\n' ;;
 								*) printf '"plate":"P1" nextfleet-main\n200\n' ;;
 							esac
 							;;
@@ -164,6 +166,10 @@ class UpgradeCheckScriptTest extends TestCase {
 								# $CHECK_NO_PARTNERS empties the base of partner texts, and
 								# $CHECK_PARTNER_MOVED has the upgrade move a text or a token.
 								*oc_fleet_partners*) echo "${CHECK_UNLINKED:-0}" ;;
+								# $CHECK_OTHER_UNITS is how many vehicles the upgraded app gave other
+								# units, and $CHECK_NO_GAS how many CNG fill-ups there are.
+								*'"volume_unit" <>'*) echo "${CHECK_OTHER_UNITS:-0}" ;;
+								*"e.\"energy\" = 'cng'"*) echo "${CHECK_NO_GAS:-1}" ;;
 								*'length(trim("partner")) > 0'*)
 									if [ -n "${CHECK_NO_PARTNERS:-}" ]; then echo 0; else echo 1; fi
 									;;
@@ -497,6 +503,45 @@ class UpgradeCheckScriptTest extends TestCase {
 
 		$this->assertSame(0, $status, $output);
 		$this->assertStringNotContainsString('oc_fleet_partners', (string)file_get_contents($this->log));
+	}
+
+	/**
+	 * A package that names each vehicle's units proves on every path that the vehicles kept litres
+	 * and l/100 km and that a CNG fill-up, which the base was given, reads kilograms.
+	 *
+	 * @dataProvider offByDatabase
+	 */
+	public function testTheUnitStepIsProvedOnEveryPath(string $db, string $off, int $paths): void {
+		[$status, $output] = $this->check('35', '', [], $db, [self::UNITS]);
+
+		$this->assertSame(0, $status, $output);
+		$log = (string)file_get_contents($this->log);
+		$this->assertSame($paths, substr_count($log, '"volume_unit" <>'), $log);
+		$this->assertSame($paths, substr_count($log, '"energy":"cng","amount":12500'), $log);
+	}
+
+	/**
+	 * @dataProvider brokenUnits
+	 * @param array<string, string> $env
+	 */
+	public function testAUnitStepThatFailsItsPromiseFailsTheCheck(array $env, string $failure): void {
+		[$status, $output] = $this->check('35', '', $env, 'mariadb', [self::UNITS]);
+
+		$this->assertSame(1, $status, $output);
+		$this->assertStringContainsString($failure, $output);
+	}
+
+	/** @return iterable<string, array{array<string, string>, string}> */
+	public static function brokenUnits(): iterable {
+		yield 'other units' => [['CHECK_OTHER_UNITS' => '3'], 'FAIL: app31: the upgrade gave 3 vehicles other units than litres, kilograms and l/100 km'];
+		yield 'no CNG fill-up' => [['CHECK_NO_GAS' => '0'], 'FAIL: app31: no CNG fill-up survived the upgrade, so the relabel is unproven'];
+	}
+
+	public function testABaseThatRanTheUnitStepIsNotAskedForUnits(): void {
+		[$status, $output] = $this->check('35', '', [], 'mariadb', [self::UNITS], [self::UNITS]);
+
+		$this->assertSame(0, $status, $output);
+		$this->assertStringNotContainsString('"volume_unit" <>', (string)file_get_contents($this->log));
 	}
 
 	/** @return iterable<string, array{string, list<string>}> */

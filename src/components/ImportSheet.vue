@@ -13,10 +13,11 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import { ChangedError, ImportRefusedError, NotFoundError, previewImport, RefusedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { energyWord, EXPENSE_CATEGORIES, expenseWord, formatCount, MAINTENANCE_TYPES, maintenanceWord } from '../utils/format.js'
+import { counterUnitWord, energyWord, EXPENSE_CATEGORIES, expenseWord, formatCount, gasUnitWord, MAINTENANCE_TYPES, maintenanceWord, volumeUnitWord } from '../utils/format.js'
 import { FORMATS, formatWord, placedWord, reasonWord, refusalWord, unitsAsked } from '../utils/imports.js'
 import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
+import { DISTANCE, GAS, unitsOf, VOLUME } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
 const props = defineProps({
@@ -40,21 +41,27 @@ const formats = computed(() => FORMATS.map((one) => ({ id: `${one.importer}/${on
 /** @type {import('vue').Ref<{id: string, label: string, format: import('../utils/imports.js').Format}|null>} */
 const format = ref(null)
 
-// Both units always travel, asked or not: the server reads only what the file needs, and a
+// Every unit always travels, asked or not: the server reads only what the file needs, and a
 // Spritmonitor row naming its own fuel may need a volume the vehicle's energies did not suggest.
-const distances = computed(() => [
-	{ id: 'km', label: t('nextfleet', 'Kilometres') },
-	{ id: 'mi', label: t('nextfleet', 'Miles') },
-])
-const volumes = computed(() => [
-	{ id: 'l', label: t('nextfleet', 'Litres') },
-	{ id: 'us_gal', label: t('nextfleet', 'US gallons') },
-	{ id: 'uk_gal', label: t('nextfleet', 'UK gallons') },
-])
-// Preset metric: every vehicle counts in kilometres (docs/contributing.md); only the file can say
-// otherwise, so the user is asked.
-const distance = ref(distances.value[0])
-const volume = ref(volumes.value[0])
+// A counter of hours converts to no other unit, so its file counts hours (unitsAsked()).
+const distances = computed(() => (props.vehicle.odo_unit === 'h' ? ['h'] : unitsOf(DISTANCE))
+	.map((id) => ({ id, label: counterUnitWord(id) })))
+const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitWord(id) })))
+const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitWord(id) })))
+
+/**
+ * Preset to the vehicle's: a file is most likely in them, and any other converts as it is imported.
+ *
+ * @param {{id: string, label: string}[]} options - the units of one kind
+ * @param {string|undefined} unit - the vehicle's
+ * @return {{id: string, label: string}} the option preset
+ */
+function preset(options, unit) {
+	return options.find((one) => one.id === unit) ?? options[0]
+}
+const distance = ref(preset(distances.value, props.vehicle.odo_unit))
+const volume = ref(preset(volumes.value, props.vehicle.volume_unit))
+const gas = ref(preset(gases.value, props.vehicle.gas_unit))
 const asks = computed(() => (format.value === null ? [] : unitsAsked(format.value.format, props.vehicle)))
 
 /** @type {import('vue').Ref<string|null>} */
@@ -131,7 +138,7 @@ function asked() {
 		file_id: /** @type {{fileid: number}} */ (file.value).fileid,
 		importer: chosen.importer,
 		record_type: chosen.recordType,
-		units: { distance: distance.value.id, volume: volume.value.id },
+		units: { distance: distance.value.id, volume: volume.value.id, gas: gas.value.id },
 		tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		...(dateOrder.value === null ? {} : { date_order: dateOrder.value }),
 		...(energy.value === null ? {} : { energy: energy.value }),
@@ -312,6 +319,14 @@ function requestClose() {
 					v-model="volume"
 					:options="volumes"
 					:input-label="t('nextfleet', 'Volume in the file')"
+					:clearable="false"
+					:searchable="false"
+					:calculate-position="placeDropdown"
+					label="label" />
+				<NcSelect v-if="asks.includes('gas')"
+					v-model="gas"
+					:options="gases"
+					:input-label="t('nextfleet', 'CNG in the file')"
 					:clearable="false"
 					:searchable="false"
 					:calculate-position="placeDropdown"

@@ -108,6 +108,8 @@ A new trip with the same text adds a new partner to the list.
 
 Only trips that are not voided show.
 Vehicles that count engine hours show the hours.
+The distances use the units that you select in [Statistics](statistics.md#statistics).
+With **My units**, each trip shows its distance in your unit, and the file has this distance in its last two columns.
 
 ## Cost centres
 

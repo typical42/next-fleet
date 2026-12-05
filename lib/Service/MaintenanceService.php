@@ -90,8 +90,9 @@ class MaintenanceService {
 		// Retried for the reason TripService::record() gives. The replay builds a fresh row. Run
 		// through AfterCommit, so closing a reminder takes back its notice only once committed.
 		return $once->run(fn (): array => $this->after->run(function () use ($userId, $vehicle, $fields, $once): array {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$once->check();
+			ShownUnits::check($vehicle, $fields);
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}));
@@ -144,9 +145,10 @@ class MaintenanceService {
 		$vehicle = $this->fleet->reach($userId, VehicleAccess::LOG, $vehicleUuid);
 
 		return $this->after->run(function () use ($userId, $vehicle, $recordUuid, $expectedUpdatedAt, $fields): array {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$record = $this->records->findOnVehicle((int)$vehicle->getId(), $recordUuid);
 			$this->fleet->change($userId, VehicleAccess::EDIT, $vehicle, $record->getCreatedBy());
+			ShownUnits::check($vehicle, $fields);
 			$before = clone $record;
 			$current = $this->closed($record);
 			$this->apply($vehicle, $record, $fields);

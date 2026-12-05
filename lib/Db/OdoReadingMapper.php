@@ -24,6 +24,37 @@ class OdoReadingMapper extends BaseMapper {
 	}
 
 	/**
+	 * Whether the main counter holds any Reading, deleted ones included (UnitRows).
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function hasMain(int $vehicleId): bool {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+			->andWhere($this->onCounter($qb, OdoReading::MAIN))
+			->setMaxResults(1);
+		$result = $qb->executeQuery();
+		try {
+			return $result->fetchOne() !== false;
+		} finally {
+			$result->closeCursor();
+		}
+	}
+
+	/**
+	 * hasMain() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	public function mainAmong(array $vehicleIds): array {
+		return $this->vehiclesWhere($vehicleIds, fn (IQueryBuilder $qb) => $this->onCounter($qb, OdoReading::MAIN));
+	}
+
+	/**
 	 * One vehicle's readings in the only order they mean anything: by when they were read, never
 	 * by value, with `id` breaking a tie so a trip entered three days late lands where it
 	 * happened (docs/architecture.md#odometer-rules). Both counters, interleaved: this is the

@@ -72,7 +72,7 @@ Every country-specific rule lives in one directory that someone else can add by 
 | M13 | Loose ends, nothing released: a file deleted straight after its download, guarded by the API suite; Oracle green on five fresh stacks, its API suite and an upgrade check from 0.2.0; the personal data export tried on a real *user_migration* and tested weekly; a cron runner for NC 31's dev server | 0.3.1 goes out with no known open question |
 | M14 | Admin commands, nothing released: `occ nextfleet:` vehicles, check, recompute, access, audit, pending, reminders, mail-test and restore, each a thin shell over a service, and [docs/admin/](docs/admin/README.md) on where the data lives and what keeps it safe | An admin finds, checks, repairs and undoes without SQL |
 | M15 | Nextcloud's [AI policy](https://github.com/nextcloud/.github/blob/master/AI_POLICY.md), nothing released: comments that document the code and not the process behind it; helpers copied in several places shared once; flawed patterns fixed where they recurred; a test for what no suite ran; a licence check for every dependency the app ships; the disclosure in the README, the contributing guide and a pull request template; [`tools/release.sh`](tools/release.sh) for the release steps up to the upload | The release waits only for the app certificate |
-| M35 | Units ([#43](https://github.com/typical42/next-fleet/issues/43)): each vehicle keeps its values in the units they were measured in, defaulted from the owner's Nextcloud locale, and the Jurisdiction keeps the law only ([plan](#m35--units)) | A user with the locale `en_US` creates a vehicle, enters miles, US gallons and USD, reads mpg on every screen, mail and export, and every value comes back as entered |
+| M35 | Units ([#43](https://github.com/typical42/next-fleet/issues/43)): each vehicle keeps its values in the units they were measured in, defaulted from the owner's Nextcloud locale, and the Jurisdiction keeps the law only ([plan](#m35--units)) | A user with the locale `en_US` creates a vehicle and gets miles, US gallons, mpg and USD without choosing; five seeded vehicles (US, UK, Canada, Japan, a German vehicle in miles) show only their own units on every screen; every value comes back as entered; an upgrade from 1.0.0 changes no value; the owner relabels or converts with a preview and an undo |
 | Next | Not planned yet: the [feature backlog](docs/features.md#feature-backlog), which no milestone has claimed | — |
 
 **M0–M15 are built, and none is released.** M0–M5 are 0.2.0, M6–M11 are 0.3.0, M12 to M15 are
@@ -99,17 +99,23 @@ This section holds what the ADR does not: the details that were decided on 2026-
 
 | Field | Values | Stored values in it |
 |---|---|---|
-| `odo_unit` | `km`, `mi`, `h` | Readings, trip distances, reminder points and intervals, in whole units |
+| `odo_unit` | `km`, `mi`, `h` | Readings, trip distances, reminder points and intervals, a maintenance record's due, a handover's counters, in whole units |
 | `volume_unit` | `l`, `us_gal`, `uk_gal` | A liquid fill-up's `amount` and the tank capacity in thousandths, `unit_price` in tenths of a cent per one |
 | `gas_unit` | `kg`, `m3`, `gge` | A CNG fill-up's `amount` in thousandths, `unit_price` in tenths of a cent per one |
 | `consumption_unit` | `l_100km`, `km_l`, `mpg_us`, `mpg_uk` | Nothing: it is a display choice |
 
-- Each unit freezes on its own, with its first value.
+- Each unit freezes on its own, with its first value, deleted ones included: the refusal is `unit_in_use`.
+  Any stored counter value freezes the counter unit, so a reminder before the first Reading does too.
 - Electricity stays in watt-hours, and its consumption is kWh per 100 of the counter unit.
 - A counter of hours has no consumption unit: its consumption stays per hour.
   The second counter, hours, is allowed beside `mi` as beside `km`.
 - CNG consumption is the gas unit per 100 of the counter unit.
   CO₂ is worked out for `kg` and `gge`, which are masses, and is unavailable for `m3`.
+  `de` counts 2620 g per kilogram, an estimate from the UBA source it cites for every fuel ([architecture](docs/architecture.md#numbers-consumption-cost-emissions)).
+- The tank measures liquids only, so a vehicle with no liquid energy is not asked for one.
+- New CSV columns (`volume_unit`, `gas_unit`) go at the end of the row, so a reader that goes by position still finds each column.
+- An imperial mpg reads `UK mpg` in every language, British English too: one word per unit for every reader.
+- A service template keeps its intervals in km; a vehicle in miles gets them converted and rounded half up to a hundred.
 
 ### Defaults
 
@@ -117,6 +123,7 @@ This section holds what the ADR does not: the details that were decided on 2026-
   The table is generated from CLDR's `units.xml`; its `liter-per-kilometer` regions take `km_l`.
 - A locale without a region counts as Germany for the language German.
   Any other gives metric units, `generic` and no currency.
+- The region `DE` gives the Jurisdiction `de`; every other region gives `generic`.
 - `gas_unit` defaults to `kg` in every region, because CLDR has no data for it.
 - A Jurisdiction that states a currency wins over the region's.
 - Personal settings show the defaults beside Country, and a stored choice wins over the locale.
@@ -135,6 +142,7 @@ One control with two options, saved per user.
 "Each vehicle's units" shows one section per unit and no total across them.
 A counter of hours stays its own section in both.
 The Partners page follows the same choice.
+The API takes `units=mine`; without it each figure stays in its vehicle's units, as v1 answered before.
 
 ### The unit change
 
@@ -151,17 +159,19 @@ The app cannot know which, so it asks, and it helps in four steps.
    "The numbers are kilometres" converts each value once.
    A coarser unit moves a value: a converted Reading by up to 0.8 km.
 3. **The preview.**
-   It shows the last Reading and the last fill-up before and after, and how many values change.
+   It shows the last Reading, the last fill-up and the tank before and after, and how many values change.
    It lists each trip whose converted distance no longer fits its Readings.
-4. **The change,** in one transaction: Readings, trip distances, reminder points and intervals, amounts, unit prices and the tank capacity.
+4. **The change,** in one transaction: every stored counter value, amounts, unit prices and the tank capacity, deleted rows too.
    A total in cents never changes.
    A converted trip takes its distance from its converted Readings where it has both.
    Each changed row gets an audit row with the value before and after, and a new token.
    The undo reads the audit rows back, and it is offered until the next entry is written.
+   A converted reminder's receipts follow its due, so nothing is sent twice.
 
 Any unit changes to any other of its kind.
 Only the owner changes units, and `occ nextfleet:units` does the same for an admin.
 Under Logbook Mode the conversion is refused and only the relabel is offered.
+So is a conversion of the counter when a trip set off in a period the mode was on.
 A relabel there writes one dated line into the logbook and its print: "Units changed from km to mi".
 The export does not show it as a late change.
 
@@ -197,7 +207,10 @@ The field shows the amount that is saved before the user saves.
 - A shipped Jurisdiction for the US, the UK or any other country.
 - A conversion of a vehicle under Logbook Mode.
 - A choice between kWh per 100 mi and mi per kWh.
+- A unit per reader on any screen but Statistics and Partners.
 - Any conversion between currencies.
+
+The first three are in the [feature backlog](docs/features.md#feature-backlog).
 
 ### What can go wrong
 

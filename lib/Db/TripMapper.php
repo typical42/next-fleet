@@ -18,6 +18,9 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<Trip>
  */
 class TripMapper extends BaseMapper {
+	/** The columns that hold a value on the counter. */
+	private const COUNTED = ['start_odo', 'end_odo', 'distance'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_trips', Trip::class);
 	}
@@ -77,6 +80,26 @@ class TripMapper extends BaseMapper {
 			}
 			$result->closeCursor();
 		}
+	}
+
+	/**
+	 * Whether any trip, deleted ones included, states a counter or a distance (UnitRows).
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
+	/**
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
 	}
 
 	/**

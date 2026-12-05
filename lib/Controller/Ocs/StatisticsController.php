@@ -43,22 +43,25 @@ class StatisticsController extends OCSController {
 	 *
 	 * One vehicle or every one the caller sees, over a range cut into months, or years beyond 24
 	 * months, at midnight in the zone `tz`. Costs come in one series per currency, from the
-	 * vehicles whose costs the caller sees.
+	 * vehicles whose costs the caller sees. A figure is in each vehicle's units, or with `units` set
+	 * to `mine` in the caller's default units: then one series holds every distance, and a counter
+	 * of hours stays its own.
 	 *
 	 * @param string|null $vehicle a vehicle's uuid; none for every vehicle
 	 * @param string|null $from the range's first day, YYYY-MM-DD; with `to`, or neither for all of it
 	 * @param string|null $to the day after its last
 	 * @param string|null $tz required: the IANA zone the buckets are cut in
 	 * @param bool|null $net net of VAT, for whoever reclaims it
+	 * @param string|null $units `mine` for the caller's default units, `vehicle` (the default) for each vehicle's own
 	 * @return DataResponse<Http::STATUS_OK, NextFleetStatistics, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
 	 * @throws OCSForbiddenException the caller may not see this vehicle
 	 * @throws OCSNotFoundException no such vehicle
 	 *
 	 * 200: the statistics
-	 * 400: the range, the zone or `net` is not one
+	 * 400: the range, the zone, `net` or `units` is not one
 	 */
 	#[NoAdminRequired]
-	public function index(mixed $vehicle = null, mixed $from = null, mixed $to = null, mixed $tz = null, mixed $net = null): DataResponse {
+	public function index(mixed $vehicle = null, mixed $from = null, mixed $to = null, mixed $tz = null, mixed $net = null, mixed $units = null): DataResponse {
 		return $this->read(fn (): DataResponse => new DataResponse(
 			$this->service->of($this->userId(), $this->request->getParams()),
 		));

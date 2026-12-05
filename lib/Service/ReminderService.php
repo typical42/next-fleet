@@ -235,7 +235,7 @@ class ReminderService {
 
 	/**
 	 * Writes one reminder, from a template or under the user's own title. A template fills what
-	 * the request left out; the due date or km is always the request's.
+	 * the request left out; the due date or counter reading is always the request's.
 	 *
 	 * @param array<string, mixed> $fields
 	 * @return NextFleetReminder the row as written, in its wire form
@@ -272,16 +272,17 @@ class ReminderService {
 		$reminder->setCreatedBy($userId);
 		$reminder->setState(Reminder::PLANNED);
 		$reminder->setOccurrence(1);
-
 		$key = Field::read('template_key', 'text', 32, $fields['template_key'] ?? null);
-		$template = is_string($key) ? $this->template($vehicle, $key) : null;
-		$reminder->setTemplateKey($template?->key);
-		$this->apply($reminder, $fields, $template);
 
 		// Retried for the reason TripService::record() gives.
-		$written = $this->atomicRetry(function () use ($vehicle, $reminder, $once): Reminder {
-			$this->vehicles->hold((int)$vehicle->getId());
+		$written = $this->atomicRetry(function () use ($vehicle, $reminder, $once, $fields, $key): Reminder {
+			$this->vehicles->holdUnits($vehicle);
 			$once->check();
+			ShownUnits::check($vehicle, $fields);
+			// Under the hold: a template's interval is in the counter unit the vehicle has now.
+			$template = is_string($key) ? $this->template($vehicle, $key) : null;
+			$reminder->setTemplateKey($template?->key);
+			$this->apply($reminder, $fields, $template);
 
 			return $this->reminders->insert($reminder);
 		}, $this->db);
@@ -307,8 +308,9 @@ class ReminderService {
 		$vehicle = $this->fleet->reach($userId, VehicleAccess::EDIT, $vehicleUuid);
 
 		[$updated, $told] = $this->atomicRetry(function () use ($vehicle, $reminderUuid, $expectedUpdatedAt, $fields): array {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$reminder = $this->reminders->findOnVehicle((int)$vehicle->getId(), $reminderUuid);
+			ShownUnits::check($vehicle, $fields);
 			$was = clone $reminder;
 			$this->apply($reminder, $fields, null);
 			$updated = $this->reminders->updateChecked($reminder, $expectedUpdatedAt);
@@ -1150,7 +1152,7 @@ class ReminderService {
 		throw new \InvalidArgumentException('template_key is not a template this vehicle offers');
 	}
 
-	/** @return list<ReminderTemplate> the service intervals, then the inspection where there is one */
+	/** @return list<ReminderTemplate> the service intervals, then the inspection where there is one, on the vehicle's counter */
 	private function offered(Vehicle $vehicle): array {
 		$offered = $this->services->all();
 		$scheme = $this->jurisdictions->get($vehicle->getJurisdiction())->inspectionScheme();
@@ -1158,7 +1160,7 @@ class ReminderService {
 			$offered[] = $scheme->template($vehicle->getVehicleType());
 		}
 
-		return $offered;
+		return array_map(static fn (ReminderTemplate $template): ReminderTemplate => $template->on($vehicle->getOdoUnit()), $offered);
 	}
 
 	/**

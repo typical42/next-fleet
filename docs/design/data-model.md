@@ -43,13 +43,16 @@ erDiagram
         string(4) body_type
         string(16) engine
         json energy_types
-        integer tank_ml
+        integer tank_ml "thousandths of volume_unit"
         integer battery_wh
         date first_reg
         date disposed_at
         string(32) vin
         bigint odo_value
         string(8) odo_unit
+        string(8) volume_unit
+        string(8) gas_unit
+        string(8) consumption_unit "shown only, holds no value"
         string(8) second_unit
         bigint second_value
         bigint purchase_price
@@ -202,13 +205,18 @@ erDiagram
 
 ## The audit trail
 
-A row about a trip or a vehicle, written with the change ([the audit trail](../architecture.md#the-audit-trail)).
+A row about a trip or a vehicle, written with the change ([the audit trail](../architecture.md#the-audit-trail)), and one about each row a [unit change](../architecture.md#the-unit-change) converts.
 It points by `entity` and `entity_id`, so it outlives the row it describes.
 
 ```mermaid
 erDiagram
-    fleet_trips |o..o{ fleet_audit : "revisions"
+    fleet_trips |o..o{ fleet_audit : "revisions and conversions"
     fleet_vehicles |o..o{ fleet_audit : "flips and changes"
+    fleet_odo_readings |o..o{ fleet_audit : "conversions"
+    fleet_energy |o..o{ fleet_audit : "conversions"
+    fleet_maintenance |o..o{ fleet_audit : "conversions"
+    fleet_reminders |o..o{ fleet_audit : "conversions"
+    fleet_bookings |o..o{ fleet_audit : "conversions"
 
     fleet_audit {
         string(32) entity

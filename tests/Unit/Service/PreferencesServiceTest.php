@@ -18,9 +18,13 @@ use OCA\NextFleet\Jurisdiction\IReportRenderer;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\OwnFiles;
 use OCA\NextFleet\Service\PreferencesService;
+use OCA\NextFleet\Service\UnitDefaults;
 use OCA\NextFleet\Service\VehicleService;
 use OCA\NextFleet\Tests\Stub\RegisteredProfiles;
+use OCP\IAppConfig;
 use OCP\IConfig;
+use OCP\IUserManager;
+use OCP\L10N\IFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
@@ -37,9 +41,12 @@ class PreferencesServiceTest extends TestCase {
 
 	private IConfig&MockObject $config;
 	private VehicleService&MockObject $vehicles;
+	private IAppConfig&MockObject $appConfig;
 
 	/** This user's config, as the double holds it. @var array<string, string> */
 	private array $stored = [];
+	/** This user's Nextcloud locale. */
+	private string $locale = 'de_DE';
 
 	/**
 	 * A config that remembers: a double that always answered the default would agree with a write
@@ -47,9 +54,14 @@ class PreferencesServiceTest extends TestCase {
 	 */
 	protected function setUp(): void {
 		$this->vehicles = $this->createMock(VehicleService::class);
+		$this->appConfig = $this->createMock(IAppConfig::class);
 		$this->config = $this->createMock(IConfig::class);
 		$this->config->method('getUserValue')->willReturnCallback(
 			function (string $userId, string $appId, string $key, string $default): string {
+				// Nextcloud's own setting, read for the defaults (UnitDefaults).
+				if ($appId === 'core' && $key === 'locale') {
+					return $this->locale;
+				}
 				$this->assertSame(Application::APP_ID, $appId, 'a preference was read from another app');
 
 				return $userId === self::USER ? ($this->stored[$key] ?? $default) : $default;
@@ -66,7 +78,11 @@ class PreferencesServiceTest extends TestCase {
 
 	/** The real registration list: only it can say what the screen may offer. */
 	private function service(): PreferencesService {
-		return new PreferencesService($this->config, RegisteredProfiles::jurisdictions(), $this->createMock(OwnFiles::class), $this->vehicles);
+		return new PreferencesService($this->config, RegisteredProfiles::jurisdictions(), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(RegisteredProfiles::jurisdictions()), $this->appConfig);
+	}
+
+	private function defaults(Jurisdictions $jurisdictions): UnitDefaults {
+		return new UnitDefaults($this->config, $this->createMock(IFactory::class), $this->createMock(IUserManager::class), $jurisdictions);
 	}
 
 	/**
@@ -98,7 +114,7 @@ class PreferencesServiceTest extends TestCase {
 			return $profile;
 		});
 
-		$jurisdictions = (new PreferencesService($this->config, new Jurisdictions($container), $this->createMock(OwnFiles::class), $this->vehicles))->forUser(self::USER)['jurisdictions'];
+		$jurisdictions = (new PreferencesService($this->config, new Jurisdictions($container), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(new Jurisdictions($container)), $this->appConfig))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['de' => false, 'generic' => true], array_column($jurisdictions, 'logbook_export', 'key'));
 	}
@@ -119,7 +135,7 @@ class PreferencesServiceTest extends TestCase {
 		$jurisdictions = $this->createMock(Jurisdictions::class);
 		$jurisdictions->method('all')->willReturn($profiles);
 
-		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles))->forUser(self::USER)['jurisdictions'];
+		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['both' => true, 'no rates' => false, 'no page' => false], array_column($answers, 'mileage_claim', 'key'));
 	}
@@ -139,14 +155,37 @@ class PreferencesServiceTest extends TestCase {
 		$jurisdictions = $this->createMock(Jurisdictions::class);
 		$jurisdictions->method('all')->willReturn($profiles);
 
-		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles))->forUser(self::USER)['jurisdictions'];
+		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['ruled' => true, 'free' => false], array_column($answers, 'logbook_rules', 'key'));
 	}
 
 	/** A user who has never opened the screen already has the answer a vehicle would take. */
-	public function testItReadsThisReleasesJurisdictionUntilSomebodyChoosesOne(): void {
-		$this->assertSame(Jurisdictions::DEFAULT, $this->service()->forUser(self::USER)['preferences']['jurisdiction']);
+	public function testItReadsTheLocalesJurisdictionUntilSomebodyChoosesOne(): void {
+		$this->assertSame('de', $this->service()->forUser(self::USER)['preferences']['jurisdiction']);
+
+		$this->locale = 'en_US';
+		$this->assertSame('generic', $this->service()->forUser(self::USER)['preferences']['jurisdiction']);
+	}
+
+	/** The units are shown beside the Country, from the same locale until somebody chooses. */
+	public function testItReadsTheLocalesUnitsUntilSomebodyChoosesThem(): void {
+		$this->locale = 'en_US';
+		$preferences = $this->service()->forUser(self::USER)['preferences'];
+
+		$this->assertSame(
+			['odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'gas_unit' => 'kg', 'consumption_unit' => 'mpg_us'],
+			array_intersect_key($preferences, UnitDefaults::UNITS),
+		);
+	}
+
+	public function testItWritesTheUnitsANewVehicleTakes(): void {
+		$units = ['odo_unit' => 'mi', 'volume_unit' => 'uk_gal', 'gas_unit' => 'gge', 'consumption_unit' => 'mpg_uk'];
+
+		$saved = $this->service()->write(self::USER, $units);
+
+		$this->assertSame($units, $this->stored);
+		$this->assertSame($units, array_intersect_key($saved['preferences'], UnitDefaults::UNITS));
 	}
 
 	/**
@@ -227,6 +266,25 @@ class PreferencesServiceTest extends TestCase {
 		$this->assertSame([self::VEHICLE], $this->service()->forUser(self::USER)['preferences']['dismissed_logbook_hints']);
 	}
 
+	/** The question about a vehicle's units is answered apart from both, by "Keep". */
+	public function testTheUnitQuestionIsDismissedApartFromTheOthers(): void {
+		$saved = $this->service()->write(self::USER, ['dismissed_unit_hints' => [self::VEHICLE]]);
+
+		$this->assertSame([self::VEHICLE], $saved['preferences']['dismissed_unit_hints']);
+		$this->assertSame([], $saved['preferences']['dismissed_hints']);
+		$this->assertSame([], $saved['preferences']['dismissed_logbook_hints']);
+	}
+
+	/** The moment the vehicles began to name their units, as the migration stamped it, or none. */
+	public function testTheSettingsSayWhenTheVehiclesBeganToNameTheirUnits(): void {
+		$this->assertNull($this->service()->forUser(self::USER)['units_since']);
+
+		$this->appConfig->method('hasKey')->with(Application::APP_ID, 'units_since')->willReturn(true);
+		$this->appConfig->method('getValueInt')->with(Application::APP_ID, 'units_since')->willReturn(1764806400);
+
+		$this->assertSame(1764806400, $this->service()->forUser(self::USER)['units_since']);
+	}
+
 	public function testALogbookDismissalNamesVehiclesAndNoMoreThanAThousand(): void {
 		$many = array_map(static fn (int $i): string => sprintf('00000000-0000-4000-8000-%012d', $i), range(1, 1_001));
 
@@ -274,6 +332,15 @@ class PreferencesServiceTest extends TestCase {
 		$this->assertFalse($this->service()->forUser(self::USER)['preferences']['reclaim_vat']);
 	}
 
+	/** Statistics and Partners show the reader's own units until the reader chooses each vehicle's. */
+	public function testItReadsMyUnitsForFiguresUntilSomebodyChoosesEachVehiclesOwn(): void {
+		$this->assertSame('mine', $this->service()->forUser(self::USER)['preferences']['figure_units']);
+
+		$this->service()->write(self::USER, ['figure_units' => 'vehicle']);
+
+		$this->assertSame('vehicle', $this->service()->forUser(self::USER)['preferences']['figure_units']);
+	}
+
 	public function testItWritesThePeriodTheHeaderShows(): void {
 		$this->service()->write(self::USER, ['kpi_period' => 'last-year']);
 
@@ -301,6 +368,7 @@ class PreferencesServiceTest extends TestCase {
 		yield 'VAT as a number' => ['reclaim_vat', 1];
 		yield 'a period nobody offers' => ['kpi_period', 'last-week'];
 		yield 'a period as a number' => ['kpi_period', 12];
+		yield 'units nobody offers' => ['figure_units', 'yours'];
 		yield 'a grid factor as a word' => ['grid_factor', '120'];
 		yield 'a grid factor with a fraction' => ['grid_factor', 120.5];
 		yield 'a grid factor below nothing' => ['grid_factor', -1];
@@ -308,6 +376,10 @@ class PreferencesServiceTest extends TestCase {
 		yield 'an inbox folder as a path' => ['inbox_folder', 'Belege'];
 		yield 'an inbox folder as a word' => ['inbox_folder', '42'];
 		yield 'approval as a word' => ['booking_approval', 'yes'];
+		yield 'a counter of hours, which comes with a machine' => ['odo_unit', 'h'];
+		yield 'a volume unit nobody offers' => ['volume_unit', 'barrel'];
+		yield 'a gas unit as nothing' => ['gas_unit', null];
+		yield 'a consumption unit of another kind' => ['consumption_unit', 'km'];
 	}
 
 	/** Off until the owner says so; the vehicles write it, so turning it off answers what waits on them. */

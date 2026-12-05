@@ -103,6 +103,30 @@ class SeedTest extends TestCase {
 		$this->assertLessThan(6.5, $value);
 	}
 
+	/**
+	 * The vehicles that measure in units of their own read their consumption in their own form,
+	 * worked out from amounts and counters stored as typed, and no Reading of theirs is flagged.
+	 * The figures are the fill-ups' sums: 1110 mi on 55.5 US gal, 1380 mi on 180.3 l, 1715 km on
+	 * 240.3 l, 1360 km on 90 l, and 830 mi on 171 l.
+	 */
+	public function testAVehicleMeasuredInItsOwnUnitsReadsItsConsumptionInItsOwnForm(): void {
+		$expected = [
+			'NF-SD 801' => ['mpg_us', 20.0, 'mi'],
+			'NF-SL 802' => ['mpg_uk', 34.8, 'mi'],
+			'NF-SC 803' => ['mpg_uk', 20.2, 'km'],
+			'NF-SO 804' => ['km_l', 15.1, 'km'],
+			'NF-SM 805' => ['l_100km', 12.8, 'mi'],
+		];
+		foreach ($expected as $plate => [$unit, $value, $per]) {
+			/** @var list<array{unit: ?string, per: string, value: float}> $consumption */
+			$consumption = self::$kpis[$plate]['consumption'];
+			$this->assertCount(1, $consumption, $plate);
+			$this->assertSame([$unit, $per], [$consumption[0]['unit'], $consumption[0]['per']], $plate);
+			$this->assertEqualsWithDelta($value, $consumption[0]['value'], 0.05, $plate);
+			$this->assertSame(0, self::$flagged[$plate], $plate);
+		}
+	}
+
 	public function testTheHybridHasAWallSideFigure(): void {
 		$this->assertNotNull(self::$kpis['NF-PH 200']['wall_side']);
 	}

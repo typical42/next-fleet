@@ -70,8 +70,9 @@ class OdometerService {
 		// Retried for the reason TripService::record() gives. The replay builds a fresh row.
 		return $once->run(fn (): OdoReading => $this->atomicRetry(function () use ($vehicle, $userId, $fields, $once): OdoReading {
 			// Held before the distance is counted from the chain, as settle() asks.
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$once->check();
+			ShownUnits::check($vehicle, $fields);
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}, $this->db));
@@ -149,10 +150,11 @@ class OdometerService {
 		$counter = self::counterOf($vehicle, $fields['counter'] ?? null);
 
 		// Looked up inside the transaction for the reason TripService::delete() gives.
-		return $this->atomicRetry(function () use ($userId, $vehicle, $readingUuid, $expectedUpdatedAt, $readAt, $readAtOff, $value, $counter): OdoReading {
-			$this->vehicles->hold((int)$vehicle->getId());
+		return $this->atomicRetry(function () use ($userId, $vehicle, $readingUuid, $expectedUpdatedAt, $readAt, $readAtOff, $value, $counter, $fields): OdoReading {
+			$this->vehicles->holdUnits($vehicle);
 			$reading = self::entry($this->readings->findOnVehicle((int)$vehicle->getId(), $readingUuid));
 			$this->fleet->change($userId, VehicleAccess::EDIT, $vehicle, $reading->getCreatedBy());
+			ShownUnits::check($vehicle, $fields);
 			$was = $reading->getCounter();
 
 			self::renumber($reading, $value, $counter);
@@ -572,6 +574,16 @@ class OdometerService {
 		$this->readings->nameSources($readings);
 
 		return $readings;
+	}
+
+	/**
+	 * settle() for the main chain once its numbers changed in place: a unit change converts each
+	 * Reading alone, and two that differed may now read the same (UnitChange).
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function settleMain(Vehicle $vehicle): void {
+		$this->settle($vehicle, OdoReading::MAIN);
 	}
 
 	/**

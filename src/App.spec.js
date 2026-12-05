@@ -42,7 +42,7 @@ vi.mock('./services/api.js', async (original) => ({
 
 const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, plate: 'B-XY 123', lifecycle: 'active' }
 const SETTINGS = {
-	preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null },
+	preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 	jurisdictions: [],
 }
 /** Someone who chose an inbox folder on their settings page. */
@@ -104,7 +104,7 @@ beforeEach(() => {
 describe('the app shell', () => {
 	it('reads the preferences along with the fleet', async () => {
 		vi.mocked(getPreferences).mockResolvedValue({
-			preferences: { jurisdiction: 'de', dismissed_hints: [VEHICLE.uuid], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null },
+			preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [VEHICLE.uuid], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 			jurisdictions: [],
 		})
 

@@ -45,6 +45,18 @@ describe('unitsAsked', () => {
 	})
 
 	/** Kilowatt-hours are kilowatt-hours; only litres come in two kinds of gallon. */
+	it('asks the gas unit of a LubeLogger fuel file for a vehicle with CNG, and no volume without a liquid', () => {
+		expect(unitsAsked(FORMATS[0], { energy_types: ['cng'] })).toEqual(['distance', 'gas'])
+		expect(unitsAsked(FORMATS[0], { energy_types: ['petrol', 'cng'] })).toEqual(['distance', 'volume', 'gas'])
+		// Spritmonitor states CNG in kilograms.
+		expect(unitsAsked(FORMATS[7], { energy_types: ['cng'] })).toEqual(['distance'])
+	})
+
+	it('asks no distance of a vehicle that counts hours', () => {
+		expect(unitsAsked(FORMATS[0], { ...DIESEL, odo_unit: 'h' })).toEqual(['volume'])
+		expect(unitsAsked(FORMATS[6], { ...DIESEL, odo_unit: 'h' })).toEqual([])
+	})
+
 	it('asks no volume of a vehicle that only charges', () => {
 		expect(unitsAsked(FORMATS[0], ELECTRIC)).toEqual(['distance'])
 		expect(unitsAsked(FORMATS[0], PLUG_IN)).toEqual(['distance', 'volume'])
@@ -72,6 +84,10 @@ describe('reasonWord', () => {
 	it('words a currency the vehicle is not kept in apart from a vehicle currency that is no code', () => {
 		expect(reasonWord('currency', 'Cost')).toBe('Cost names a currency the vehicle is not kept in.')
 		expect(reasonWord('currency', null)).toBe('The currency of the vehicle is not a three-letter code such as EUR. Correct it in the edit sheet of the vehicle, then preview again.')
+	})
+
+	it('words a unit that does not convert to the unit of the vehicle', () => {
+		expect(reasonWord('unit', 'FuelConsumed')).toBe('FuelConsumed is in a unit that cannot be converted to the unit of the vehicle.')
 	})
 
 	it('words a reason with no column', () => {

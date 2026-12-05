@@ -12,12 +12,18 @@ Each entry, reminder, document and booking belongs to one vehicle.
    - **Registration plate**, **Manufacturer** and **Model**.
    - **Display name**: a second name, for example `Blue van`.
    - **Engine**, **Vehicle type** and **Counter unit**.
+     The counter unit is kilometres, miles or engine hours.
+     Select the unit that the dashboard of the vehicle shows.
      A tractor and a generator count engine hours by default.
    - **Counter reading**: the reading on the dashboard now.
+   - **Volume unit**, **Gas unit** and **Consumption unit** ([Edit a vehicle](#edit-a-vehicle)).
+     They show the units from your [settings](settings.md).
+     Change a unit only when this vehicle uses a different unit.
+     **Gas unit** shows only for a CNG engine.
 3. Click **Add vehicle**.
 
-The vehicle gets the country from your [settings](settings.md).
-The country sets the units, the currency, the VAT rates, the inspection and the logbook rules.
+The vehicle gets the country and the currency from your [settings](settings.md).
+The country sets the VAT rates, the inspection and the logbook rules.
 
 ### Display name
 
@@ -64,12 +70,34 @@ Each switch, and **Bookings need approval**, has a short text below it that tell
 
 Some fields need a word:
 
+- A unit that you cannot change here is greyed out.
+  A line under the unit fields points to **Change units…**.
 - **Energy types**: the energies that the vehicle takes.
   They decide which energy entries you can record.
-- **Also counts engine hours**: a vehicle in kilometres can also count engine hours, for example a truck with a crane.
+- **Counter unit**: after the first counter value, you cannot change it here.
+  A counter value is a reading, a trip, a reminder by counter, the next due of a maintenance record or a handover.
+  A deleted value counts too.
+  The recorded values stay in the unit that you read them in.
+  If you change the vehicle type, the counter unit stays.
+  To change it later, see [Change the units of a vehicle](#change-the-units-of-a-vehicle).
+- **Also counts engine hours**: a vehicle in kilometres or miles can also count engine hours, for example a truck with a crane.
+- **Volume unit**: litres, US gallons or UK gallons.
+  Select the unit that the pump shows.
+  The amount, the price per unit and the tank size use it.
+  After the first fill-up of petrol, diesel or LPG, or after you type a tank size, you cannot change it.
+- **Gas unit**: kilograms, cubic metres or gasoline gallon equivalents (GGE).
+  It shows only when the vehicle takes CNG.
+  The amount and the price per unit of a CNG fill-up use it.
+  NextFleet cannot estimate the CO₂ of CNG in cubic metres, or convert cubic metres to another unit.
+  After the first CNG fill-up, you cannot change it.
+- **Consumption unit**: how NextFleet shows the consumption of petrol, diesel and LPG.
+  Select litres per 100 km, kilometres per litre, miles per US gallon or miles per UK gallon.
+  You can change it at any time, because it changes no recorded value.
+  A vehicle in engine hours does not show this field.
 - **Currency**: three letters, for example `EUR`.
   After the first cost or budget in a currency, you cannot change it.
   If only a budget holds it, the owner deletes the budget first ([Budgets](partners.md#budgets)).
+  Prices take the decimals of the currency ([The fields](entries.md#the-fields)).
 - **Default cost centre**: the cost centre that new entries get ([Cost centres](partners.md#set-the-default-cost-centre-of-a-vehicle)).
   It shows only when the owner uses cost centres.
 - **Budgets**: the amount for each year ([Budgets](partners.md#budgets)).
@@ -81,6 +109,7 @@ Some fields need a word:
 
 The overview can show **Some details are still missing** to the owner and the managers.
 It names the empty fields: VIN, first registration, tank size, battery capacity or currency.
+It asks for the tank size only if the vehicle uses petrol, diesel or LPG.
 Click the vehicle name to add them, or click **Dismiss**.
 
 ### Registration type
@@ -290,6 +319,57 @@ Use `99` for a body that no other add-on names.
 | `32` | Drop-side tarpaulin |
 | `99` | Bodywork not included in this list |
 
+## Change the units of a vehicle
+
+Only the owner can change the units of a vehicle after values are recorded in them.
+You can change the counter unit, the volume unit and the gas unit.
+A counter in engine hours has no other unit.
+
+A vehicle that you added before NextFleet 1.1.0 uses kilometres and litres.
+If your [settings](settings.md) use other units, the vehicle page shows a hint.
+Click **Change units** to start, or **Keep** to close the hint for this vehicle.
+
+To change the units at a different time:
+
+1. Click **Edit vehicle**, then **Change units…**.
+   Save or cancel your changes first.
+2. Select the new unit.
+3. Tell NextFleet what the recorded numbers are:
+   - **The numbers are already …**: you typed the numbers in the new unit.
+     No number changes. Only the name of the unit changes.
+   - **The numbers are …: convert them**: you typed the numbers in the old unit.
+     NextFleet converts each value one time, for example 100 km to 62 mi.
+     It rounds each value to the whole unit or to the decimals that its field keeps.
+     Thus a converted reading can move by up to 0.8 km.
+     Gas in cubic metres has no fixed mass, so NextFleet cannot convert it, and the sheet says so.
+4. Click **Preview**.
+   The preview shows the last reading, the last fill-up and the tank size, before and after.
+   It shows how many values change.
+   It also shows each trip that has a distance but no start and end reading, if its converted distance does not agree with the readings.
+   Examine these trips after the change.
+5. Click **Change units**.
+
+A conversion changes each counter value: the readings, the trip distances, the reminder points and intervals, the next dues of maintenance records and the handover counters.
+It also changes the fill-up amounts, the prices per unit and the tank size.
+Deleted entries change too, so that an undo of the delete brings them back in the new unit.
+A total in money does not change.
+
+An entry that another user has open does not save in the new unit by mistake ([Entries](entries.md)).
+
+To cancel, click **Undo** in the message at the bottom of the page.
+You cannot undo the change after a value in the new units is written: a new reading, trip or fill-up, a changed counter or amount, or a changed unit or tank size.
+An expense, a changed trip purpose or a deleted entry does not stop the undo.
+If you cannot undo, the message tells you why.
+
+After a conversion, a reminder that was due sends its notification again with the new number.
+It does not send the mail again.
+
+> [!NOTE]
+> A vehicle in [Logbook mode](logbook.md) does not convert, because the numbers of a logbook must stay as they were read.
+> A vehicle that was in Logbook mode before does not convert its counter if a trip started while the mode was on.
+> You can only change the name of the unit.
+> The logbook and its print show a line with the date: "Units changed from km to mi".
+
 ## Lay up or dispose of a vehicle
 
 Set **Lifecycle** in **Edit vehicle**:
@@ -328,7 +408,7 @@ A sticker in the glove box opens the entry form for this vehicle on a phone.
 
 1. On the vehicle page, click **QR sticker**.
 2. Click **Print**.
-   The sticker is about 5 cm wide.
+   The sticker is about 5 cm (2 inches) wide.
 
 The code holds only the address of the vehicle.
 The person who scans it must log in and must have access.

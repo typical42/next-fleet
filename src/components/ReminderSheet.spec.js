@@ -13,7 +13,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, createReminder, deleteEntry, dismissReminder, listReminders, reminderTemplates, snoozeReminder, updateEntry } from '../services/api.js'
+import { ConflictError, createReminder, deleteEntry, dismissReminder, getVehicle, listReminders, reminderTemplates, snoozeReminder, UnitsChangedError, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import ReminderSheet from './ReminderSheet.vue'
 
@@ -23,6 +23,7 @@ vi.mock('../services/api.js', async (original) => ({
 	createReminder: vi.fn(),
 	deleteEntry: vi.fn(),
 	dismissReminder: vi.fn(),
+	getVehicle: vi.fn(),
 	listReminders: vi.fn(),
 	reminderTemplates: vi.fn(),
 	snoozeReminder: vi.fn(),
@@ -60,11 +61,12 @@ const OWN = {
 
 /**
  * @param {object|null} [reminder] - the reminder to edit, or nothing for a new one
+ * @param {object} [vehicle] - the vehicle it hangs off
  * @return {Promise<import('@vue/test-utils').VueWrapper>} the sheet, past its first read
  */
-async function sheet(reminder = null) {
+async function sheet(reminder = null, vehicle = VEHICLE) {
 	const wrapper = shallowMount(ReminderSheet, {
-		props: { vehicle: VEHICLE, reminder },
+		props: { vehicle, reminder },
 		global: {
 			renderStubDefaultSlot: true,
 			stubs: { NcDialog: { template: '<div><slot /><slot name="actions" /></div>' } },
@@ -149,6 +151,18 @@ describe('a new reminder', () => {
 		expect(field(wrapper, 'Warn before (km)').props('modelValue')).toBe('1000')
 	})
 
+	it('asks for the counter of a vehicle in miles in miles', async () => {
+		vi.mocked(reminderTemplates).mockResolvedValue(TEMPLATES.map((one) => (one.key === 'oil_change' ? { ...one, recur_odo: 9300, lead_odo: 600 } : one)))
+		const wrapper = await sheet(null, { ...VEHICLE, odo_unit: 'mi' })
+
+		await pick(wrapper, 'Reminder', 'oil_change')
+
+		expect(field(wrapper, 'Due at (mi)')).toBeDefined()
+		expect(field(wrapper, 'Repeat every (mi)').props('modelValue')).toBe('9300')
+		expect(field(wrapper, 'Warn before (mi)').props('modelValue')).toBe('600')
+		expect(field(wrapper, 'Repeat every (km)')).toBeUndefined()
+	})
+
 	it('saves a template by its key, with only the fields its mode reads', async () => {
 		const wrapper = await sheet()
 		await pick(wrapper, 'Reminder', 'tyre_swap')
@@ -168,6 +182,19 @@ describe('a new reminder', () => {
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 	})
 
+	/** Its point is a value in the counter unit, which ends a unit change's undo (store.measured()). */
+	it('ends the undo of a unit change with a reminder by the counter', async () => {
+		useVehiclesStore().reunited = { vehicle: 'v-1' }
+		const wrapper = await sheet()
+		await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Chain')
+		await pick(wrapper, 'Due by', 'odo')
+		await field(wrapper, 'Due at (km)').vm.$emit('update:modelValue', '160.000')
+
+		await click(wrapper, 'Add reminder')
+
+		expect(useVehiclesStore().reunited).toBeNull()
+	})
+
 	it('saves an own title by the counter, grouped as the locale writes it', async () => {
 		const wrapper = await sheet()
 		await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Chain')
@@ -176,7 +203,7 @@ describe('a new reminder', () => {
 
 		await click(wrapper, 'Add reminder')
 
-		expect(createReminder).toHaveBeenCalledWith('v-1', { title: 'Chain', mode: 'odo', due_odo: 160000, lead_odo: null, recur_odo: null })
+		expect(createReminder).toHaveBeenCalledWith('v-1', { title: 'Chain', mode: 'odo', due_odo: 160000, lead_odo: null, recur_odo: null, units: { odo_unit: 'km' } })
 		expect(field(wrapper, 'Warn a month before')).toBeUndefined()
 	})
 
@@ -333,6 +360,32 @@ describe('an existing reminder', () => {
 
 		expect(listReminders).toHaveBeenCalledWith('v-1')
 		expect(vi.mocked(updateEntry).mock.calls[1][2]).toEqual(expect.objectContaining({ updated_at: 1700000500 }))
+		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	/** A reminder due at 160 000 km is not due at 160 000 mi; the sheet sends nothing until it is checked. */
+	it('keeps the counters and reads the vehicle again when its units changed meanwhile', async () => {
+		const BY_ODO = { ...OWN, mode: 'odo', due_date: null, recur_months: null, due_odo: 160000 }
+		vi.mocked(updateEntry).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, odo_unit: 'mi' }))
+		// A conversion moved its token too.
+		const CONVERTED = { ...BY_ODO, due_odo: 99419, updated_at: 1700000700 }
+		vi.mocked(listReminders).mockResolvedValue([CONVERTED])
+		const wrapper = await sheet(BY_ODO)
+
+		await click(wrapper, 'Save')
+
+		expect(getVehicle).toHaveBeenCalledWith('v-1')
+		expect(wrapper.getComponent(NcNoteCard).props()).toMatchObject({ type: 'warning', text: 'The units of this vehicle changed while you had this open. Check the numbers before you save again.' })
+		expect(field(wrapper, 'Due at (km)').props('modelValue')).toBe('160000')
+		expect(updateEntry).toHaveBeenCalledTimes(1)
+		expect(wrapper.emitted('saved')).toBeUndefined()
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, odo_unit: 'mi' } })
+		await field(wrapper, 'Due at (mi)').vm.$emit('update:modelValue', '99420')
+		await click(wrapper, 'Save')
+
+		expect(updateEntry).toHaveBeenLastCalledWith('v-1', 'reminder', CONVERTED, expect.objectContaining({ due_odo: 99420, units: { odo_unit: 'mi' } }))
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 	})
 })

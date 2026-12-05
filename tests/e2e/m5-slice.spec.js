@@ -211,10 +211,10 @@ test('the vehicle\'s costs link opens Statistics on it, which reads a month and 
 	await expect(cell('Maintenance')).toHaveText('€120.00')
 	await expect(cell('Total')).toHaveText('€190.00')
 
-	const trips = page.getByRole('region', { name: 'Distance by trip category, by month' })
+	const trips = page.getByRole('region', { name: 'Distance by trip category (km), by month' })
 	await expect(trips.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Business', exact: true }) }).locator('td').nth(2)).toHaveText('250 km')
 	// The owner sees every driver's figures; here they are the only one.
-	await expect(page.getByRole('region', { name: 'Distance by driver' }).locator('tbody td')).toHaveText(['1', '250 km', '100%'])
+	await expect(page.getByRole('region', { name: 'Distance by driver (km)' }).locator('tbody td')).toHaveText(['1', '250 km', '100%'])
 
 	await page.getByRole('button', { name: 'Export' }).click()
 	const [download] = await Promise.all([

@@ -13,6 +13,7 @@ use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Service\OdometerService;
 use OCA\NextFleet\Service\VehicleAccess;
 use OCA\NextFleet\Service\VehicleService;
@@ -101,6 +102,11 @@ class OdometerServiceTest extends TestCase {
 			});
 		$this->vehicles->method('hold')->willReturnCallback(function (): void {
 			$this->calls[] = 'hold';
+		});
+		// A unit change committed before the hold, read again under it.
+		$this->vehicles->method('holdUnits')->willReturnCallback(function (Vehicle $vehicle): void {
+			$this->calls[] = 'hold';
+			$vehicle->setOdoUnit('mi');
 		});
 
 		$this->db = $this->createMock(IDBConnection::class);
@@ -480,6 +486,32 @@ class OdometerServiceTest extends TestCase {
 	 *
 	 * @return array<string, mixed>
 	 */
+	/**
+	 * The gate's copy says km, the vehicle under the hold says mi (setUp()): a number read off a
+	 * km sheet is refused, new or corrected, and one off a mi sheet is taken.
+	 */
+	public function testAReadingTypedInUnitsTheVehicleNoLongerHasIsRefused(): void {
+		$service = $this->service();
+		$km = ['units' => ['odo_unit' => 'km']];
+		$taken = $service->record(self::OWNER, self::VEHICLE, $this->at(1750000000, 120450) + ['units' => ['odo_unit' => 'mi']]);
+		$this->assertSame(120450, $taken->getValue());
+		$this->readings->method('findOnVehicle')->willReturn($taken);
+
+		foreach ([
+			'a new Reading' => fn () => $service->record(self::OWNER, self::VEHICLE, $this->at(1750086400, 120500) + $km),
+			'a correction' => fn () => $service->update(self::OWNER, self::VEHICLE, $taken->getUuid(), (int)$taken->getUpdatedAt(), $this->at(1750000000, 120460) + $km),
+		] as $write => $call) {
+			try {
+				$call();
+				$this->fail($write . ' was written in km on a vehicle in mi');
+			} catch (UnitsChangedException) {
+			}
+		}
+
+		$this->assertCount(1, $this->rows);
+		$this->assertSame(120450, $this->rows[0]->getValue());
+	}
+
 	private function at(int $readAt, int $value): array {
 		return ['read_at' => $readAt, 'read_at_off' => 120, 'value' => $value];
 	}

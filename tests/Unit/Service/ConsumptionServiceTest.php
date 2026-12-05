@@ -46,7 +46,103 @@ class ConsumptionServiceTest extends TestCase {
 			'distance' => 500,
 			'per' => 'km',
 			'value' => 6.0,
+			'unit' => 'l_100km',
 		]], $this->of($this->vehicle(['petrol'])));
+	}
+
+	/**
+	 * A counter in miles is measured in miles: the distance is never read as kilometres. Only the
+	 * figure is worked out in the consumption unit, here litres per 100 km.
+	 */
+	public function testAVehicleInMilesIsMeasuredInMilesAndShownInItsConsumptionUnit(): void {
+		$this->fill(100, 'petrol', 40000, 10000);
+		$this->fill(200, 'petrol', 30000, 10300);
+
+		$segments = $this->of($this->vehicle(['petrol'], 'mi'));
+
+		$this->assertSame([300, 'mi', 'l_100km'], [$segments[0]['distance'], $segments[0]['per'], $segments[0]['unit']]);
+		$this->assertEqualsWithDelta(6.2137, $segments[0]['value'], 1e-4);
+	}
+
+	/** 10 US gallons over 300 miles is 30 mpg, and its amount stays the gallons filled. */
+	public function testAVehicleInGallonsReadsMilesPerGallon(): void {
+		$this->fill(100, 'petrol', 12000, 10000);
+		$this->fill(200, 'petrol', 10000, 10300);
+
+		$segments = $this->of($this->vehicle(['petrol'], 'mi', volumeUnit: 'us_gal', consumptionUnit: 'mpg_us'));
+
+		$this->assertSame([10000, 300, 'mi', 'mpg_us'], [$segments[0]['amount'], $segments[0]['distance'], $segments[0]['per'], $segments[0]['unit']]);
+		$this->assertEqualsWithDelta(30.0, $segments[0]['value'], 1e-9);
+	}
+
+	public function testAVehicleInKilometresAndLitresReadsKilometresPerLitre(): void {
+		$this->fill(100, 'diesel', 40000, 10000);
+		$this->fill(200, 'diesel', 40000, 10600);
+
+		$this->assertSame(15.0, $this->of($this->vehicle(['diesel'], consumptionUnit: 'km_l'))[0]['value']);
+	}
+
+	/** Electricity has one form, kWh per 100 of the counter unit, whatever the liquid reads. */
+	public function testElectricityStaysPerHundredOfTheCounterUnit(): void {
+		$this->fill(100, 'electric', 30000, 10000);
+		$this->fill(200, 'electric', 30000, 10200);
+
+		$segment = $this->of($this->vehicle(['electric'], 'mi', consumptionUnit: 'mpg_us'))[0];
+
+		$this->assertSame(['mi', 15.0, null], [$segment['per'], $segment['value'], $segment['unit']]);
+	}
+
+	/** CNG reads its gas unit per 100 of the counter unit, whatever the liquid reads. */
+	public function testCngStaysItsGasUnitPerHundredOfTheCounterUnit(): void {
+		$this->fill(100, 'cng', 8000, 10000);
+		$this->fill(200, 'cng', 8250, 10300);
+
+		$segment = $this->of($this->vehicle(['petrol', 'cng'], 'mi', volumeUnit: 'us_gal', consumptionUnit: 'mpg_us'))[0];
+
+		$this->assertSame(['mi', 2.75, null], [$segment['per'], $segment['value'], $segment['unit']]);
+	}
+
+	/** A counter of hours has no consumption unit: the volume filled per hour. */
+	public function testAVehicleInGallonsOnACounterOfHoursReadsGallonsPerHour(): void {
+		$this->fill(100, 'diesel', 60000, 1200);
+		$this->fill(200, 'diesel', 45000, 1210);
+
+		$segment = $this->of($this->vehicle(['diesel'], 'h', volumeUnit: 'us_gal', consumptionUnit: 'mpg_us'))[0];
+
+		$this->assertSame(['h', 4.5, null], [$segment['per'], $segment['value'], $segment['unit']]);
+	}
+
+	/** A segment that burnt nothing has no distance per volume, so it gives no number. */
+	public function testASegmentWithoutAnAmountHasNoFigureInADistancePerVolume(): void {
+		$this->fill(100, 'petrol', 40000, 10000);
+		$this->fill(200, 'petrol', 0, 10300);
+
+		$this->assertSame([], $this->of($this->vehicle(['petrol'], consumptionUnit: 'km_l')));
+		$this->assertSame(0.0, $this->of($this->vehicle(['petrol']))[0]['value']);
+	}
+
+	public function testAPeriodIsSummedBeforeItIsWorkedOutInTheConsumptionUnit(): void {
+		$this->fill(100, 'petrol', 12000, 10000);
+		$this->fill(200, 'petrol', 10000, 10300);
+		$this->fill(300, 'petrol', 5000, 10400);
+
+		$this->assertSame(
+			[['energy' => 'petrol', 'amount' => 15000, 'distance' => 400, 'per' => 'mi', 'value' => 400 / 15.0, 'unit' => 'mpg_us']],
+			$this->service()->measuredOnEachCounter($this->vehicle(['petrol'], 'mi', volumeUnit: 'us_gal', consumptionUnit: 'mpg_us'), 150, 400)[OdoReading::MAIN]['period'],
+		);
+	}
+
+	/** The consumption unit is how a figure is shown, so it cannot move the sums under the figure. */
+	public function testAPeriodSumsTheSameFillUpsInEveryConsumptionUnit(): void {
+		$this->fill(100, 'petrol', 40000, 10000);
+		$this->fill(200, 'petrol', 0, 10100);
+		$this->fill(300, 'petrol', 10000, 10200);
+
+		foreach (['l_100km', 'km_l', 'mpg_us', 'mpg_uk'] as $form) {
+			$period = $this->service()->measuredOnEachCounter($this->vehicle(['petrol'], consumptionUnit: $form), 150, 400)[OdoReading::MAIN]['period'];
+
+			$this->assertSame([10000, 200], [$period[0]['amount'], $period[0]['distance']], $form);
+		}
 	}
 
 	public function testAVehiclesFirstFillUpYieldsNone(): void {
@@ -254,6 +350,7 @@ class ConsumptionServiceTest extends TestCase {
 			'distance' => 40,
 			'per' => 'h',
 			'value' => 3.75,
+			'unit' => null,
 		]], $this->service()->of($this->vehicle(['diesel'], 'km', 'h'), OdoReading::SECOND));
 	}
 
@@ -306,7 +403,7 @@ class ConsumptionServiceTest extends TestCase {
 		$this->fill(300, 'diesel', 90000, 52000, second: 3060);
 
 		$this->assertSame(
-			[['energy' => 'diesel', 'amount' => 240000, 'distance' => 60, 'per' => 'h', 'value' => 4.0]],
+			[['energy' => 'diesel', 'amount' => 240000, 'distance' => 60, 'per' => 'h', 'value' => 4.0, 'unit' => null]],
 			$this->service()->measuredOnEachCounter($this->vehicle(['diesel'], 'km', 'h'), 150, 400)[OdoReading::SECOND]['period'],
 		);
 	}
@@ -374,8 +471,8 @@ class ConsumptionServiceTest extends TestCase {
 		$this->fill(500, 'petrol', 30000, 11500);
 
 		$this->assertSame([
-			['energy' => 'petrol', 'amount' => 120000, 'distance' => 1000, 'per' => 'km', 'value' => 12.0],
-			['energy' => 'electric', 'amount' => 9000, 'distance' => 50, 'per' => 'km', 'value' => 18.0],
+			['energy' => 'petrol', 'amount' => 120000, 'distance' => 1000, 'per' => 'km', 'value' => 12.0, 'unit' => 'l_100km'],
+			['energy' => 'electric', 'amount' => 9000, 'distance' => 50, 'per' => 'km', 'value' => 18.0, 'unit' => null],
 		], $this->service()->measuredOnEachCounter($this->vehicle(['petrol', 'electric']), 150, 500)[OdoReading::MAIN]['period']);
 	}
 
@@ -442,12 +539,14 @@ class ConsumptionServiceTest extends TestCase {
 	}
 
 	/** @param list<string> $energyTypes */
-	private function vehicle(array $energyTypes, string $odoUnit = 'km', ?string $secondUnit = null): Vehicle {
+	private function vehicle(array $energyTypes, string $odoUnit = 'km', ?string $secondUnit = null, string $volumeUnit = 'l', string $consumptionUnit = 'l_100km'): Vehicle {
 		return Vehicle::fromRow([
 			'id' => self::VEHICLE_ID,
 			'energy_types' => json_encode($energyTypes),
 			'odo_unit' => $odoUnit,
 			'second_unit' => $secondUnit,
+			'volume_unit' => $volumeUnit,
+			'consumption_unit' => $consumptionUnit,
 		]);
 	}
 

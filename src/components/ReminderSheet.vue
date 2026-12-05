@@ -10,14 +10,15 @@ import NcFormBoxSwitch from '@nextcloud/vue/components/NcFormBoxSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 
-import { ConflictError, createReminder, dismissReminder, listReminders, reminderTemplates, snoozeReminder } from '../services/api.js'
+import { ConflictError, createReminder, dismissReminder, listReminders, reminderTemplates, snoozeReminder, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { formatCount, formatDay, parseDay, parseWhole } from '../utils/format.js'
+import { formatCount, formatDay, parseDay, parseWhole, unitWord } from '../utils/format.js'
 import { addDays, addMonths, templateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { shownUnits } from '../utils/units.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
@@ -66,7 +67,7 @@ const byDate = computed(() => mode.value?.id !== 'odo')
 const byOdo = computed(() => mode.value?.id !== 'date')
 // A template names itself in the reader's language; a stored title would not translate.
 const ownTitle = computed(() => editing.value ? props.reminder.template_key === null : template.value === null)
-const unit = computed(() => props.vehicle.odo_unit ?? 'km')
+const unit = computed(() => unitWord(props.vehicle.odo_unit ?? ''))
 
 const saving = ref(false)
 const failure = ref('')
@@ -82,6 +83,14 @@ const refused = ref(null)
  * one (VehicleSheet.vue says why the prop cannot be it).
  */
 const held = ref(props.reminder)
+/**
+ * The vehicle as the sheet opened on it, whose counter unit goes with a write by the counter: the
+ * store may swap the prop meanwhile. Replaced only by the read after the server said the units
+ * changed (HandoverSheet.vue).
+ */
+const shown = shallowRef(props.vehicle)
+/** The server refused the counters because the vehicle's units changed since they were shown. */
+const unitsMoved = ref(false)
 
 const labels = computed(() => ({
 	dueOdo: t('nextfleet', 'Due at ({unit})', { unit: unit.value }),
@@ -110,6 +119,9 @@ const note = computed(() => {
 	}
 	if (refused.value === 'other') {
 		return { type: 'warning', text: t('nextfleet', 'This reminder was changed somewhere else while you had it open. Doing the same again acts on it as it now stands.') }
+	}
+	if (unitsMoved.value) {
+		return { type: 'warning', text: t('nextfleet', 'The units of this vehicle changed while you had this open. Check the numbers before you save again.') }
 	}
 
 	return { type: 'error', text: '' }
@@ -209,17 +221,39 @@ const REFUSALS = {
 async function attempt(work, kind) {
 	saving.value = true
 	failure.value = ''
+	unitsMoved.value = false
 	try {
 		await work(await current())
 		emit('saved')
 	} catch (error) {
 		if (error instanceof ConflictError) {
 			refused.value = kind
+		} else if (error instanceof UnitsChangedError) {
+			unitsMoved.value = true
+			await reread()
 		} else {
 			failure.value = REFUSALS[error.message]?.() ?? error.message
 		}
 	} finally {
 		saving.value = false
+	}
+}
+
+/**
+ * The vehicle read again after the server said its units changed, and the reminder, whose token a
+ * conversion moved. The counters stay as typed for the person to check; the labels follow the
+ * vehicle read. A read that fails leaves the old copy, and the next save is refused for it again.
+ */
+async function reread() {
+	await store.refresh(props.vehicle.uuid)
+	shown.value = store.byUuid.get(props.vehicle.uuid) ?? shown.value
+	if (held.value === null) {
+		return
+	}
+	try {
+		held.value = (await listReminders(props.vehicle.uuid)).find((one) => one.uuid === held.value?.uuid) ?? held.value
+	} catch {
+		// See above.
 	}
 }
 
@@ -245,10 +279,13 @@ async function current() {
 /** The create when the sheet opened without a reminder, else the edit. */
 function save() {
 	return attempt(async (reminder) => {
-		const written = fields()
+		const written = { ...fields(), ...shownUnits(shown.value, byOdo.value ? ['odo_unit'] : []) }
 		await (reminder === null
 			? createReminder(props.vehicle.uuid, written)
 			: store.revise(props.vehicle.uuid, 'reminder', reminder, written))
+		if (written.units !== undefined) {
+			store.measured(props.vehicle.uuid)
+		}
 	}, 'save')
 }
 

@@ -11,7 +11,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import { ConflictError, NotFoundError, RefusedError, createBudget, deleteBudget, listBudgets, updateBudget } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { decimalComplaint, formatDecimal, formatMoney, parseDecimal, parseWhole } from '../utils/format.js'
+import { formatDecimal, formatMoney, moneyComplaint, moneySaved, parseMoney, parseWhole } from '../utils/format.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
@@ -109,12 +109,13 @@ async function attempt(work) {
 
 /**
  * @param {string} typed - the amount field
+ * @param {number|null} [stored] - the budget's amount, which a field still showing it saves
  * @return {number|null} cents above 0, or null and the reason on screen
  */
-function cents(typed) {
-	const value = parseDecimal(typed, 2)
+function cents(typed, stored = null) {
+	const value = parseMoney(typed, props.vehicle.currency, stored)
 	if (value === null || value === 0) {
-		failure.value = decimalComplaint(typed, t('nextfleet', 'That is not an amount.'))
+		failure.value = moneyComplaint(typed, props.vehicle.currency, t('nextfleet', 'That is not an amount.'))
 		return null
 	}
 
@@ -149,7 +150,7 @@ function change(budget) {
 
 /** @param {import('../services/api.js').Budget} budget - the budget being changed */
 async function save(budget) {
-	const value = cents(editAmount.value)
+	const value = cents(editAmount.value, budget.amount)
 	if (value === null) {
 		return
 	}
@@ -184,6 +185,7 @@ async function remove(budget) {
 				<div v-if="editing === budget.uuid" class="budgets__edit">
 					<NcTextField v-model="editAmount"
 						:label="t('nextfleet', 'Amount')"
+						:helper-text="moneySaved(editAmount, vehicle.currency)"
 						:disabled="busy || disabled"
 						inputmode="decimal" />
 					<NcCheckboxRadioSwitch v-model="editNet" :disabled="busy || disabled">
@@ -234,6 +236,7 @@ async function remove(budget) {
 					maxlength="4" />
 				<NcTextField v-model="amount"
 					:label="t('nextfleet', 'Amount')"
+					:helper-text="moneySaved(amount, vehicle.currency)"
 					:disabled="busy || disabled || !loaded"
 					inputmode="decimal" />
 				<NcCheckboxRadioSwitch v-model="net" :disabled="busy || disabled || !loaded">

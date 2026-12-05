@@ -57,6 +57,9 @@ Importing it restores nothing.
    They keep all rows.
    The step of 1.0.0 makes a partner record for each partner name on the trips of an owner, and links each trip to it.
    It changes no trip name and no `updated_at`, so apps start their sync again.
+   The step of 1.1.0 gives each vehicle a volume unit, a gas unit and a consumption unit: litres, kilograms and litres per 100 km.
+   It changes no stored number.
+   A CNG fill-up that the app showed in litres now shows the same number in kilograms.
 2. **Repair steps** in `lib/Repair/` run after them:
    - `ErasedPseudonyms` renames deleted accounts from versions before 0.3.0 to the new format.
      A live account with an old-format name is reported in the upgrade output, the log and a notification to the administrators.

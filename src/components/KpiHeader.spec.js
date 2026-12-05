@@ -26,7 +26,7 @@ vi.mock('../services/api.js', async (original) => ({
  * @return {import('../services/api.js').Settings} what the preferences route answers
  */
 function settings(chosen) {
-	return { preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null, ...chosen }, jurisdictions: [] }
+	return { preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null, ...chosen }, jurisdictions: [] }
 }
 
 const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, odo_value: 48210, odo_unit: 'km', second_unit: null, currency: 'EUR', energy_types: ['diesel'], may: ['view', 'costs'] }

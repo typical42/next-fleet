@@ -268,7 +268,8 @@ class ClientTest extends TestCase {
 	/** The other download links: no CSRF token and no OCS header, only the app password. */
 	#[DataProvider('reports')]
 	public function testAReportAnswersAnAppPassword(string $report): void {
-		$vehicle = $this->vehicle('API 5');
+		// The mileage claim is a country's paper, and the account's locale names no country.
+		$vehicle = $this->vehicle('API 5', ['jurisdiction' => 'de']);
 		$this->trip($vehicle['uuid']);
 
 		$answer = self::$server->request('GET', "/index.php/apps/nextfleet/vehicles/{$vehicle['uuid']}/$report", self::$anna);

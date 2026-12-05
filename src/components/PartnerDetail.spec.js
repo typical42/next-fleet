@@ -9,6 +9,7 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConflictError, deletePartner, mergePartner, NotFoundError, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
@@ -40,7 +41,7 @@ const BY_DISTANCE = { uuid: 't-2', started_at: 1777888800, started_at_off: 120, 
 /** @type {import('../services/api.js').PartnerTrips} */
 const TRIPS = {
 	partner: MUELLER,
-	trips: [{ vehicle_uuid: 'v-1', distance: 120, trip: BY_COUNTER }, { vehicle_uuid: 'v-2', distance: 3, trip: BY_DISTANCE }],
+	trips: [{ vehicle_uuid: 'v-1', distance: 120, per: 'km', trip: BY_COUNTER }, { vehicle_uuid: 'v-2', distance: 3, per: 'h', trip: BY_DISTANCE }],
 	distance: [{ per: 'km', trips: 1, distance: 120 }, { per: 'h', trips: 1, distance: 3 }],
 }
 
@@ -95,6 +96,7 @@ function select(wrapper, label) {
 }
 
 beforeEach(() => {
+	setActivePinia(createPinia())
 	vi.resetAllMocks()
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(new Date(2026, 5, 15, 12))
@@ -349,7 +351,16 @@ describe('the trips of a partner', () => {
 	it('reads this calendar year', async () => {
 		await opened()
 
-		expect(readPartnerTrips).toHaveBeenCalledWith('p-1', { from: '2026-01-01', to: '2027-01-01' })
+		expect(readPartnerTrips).toHaveBeenCalledWith('p-1', { from: '2026-01-01', to: '2027-01-01' }, 'mine')
+	})
+
+	/** The page follows the Statistics screen's choice: a trip in miles reads in the reader's kilometres. */
+	it('shows each trip in the unit the server shows it in', async () => {
+		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: 161, per: 'km', trip: BY_COUNTER }] })
+
+		const wrapper = await opened({ vehicles: [{ ...PASSAT, odo_unit: 'mi' }, TRACTOR] })
+
+		expect(wrapper.findAll('tbody td').at(4)?.text()).toBe('161 km')
 	})
 
 	/** What the trip says is what the logbook prints, a variant spelling included. */
@@ -375,7 +386,7 @@ describe('the trips of a partner', () => {
 	/** A counter read backwards has no distance; the server says so, and the sum counts it as none. */
 	it('shows the distance the server counts for each trip', async () => {
 		const backwards = { ...BY_COUNTER, start_odo: 1120, end_odo: 1000 }
-		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: null, trip: backwards }] })
+		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: null, per: 'km', trip: backwards }] })
 
 		const wrapper = await opened()
 
@@ -412,8 +423,8 @@ describe('the trips of a partner', () => {
 		await select(wrapper, 'Period').vm.$emit('update:modelValue', { id: 'all', label: 'All time' })
 		await flushPromises()
 
-		expect(readPartnerTrips).toHaveBeenLastCalledWith('p-1', {})
-		expect(button(wrapper, 'Save as CSV').props('href')).toBe('/index.php/apps/nextfleet/partners/p-1/csv')
+		expect(readPartnerTrips).toHaveBeenLastCalledWith('p-1', {}, 'mine')
+		expect(button(wrapper, 'Save as CSV').props('href')).toBe('/index.php/apps/nextfleet/partners/p-1/csv?units=mine')
 	})
 
 	it('says when the period holds no trip', async () => {

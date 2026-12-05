@@ -524,6 +524,33 @@ describe('the timeline', () => {
 		expect(wrapper.findAllComponents(TimelineRow)).toHaveLength(1)
 	})
 
+	/** The server works each fill-up's consumption out in that unit, so the rows held are in the old one. */
+	it('starts again when the consumption unit changes', async () => {
+		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: null }))
+		const wrapper = await timeline()
+		expect(readTimeline).toHaveBeenCalledTimes(1)
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, consumption_unit: 'mpg_uk', updated_at: 1800000000 } })
+		await flushPromises()
+
+		expect(readTimeline).toHaveBeenCalledTimes(2)
+		expect(readTimeline).toHaveBeenLastCalledWith('v-1', { type: '', cursor: null })
+	})
+
+	/**
+	 * A conversion elsewhere reaches this screen as the vehicle read again (an entry sheet refused
+	 * for it), and the rows held still state the old unit's numbers.
+	 */
+	it.each(['odo_unit', 'volume_unit', 'gas_unit'])('starts again when the vehicle\'s %s changes', async (column) => {
+		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: null }))
+		const wrapper = await timeline()
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, [column]: 'converted', updated_at: 1800000000 } })
+		await flushPromises()
+
+		expect(readTimeline).toHaveBeenCalledTimes(2)
+	})
+
 	/** The scroll stops asking after a refusal, so the retry is the only way on. */
 	it('takes the retry after a refusal and carries on', async () => {
 		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: '1788217200:odometer:7' }))

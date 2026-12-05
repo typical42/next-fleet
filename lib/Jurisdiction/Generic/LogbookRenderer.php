@@ -46,6 +46,7 @@ class LogbookRenderer implements IReportRenderer {
 			], $this->l->t('Unnamed vehicle'))
 			. '</dl></header>'
 			. $this->split($report)
+			. $this->units($report)
 			. $this->table($report)
 			// docs/legal.md, as on the Fahrtenbuch.
 			. '<footer><p>' . PrintedPage::text($this->l->t('Made with NextFleet. An aid for keeping a logbook, not a certification.'))
@@ -69,16 +70,15 @@ class LogbookRenderer implements IReportRenderer {
 				continue;
 			}
 			$trips[$category]++;
-			if ($trip->kilometres() === null) {
+			if ($trip->travelled() === null) {
 				$unstated++;
 			} else {
-				$sums[$category] = ($sums[$category] ?? 0) + $trip->kilometres();
+				$sums[$category] = ($sums[$category] ?? 0) + $trip->travelled();
 			}
 		}
 
-		$html = '<section id="split"><h2>' . PrintedPage::text($this->unit($report) === 'h'
-			? $this->l->t('Hours by category')
-			: $this->l->t('Kilometres by category')) . '</h2><dl>';
+		// TRANSLATORS: a heading over the trips' sums per category; %1$s is the counter's unit, as "Miles"
+		$html = '<section id="split"><h2>' . PrintedPage::text($this->l->t('%1$s by category', [$this->unit($report)])) . '</h2><dl>';
 		foreach ($sums as $category => $sum) {
 			$sum ??= $trips[$category] === 0 ? 0 : null;
 			$html .= '<dt>' . PrintedPage::text($this->category($category)) . '</dt><dd>'
@@ -92,9 +92,34 @@ class LogbookRenderer implements IReportRenderer {
 		return $html . '</section>';
 	}
 
-	/** What the vehicle's counter counts, `km` or `h`: a trip's distance is in the same unit. */
+	/**
+	 * Each change of the counter's unit the page states (LogbookReport), dated as a void is. The
+	 * trips print in today's unit.
+	 */
+	private function units(LogbookReport $report): string {
+		if ($report->unitChanges === []) {
+			return '';
+		}
+
+		$html = '<section id="units"><h2>' . PrintedPage::text($this->l->t('Units')) . '</h2><ul>';
+		foreach ($report->unitChanges as $change) {
+			$at = \DateTime::createFromImmutable((new \DateTimeImmutable('@' . $change['at']))->setTimezone($report->zone));
+			$html .= '<li>' . PrintedPage::text($this->date($at) . ', ' . $this->time($at) . ' UTC' . $at->format('P') . ': '
+				// TRANSLATORS: a dated line on the printed logbook; %1$s and %2$s are counter units, as "km" and "mi"
+				. $this->l->t('Units changed from %1$s to %2$s.', [$change['from'], $change['to']]) . ' '
+				. ($change['converted'] ? $this->l->t('Each reading was converted.') : $this->l->t('The numbers stayed as they were read.'))) . '</li>';
+		}
+
+		return $html . '</ul></section>';
+	}
+
+	/** What the vehicle's counter counts, as a column heads it: a trip's distance is in the same unit. */
 	private function unit(LogbookReport $report): string {
-		return $report->vehicle->getOdoUnit();
+		return match ($report->vehicle->getOdoUnit()) {
+			'h' => $this->l->t('Hours'),
+			'mi' => $this->l->t('Miles'),
+			default => $this->l->t('Kilometres'),
+		};
 	}
 
 	private function table(LogbookReport $report): string {
@@ -104,7 +129,7 @@ class LogbookRenderer implements IReportRenderer {
 			// TRANSLATORS: where a trip went
 			$this->l->t('To'),
 			$this->l->t('Purpose'), $this->l->t('Odometer start'), $this->l->t('Odometer end'),
-			$this->unit($report) === 'h' ? $this->l->t('Hours') : $this->l->t('Kilometres'),
+			$this->unit($report),
 			$this->l->t('Category'),
 			...($report->enteredBy === null ? [] : [$this->l->t('Entered by')]),
 			$this->l->t('Note')];
@@ -140,7 +165,7 @@ class LogbookRenderer implements IReportRenderer {
 			['', PrintedPage::text($trip->getPurpose())],
 			['number', $this->count($trip->getStartOdo())],
 			['number', $this->count($trip->getEndOdo())],
-			['number', $this->count($trip->kilometres())],
+			['number', $this->count($trip->travelled())],
 			['', PrintedPage::text($this->category($trip->getCategory()))],
 			...($enteredBy === null ? [] : [['', PrintedPage::text($enteredBy[$trip->getCreatedBy()] ?? $trip->getCreatedBy())]]),
 			['note', $this->notes($trip, $zone)],

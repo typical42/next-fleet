@@ -22,6 +22,7 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitInUseException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\TTransactional;
@@ -50,9 +51,9 @@ class VehicleService {
 		'electric' => ['electric'],
 		'hybrid' => ['petrol', 'electric'],
 	];
-	/** Kilometres or engine hours - a tractor counts neither in km nor in miles. */
-	private const ODO_UNITS = ['km', 'h'];
-	/** A second counter is engine hours beside kilometres, and nothing else. */
+	/** A distance (Units::DISTANCE), or engine hours for a tractor, which counts no distance. */
+	public const ODO_UNITS = ['km', 'mi', 'h'];
+	/** A second counter is engine hours beside a distance, and nothing else. */
 	private const SECOND_UNITS = ['h'];
 	private const LIFECYCLES = [Vehicle::ACTIVE, Vehicle::LAID_UP, Vehicle::DISPOSED];
 
@@ -61,7 +62,7 @@ class VehicleService {
 	 * like: `text` with the column's own length, `word` and `set` against a vocabulary,
 	 * `number` and `count` (never negative) as integers, `date` as one calendar day, `currency`
 	 * as an ISO 4217 code in capitals, `category` as a field J code and `body` as a field 4 code
-	 * (Registration).
+	 * (Registration), `volume`, `gas` and `consumption` as a unit of that kind in the unit table (Units).
 	 *
 	 * What is missing is the point. `uuid` is the identity and `user_id`/`created_by` the
 	 * provenance, so a request cannot choose them; `odo_value` and `second_value` are caches
@@ -86,6 +87,9 @@ class VehicleService {
 		'disposed_at' => ['setDisposedAt', 'date', null],
 		'vin' => ['setVin', 'text', 32],
 		'odo_unit' => ['setOdoUnit', 'word', self::ODO_UNITS],
+		'volume_unit' => ['setVolumeUnit', 'volume', null],
+		'gas_unit' => ['setGasUnit', 'gas', null],
+		'consumption_unit' => ['setConsumptionUnit', 'consumption', null],
 		'second_unit' => ['setSecondUnit', 'word', self::SECOND_UNITS],
 		'purchase_price' => ['setPurchasePrice', 'number', Field::MONEY],
 		'residual_est' => ['setResidualEst', 'number', Field::MONEY],
@@ -111,12 +115,12 @@ class VehicleService {
 	 * the row already has rather than being refused: the sheet never blocks on validation
 	 * (docs/ui.md). The booking events take `[]` as a choice of their own (apply()).
 	 */
-	private const REQUIRED = ['vehicle_type', 'odo_unit', 'jurisdiction', 'lifecycle', 'reminder_mail', 'costs_shared', 'booking_notices'];
+	private const REQUIRED = ['vehicle_type', 'odo_unit', 'volume_unit', 'gas_unit', 'consumption_unit', 'jurisdiction', 'lifecycle', 'reminder_mail', 'costs_shared', 'booking_notices'];
 
 	/**
 	 * What the create sheet does not ask for (docs/ui.md) and no country decides: neither a car
-	 * nor being in service is a German fact. Units and currency are the profile's
-	 * (lib/Jurisdiction/IJurisdiction.php).
+	 * nor being in service is a German fact. Units and currency are the owner's defaults
+	 * (UnitDefaults).
 	 */
 	private const VEHICLE_TYPE_FALLBACK = 'car';
 	private const LIFECYCLE_FALLBACK = 'active';
@@ -149,7 +153,6 @@ class VehicleService {
 		private VehicleMapper $mapper,
 		private VehicleAccess $access,
 		private IConfig $config,
-		private Jurisdictions $jurisdictions,
 		private AuditMapper $audit,
 		private IDBConnection $db,
 		private ReminderRecipientMapper $recipients,
@@ -164,6 +167,8 @@ class VehicleService {
 		private AccessMapper $grants,
 		private SyncEpoch $epoch,
 		private CostCentreLinks $costCentres,
+		private UnitRows $units,
+		private UnitDefaults $defaults,
 	) {
 	}
 
@@ -184,7 +189,11 @@ class VehicleService {
 			},
 		);
 
-		return $once->run(fn (): Vehicle => $this->insert($userId, $fields, $once));
+		$vehicle = $once->run(fn (): Vehicle => $this->insert($userId, $fields, $once));
+		// A tank given here, or a retry of a vehicle that has values since.
+		$this->units->frozen([$vehicle]);
+
+		return $vehicle;
 	}
 
 	/**
@@ -200,18 +209,20 @@ class VehicleService {
 		$once->stamp($vehicle);
 		$vehicle->setUserId($userId);
 		$vehicle->setCreatedBy($userId);
-		$jurisdiction = $this->jurisdictionOf($userId, $fields);
-		$profile = $this->jurisdictions->get($jurisdiction);
+		$defaults = $this->defaults->of($userId);
+		$jurisdiction = $this->jurisdictionOf($fields, $defaults['jurisdiction']);
 		// Before the request, so a payload value wins; and set even where the property default
 		// agrees, because QBMapper leaves a clean property out of the INSERT.
 		$vehicle->setVehicleType(self::VEHICLE_TYPE_FALLBACK);
 		$vehicle->setLifecycle(self::LIFECYCLE_FALLBACK);
 		$vehicle->setJurisdiction($jurisdiction);
-		// What the country decides, asked rather than assumed. The answers reach no validator:
-		// a profile is code, and tests/Country/ holds it to what these columns take. A null
+		// The owner's defaults (UnitDefaults), each one a value these columns take. A null
 		// currency is an answer - the vehicle states its own (docs/contributing.md).
-		$vehicle->setOdoUnit($profile->odoUnit());
-		$vehicle->setCurrency($profile->currency());
+		$vehicle->setOdoUnit($defaults['odo_unit']);
+		$vehicle->setVolumeUnit($defaults['volume_unit']);
+		$vehicle->setGasUnit($defaults['gas_unit']);
+		$vehicle->setConsumptionUnit($defaults['consumption_unit']);
+		$vehicle->setCurrency($this->defaults->currency($userId, $jurisdiction));
 		// What a `booking_approval` in the request is measured against (approval()).
 		$vehicle->setOwnerApproval($this->mapper->ownerApproval($userId));
 		$this->apply($vehicle, $fields);
@@ -244,22 +255,15 @@ class VehicleService {
 
 	/**
 	 * Which country's rules the new vehicle is written under: what the request states, else the
-	 * user's own default (docs/ui.md), else this release's. An unknown key is kept rather than
+	 * owner's default (UnitDefaults), else the generic profile. An unknown key is kept rather than
 	 * corrected - the registration list answers for it.
 	 *
 	 * @param array<string, mixed> $fields
 	 */
-	private function jurisdictionOf(string $userId, array $fields): string {
-		$stored = $this->config->getUserValue(
-			$userId,
-			Application::APP_ID,
-			'jurisdiction',
-			Jurisdictions::DEFAULT,
-		);
-
+	private function jurisdictionOf(array $fields, string $default): string {
 		return $this->jurisdictionIn($fields['jurisdiction'] ?? null)
-			?? $this->jurisdictionIn($stored)
-			?? Jurisdictions::DEFAULT;
+			?? $this->jurisdictionIn($default)
+			?? Jurisdictions::FALLBACK;
 	}
 
 	/**
@@ -289,6 +293,7 @@ class VehicleService {
 	 *                               owner's switches without owning it
 	 * @throws StaleUpdateException if the row has changed since
 	 * @throws CurrencyInUseException if the currency changes on a vehicle with amounts in it
+	 * @throws UnitInUseException if the counter, volume or gas unit changes on a vehicle with values in it
 	 * @throws \InvalidArgumentException if a field is not what its column holds
 	 * @throws \OCP\DB\Exception
 	 */
@@ -318,6 +323,29 @@ class VehicleService {
 				$this->mapper->hold((int)$vehicle->getId());
 				if ($this->money->exist((int)$vehicle->getId())) {
 					throw new CurrencyInUseException('currency stays once the vehicle has costs recorded in it');
+				}
+			}
+			// The same for the counter (docs/adr/0014-a-measured-value-keeps-its-unit.md): every
+			// Reading and trip takes this hold too. Each refusal starts with the column it keeps,
+			// which the edit sheet words.
+			if ($vehicle->getOdoUnit() !== $was->getOdoUnit()) {
+				$this->mapper->hold((int)$vehicle->getId());
+				if ($this->units->counter((int)$vehicle->getId())) {
+					throw new UnitInUseException('odo_unit stays once the vehicle has a value on its counter');
+				}
+			}
+			// And for the volume, which every fill-up holds the vehicle for. The tank counts as it was
+			// on file: that number is in the old unit, whatever this request sends beside it.
+			if ($vehicle->getVolumeUnit() !== $was->getVolumeUnit()) {
+				$this->mapper->hold((int)$vehicle->getId());
+				if ($was->getTankMl() !== null || $this->units->volume((int)$vehicle->getId())) {
+					throw new UnitInUseException('volume_unit stays once the vehicle has a liquid fill-up or a tank capacity in it');
+				}
+			}
+			if ($vehicle->getGasUnit() !== $was->getGasUnit()) {
+				$this->mapper->hold((int)$vehicle->getId());
+				if ($this->units->gas((int)$vehicle->getId())) {
+					throw new UnitInUseException('gas_unit stays once the vehicle has a CNG fill-up in it');
 				}
 			}
 			// A new default is held as an entry holds the one it names, in the same order.
@@ -539,6 +567,7 @@ class VehicleService {
 			$expectedUpdatedAt,
 		);
 		$this->withdraw($deleted);
+		$this->units->frozen([$deleted]);
 
 		return $deleted;
 	}
@@ -687,8 +716,8 @@ class VehicleService {
 
 	/**
 	 * Who has each car, the reader's own next booking of it within a week, and whether anybody was
-	 * ever given access, the rule its Bookings show by (docs/ui.md): one query each for the whole
-	 * list rather than per vehicle. A booking is seen with `view`, which every vehicle handed out is.
+	 * ever given access, the rule its Bookings show by (docs/ui.md), and which units are frozen: a
+	 * fixed number of queries for the whole list rather than per vehicle. A booking is seen with `view`, which every vehicle handed out is.
 	 *
 	 * @param list<Vehicle> $vehicles
 	 * @param array<string, string> $names the names already looked up, by uid
@@ -710,6 +739,7 @@ class VehicleService {
 			$uses[$owner] ??= isset($shared[$owner]) || $this->usesCostCentres($owner);
 			$vehicle->setUsesCostCentres($uses[$owner]);
 		}
+		$this->units->frozen($vehicles);
 		$now = $this->time->getTime();
 		foreach ($this->bookings->findPooled(array_keys($byId), $userId, $now, $now + self::WEEK) as $booking) {
 			$vehicle = $byId[$booking->getVehicleId()];
@@ -785,7 +815,7 @@ class VehicleService {
 
 		// Hours beside hours would be one chain counted twice. Dropped rather than refused, as the
 		// sheet never blocks on validation. Its Readings stay (docs/architecture.md).
-		if ($vehicle->getOdoUnit() !== 'km' && $vehicle->getSecondUnit() !== null) {
+		if ($vehicle->getOdoUnit() === 'h' && $vehicle->getSecondUnit() !== null) {
 			$vehicle->setSecondUnit(null);
 		}
 
@@ -850,6 +880,9 @@ class VehicleService {
 			'currency' => self::currency($column, $value),
 			'category' => Registration::category($column, $value),
 			'body' => Registration::body($column, $value),
+			'volume' => Field::word($column, $value, Units::of(Units::VOLUME)),
+			'gas' => Field::word($column, $value, Units::of(Units::GAS)),
+			'consumption' => Field::word($column, $value, Units::of(Units::CONSUMPTION)),
 			default => throw new \InvalidArgumentException($column . ' has no readable kind'),
 		};
 	}

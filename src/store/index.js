@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { createReminder, createVehicle, deleteEntry, deleteVehicle, detachDocument, getVehicle, leaveVehicle, listVehicles, OfflineError, recordEnergy, recordExpense, recordMaintenance, recordReading, recordTrip, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, updateEntry, updateVehicle } from '../services/api.js'
+import { changeUnits, createReminder, createVehicle, deleteEntry, deleteVehicle, detachDocument, getVehicle, leaveVehicle, listVehicles, OfflineError, recordEnergy, recordExpense, recordMaintenance, recordReading, recordTrip, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, undoUnits, updateEntry, updateVehicle } from '../services/api.js'
 import { useInboxStore } from './inbox.js'
 
 /** @typedef {import('../services/api.js').Vehicle} Vehicle */
@@ -55,6 +55,14 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @type {import('vue').Ref<{vehicle: string, document: string}|null>}
 	 */
 	const detached = ref(null)
+
+	/**
+	 * The way back for a unit change: its vehicle, whose newest change the undo takes back
+	 * (docs/architecture.md#the-unit-change). State, as `deleted` is.
+	 *
+	 * @type {import('vue').Ref<{vehicle: string}|null>}
+	 */
+	const reunited = ref(null)
 
 	/**
 	 * The entry sheet's last save, for the toast's "Saved.". An edit carries the way back: its new
@@ -149,6 +157,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		deleted.value = await deleteVehicle(vehicle)
 		struck.value = null
 		imported.value = null
+		reunited.value = null
 		detached.value = null
 		saved.value = null
 		byUuid.value.delete(vehicle.uuid)
@@ -192,6 +201,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		const left = await moving(uuid, type, () => deleteEntry(uuid, type, entry))
 		deleted.value = null
 		imported.value = null
+		reunited.value = null
 		detached.value = null
 		saved.value = null
 		struck.value = { vehicle: uuid, type, entry: left }
@@ -210,6 +220,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		deleted.value = null
 		struck.value = null
 		imported.value = null
+		reunited.value = null
 		saved.value = null
 		detached.value = { vehicle: uuid, document: paper.uuid }
 		// The file may wait in the inbox folder again. Not awaited: the list is the answer.
@@ -233,9 +244,29 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		struck.value = null
 		detached.value = null
 		saved.value = null
+		reunited.value = null
 		imported.value = { vehicle: uuid, counts: result.counts, created: result.created }
 
 		return result
+	}
+
+	/**
+	 * Change a vehicle's units, and hold the way back, one offer at a time with the others. Every
+	 * row of the vehicle may have changed, so the timelines read themselves again on `restored`. A
+	 * refusal is not caught, as with `save()`.
+	 *
+	 * @param {string} uuid - the vehicle, as the store holds it
+	 * @param {import('../services/api.js').UnitsAsked} asked - the units and what converts
+	 * @return {Promise<Vehicle>} the vehicle in its new units
+	 */
+	async function reunit(uuid, asked) {
+		const changed = await changeUnits(/** @type {Vehicle} */ (byUuid.value.get(uuid)), asked)
+		upsert(changed)
+		forget()
+		reunited.value = { vehicle: uuid }
+		restored.value++
+
+		return changed
 	}
 
 	/**
@@ -258,6 +289,14 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		if (brought !== null) {
 			await counted(brought.vehicle, () => undoImport(brought.vehicle, brought.created))
 			imported.value = null
+			restored.value++
+			return
+		}
+
+		const units = reunited.value
+		if (units !== null) {
+			upsert(await undoUnits(/** @type {Vehicle} */ (byUuid.value.get(units.vehicle))))
+			reunited.value = null
 			restored.value++
 			return
 		}
@@ -308,6 +347,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		deleted.value = null
 		struck.value = null
 		imported.value = null
+		reunited.value = null
 		detached.value = null
 		saved.value = null
 	}
@@ -323,15 +363,46 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {import('../services/api.js').Written} type - which kind was saved
 	 * @param {{uuid: string, updated_at: number, closes?: string|null}|null} [entry] - what the write answered with
 	 * @param {object|null} [before] - the whole Entry as the edit found it, as its update takes it
+	 * @param {boolean} [measured] - false when the write holds no value in one of the vehicle's units
 	 */
-	function wrote(uuid, type, entry = null, before = null) {
-		const standing = deleted.value !== null || struck.value !== null || imported.value !== null || detached.value !== null
+	function wrote(uuid, type, entry = null, before = null, measured = true) {
+		if (measured) {
+			wroteMeasured(uuid)
+		}
+		const standing = deleted.value !== null || struck.value !== null || imported.value !== null || detached.value !== null || reunited.value !== null
 			|| (saved.value !== null && saved.value.before !== null)
 		if (before === null && standing && !reclosed(uuid, type === 'maintenance' ? entry?.closes ?? null : null)) {
 			return
 		}
 		forget()
 		saved.value = { vehicle: uuid, type, entry, before }
+	}
+
+	/**
+	 * Say a value in one of the vehicle's units was written. That ends a unit change's undo on the
+	 * server (docs/architecture.md#the-unit-change), so the offer goes with it.
+	 *
+	 * @param {string} uuid - the vehicle written on
+	 */
+	function wroteMeasured(uuid) {
+		if (reunited.value?.vehicle === uuid) {
+			reunited.value = null
+		}
+	}
+
+	/**
+	 * wroteMeasured() for a write that reads no vehicle back, a reminder by the counter or a
+	 * handover. It may have frozen the counter unit (`units_frozen`), so the vehicle is read again
+	 * unless it is known frozen.
+	 *
+	 * @param {string} uuid - the vehicle written on
+	 * @return {Promise<void>} when it is read, or needs no read
+	 */
+	async function measured(uuid) {
+		wroteMeasured(uuid)
+		if (byUuid.value.get(uuid)?.units_frozen?.odo_unit !== true) {
+			await refresh(uuid)
+		}
 	}
 
 	/**
@@ -508,5 +579,5 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		}
 	}
 
-	return { bring, byUuid, create, deleted, detach, detached, fill, imported, forget, leave, list, load, log, maintain, record, refiled, refresh, remind, reminded, remove, restore, restored, revise, save, saved, spend, strike, struck, upsert, visible, wrote }
+	return { bring, byUuid, create, deleted, detach, detached, fill, imported, forget, leave, list, load, log, maintain, measured, record, refiled, refresh, remind, reminded, remove, restore, restored, reunit, reunited, revise, save, saved, spend, strike, struck, upsert, visible, wrote }
 })

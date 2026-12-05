@@ -118,12 +118,12 @@ class Trip extends BaseEntity implements \JsonSerializable, CostCentred {
 	}
 
 	/**
-	 * The kilometres the trip accounts for on paper: what the driver stated, or the difference
+	 * The distance the trip accounts for on paper, in its vehicle's counter unit: what the driver stated, or the difference
 	 * between the two counters they read. Null where neither says it - a figure worked out from the
 	 * odometer chain would be a guess printed as a record. Null too for counters the wrong way round,
 	 * kept from before TripService refused them: a negative line would lower every sum it lands in.
 	 */
-	public function kilometres(): ?int {
+	public function travelled(): ?int {
 		if ($this->distance !== null) {
 			return $this->distance;
 		}

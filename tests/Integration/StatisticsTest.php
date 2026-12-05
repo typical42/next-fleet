@@ -22,6 +22,7 @@ use OCA\NextFleet\Service\OdometerService;
 use OCA\NextFleet\Service\StatisticsService;
 use OCA\NextFleet\Service\TripService;
 use OCA\NextFleet\Service\VehicleService;
+use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
@@ -92,6 +93,7 @@ class StatisticsTest extends TestCase {
 		$qb->delete('fleet_audit')->where($qb->expr()->in('created_by', $qb->createNamedParameter(self::ACCOUNTS, $qb::PARAM_STR_ARRAY)));
 		$qb->executeStatement();
 		$this->vehicleIds = [];
+		\OCP\Server::get(IConfig::class)->deleteUserValue(self::DRIVER, 'nextfleet', 'odo_unit');
 	}
 
 	/**
@@ -319,7 +321,7 @@ class StatisticsTest extends TestCase {
 		[$diesel] = $read['consumption'];
 		$segments = $diesel['segments'];
 		unset($diesel['segments']);
-		$this->assertSame(['uuid' => $vehicle->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 88000, 'distance' => 1600, 'value' => 5.5], $diesel);
+		$this->assertSame(['uuid' => $vehicle->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 88000, 'distance' => 1600, 'value' => 5.5, 'unit' => 'l_100km', 'amount_unit' => 'l'], $diesel);
 		$this->assertSame([[1739613600, 5.0], [1742032800, 6.0]], array_map(static fn (array $segment): array => [$segment['filled_at'], $segment['value']], (array)$segments));
 	}
 
@@ -336,8 +338,8 @@ class StatisticsTest extends TestCase {
 		$read = $this->statistics->of(self::OWNER, ['from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin']);
 
 		$this->assertSame([
-			['uuid' => $first->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 40000, 'distance' => 500, 'value' => 8.0, 'segments' => null],
-			['uuid' => $second->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 60000, 'distance' => 800, 'value' => 7.5, 'segments' => null],
+			['uuid' => $first->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 40000, 'distance' => 500, 'value' => 8.0, 'unit' => 'l_100km', 'amount_unit' => 'l', 'segments' => null],
+			['uuid' => $second->getUuid(), 'energy' => 'diesel', 'per' => 'km', 'amount' => 60000, 'distance' => 800, 'value' => 7.5, 'unit' => 'l_100km', 'amount_unit' => 'l', 'segments' => null],
 		], $read['consumption']);
 	}
 
@@ -452,6 +454,117 @@ class StatisticsTest extends TestCase {
 			['uuid' => $sales, 'code' => '4711', 'name' => 'Vertrieb', 'costs' => [], 'distance' => [['per' => 'km', 'trips' => 1, 'distance' => 120]]],
 			['uuid' => null, 'code' => null, 'name' => null, 'costs' => [], 'distance' => [['per' => 'km', 'trips' => 1, 'distance' => 30]]],
 		], $this->statistics->of(self::DRIVER, $range)['by_cost_centre']);
+	}
+
+	/**
+	 * "My units" adds a fleet in kilometres and one vehicle in miles in the reader's unit, each
+	 * trip converted alone and rounded half up: 100 mi is 161 km, 100 km is 62 mi. "Each
+	 * vehicle's units" keeps a series per unit and no total across them.
+	 */
+	public function testMyUnitsAddTheTripsOfAFleetInKilometresAndOneInMilesInTheReadersUnit(): void {
+		$fleet = [
+			$this->vehicle('EUR', plate: 'S-TA 1'),
+			$this->vehicle('EUR', plate: 'S-TA 2'),
+			$this->vehicle('EUR', plate: 'S-TA 3'),
+			$this->vehicle('EUR', plate: 'S-TA 4', odoUnit: 'mi'),
+		];
+		foreach ($fleet as $vehicle) {
+			$this->trip($vehicle, self::OWNER, 1750000000, 100, Trip::BUSINESS);
+		}
+		$range = ['from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin'];
+		$sum = static fn (int $business): array => ['trips' => 4, 'business' => $business, 'private' => 0, 'commute' => 0];
+
+		$mine = $this->statistics->of(self::OWNER, $range + ['units' => 'mine']);
+		$this->assertSame([['per' => 'km', 'buckets' => [$sum(461)], 'range' => $sum(461)]], $mine['distance']);
+		$this->assertSame([['per' => 'km', 'drivers' => [['user_id' => self::OWNER, 'name' => self::OWNER, 'trips' => 4, 'distance' => 461, 'business' => 461]]]], $mine['by_driver']);
+		$this->assertSame([['per' => 'km', 'trips' => 4, 'distance' => 461]], $mine['by_cost_centre'][0]['distance']);
+
+		\OCP\Server::get(IConfig::class)->setUserValue(self::DRIVER, 'nextfleet', 'odo_unit', 'mi');
+		$inMiles = $this->statistics->of(self::DRIVER, $range + ['units' => 'mine']);
+		$this->assertSame([['per' => 'mi', 'buckets' => [$sum(286)], 'range' => $sum(286)]], $inMiles['distance']);
+
+		$each = $this->statistics->of(self::OWNER, $range + ['units' => 'vehicle']);
+		$this->assertSame(['km', 'mi'], array_column($each['distance'], 'per'));
+		$this->assertSame([300, 100], array_map(static fn (array $series): int => $series['range']['business'], $each['distance']));
+		$this->assertSame(['km', 'mi'], array_column($each['by_driver'], 'per'));
+		$this->assertSame($each, $this->statistics->of(self::OWNER, $range), 'v1 answered each vehicle\'s units');
+	}
+
+	/**
+	 * "My units" rates and consumes in the reader's units: 500 mi are 805 km, and 40 US gallons
+	 * over them are 151.416 l, 18.82 l/100 km where the vehicle shows 12.5 mpg. Each figure
+	 * names the unit its amount counts.
+	 */
+	public function testMyUnitsRateAndConsumeInTheReadersUnits(): void {
+		$km = $this->vehicle('EUR', plate: 'S-TA 1');
+		$mi = $this->vehicle('EUR', plate: 'S-TA 2', odoUnit: 'mi', units: ['volume_unit' => 'us_gal', 'consumption_unit' => 'mpg_us']);
+		foreach ([$km, $mi] as $vehicle) {
+			$this->odoFill($vehicle, 1749000000, 1000, 40000, 5000);
+			$this->odoFill($vehicle, 1750000000, 1500, 40000, 4000);
+		}
+		$range = ['from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin'];
+
+		$mine = $this->statistics->of(self::OWNER, $range + ['units' => 'mine']);
+		$this->assertSame([['EUR', 'km']], array_map(static fn (array $one): array => [$one['currency'], $one['per']], $mine['per_distance']));
+		[$perKm] = $mine['per_distance'];
+		$this->assertSame([18000, 1305], [$perKm['range']['total'], $perKm['range']['distance']]);
+		$this->assertEqualsWithDelta(1800000 / 1305, $perKm['range']['value'], 0.001);
+		$this->assertSame($perKm['range'], $perKm['buckets'][0]);
+		$this->assertSame([9000, 805], [$perKm['vehicles'][1]['range']['total'], $perKm['vehicles'][1]['range']['distance']]);
+		$this->assertEqualsWithDelta(900000 / 805, $perKm['vehicles'][1]['range']['value'], 0.001);
+		[$litres, $gallons] = $mine['consumption'];
+		$this->assertSame(['per' => 'km', 'amount' => 40000, 'distance' => 500, 'value' => 8.0, 'unit' => 'l_100km', 'amount_unit' => 'l'], array_intersect_key($litres, array_flip(['per', 'amount', 'distance', 'value', 'unit', 'amount_unit'])));
+		$this->assertSame(['km', 151416, 805, 'l_100km', 'l'], [$gallons['per'], $gallons['amount'], $gallons['distance'], $gallons['unit'], $gallons['amount_unit']]);
+		$this->assertEqualsWithDelta(151.416471 / 804.672 * 100, $gallons['value'], 0.0001);
+
+		$each = $this->statistics->of(self::OWNER, $range + ['units' => 'vehicle']);
+		$this->assertSame([['EUR', 'km'], ['EUR', 'mi']], array_map(static fn (array $one): array => [$one['currency'], $one['per']], $each['per_distance']));
+		$this->assertSame(['total' => 9000, 'distance' => 500, 'value' => 1800.0], $each['per_distance'][1]['range']);
+		$this->assertSame(['mi', 40000, 500, 12.5, 'mpg_us', 'us_gal'], [$each['consumption'][1]['per'], $each['consumption'][1]['amount'], $each['consumption'][1]['distance'], $each['consumption'][1]['value'], $each['consumption'][1]['unit'], $each['consumption'][1]['amount_unit']]);
+	}
+
+	/**
+	 * A tank that burnt nothing has no figure in km/l, but its distance still counts: 10 l over
+	 * 200 km read as 20 km/l in the vehicle's form and as 5 l/100 km in the reader's.
+	 */
+	public function testATankThatBurntNothingCountsItsDistanceInEveryConsumptionUnit(): void {
+		$vehicle = $this->vehicle('EUR', units: ['consumption_unit' => 'km_l']);
+		$this->odoFill($vehicle, 1749000000, 1000, 40000, 5000);
+		$this->odoFill($vehicle, 1749500000, 1100, 0, 0);
+		$this->odoFill($vehicle, 1750000000, 1200, 10000, 1500);
+		$range = ['vehicle' => $vehicle->getUuid(), 'from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin'];
+		$shown = static fn (array $line): array => [$line['amount'], $line['distance'], $line['value'], $line['unit'], array_column((array)$line['segments'], 'value')];
+
+		$each = $this->statistics->of(self::OWNER, $range + ['units' => 'vehicle']);
+		$mine = $this->statistics->of(self::OWNER, $range + ['units' => 'mine']);
+
+		$this->assertSame([10000, 200, 20.0, 'km_l', [10.0]], $shown($each['consumption'][0]));
+		$this->assertSame([10000, 200, 5.0, 'l_100km', [0.0, 10.0]], $shown($mine['consumption'][0]));
+	}
+
+	/** Whether a range has a figure is the reader's form's to say, not the vehicle's. */
+	public function testARangeThatBurntNothingHasAFigureWhereTheReadersFormHasOne(): void {
+		$vehicle = $this->vehicle('EUR', units: ['consumption_unit' => 'km_l']);
+		$this->odoFill($vehicle, 1749000000, 1000, 40000, 5000);
+		$this->odoFill($vehicle, 1750000000, 1200, 0, 0);
+		$range = ['vehicle' => $vehicle->getUuid(), 'from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin'];
+
+		$this->assertSame([], $this->statistics->of(self::OWNER, $range + ['units' => 'vehicle'])['consumption']);
+		$mine = $this->statistics->of(self::OWNER, $range + ['units' => 'mine'])['consumption'];
+		$this->assertSame([0, 200, 0.0, 'l_100km', [0.0]], [$mine[0]['amount'], $mine[0]['distance'], $mine[0]['value'], $mine[0]['unit'], array_column((array)$mine[0]['segments'], 'value')]);
+	}
+
+	/** One vehicle's segments follow the choice, as its average does. */
+	public function testMyUnitsConvertOneVehiclesSegments(): void {
+		$mi = $this->vehicle('EUR', odoUnit: 'mi', units: ['volume_unit' => 'us_gal', 'consumption_unit' => 'mpg_us']);
+		$this->odoFill($mi, 1749000000, 1000, 40000, 5000);
+		$this->odoFill($mi, 1750000000, 1500, 40000, 4000);
+
+		$read = $this->statistics->of(self::OWNER, ['vehicle' => $mi->getUuid(), 'from' => '2025-06-01', 'to' => '2025-07-01', 'tz' => 'Europe/Berlin', 'units' => 'mine']);
+
+		[$segment] = (array)$read['consumption'][0]['segments'];
+		$this->assertSame(['km', 151416, 805, 'l_100km'], [$segment['per'], $segment['amount'], $segment['distance'], $segment['unit']]);
+		$this->assertEqualsWithDelta(151.416471 / 804.672 * 100, $segment['value'], 0.0001);
 	}
 
 	/**
@@ -601,14 +714,16 @@ class StatisticsTest extends TestCase {
 			'backwards' => [['from' => '2025-01-01', 'to' => '2025-01-01', 'tz' => 'UTC']],
 			'not a day' => [['from' => '2025-13-01', 'to' => '2026-01-01', 'tz' => 'UTC']],
 			'a century and more' => [['from' => '1900-01-01', 'to' => '2026-01-01', 'tz' => 'UTC']],
+			'units nobody has' => [['tz' => 'UTC', 'units' => 'yours']],
 		];
 	}
 
 	/** A diesel the owner prices in `$currency`, with a driver. */
-	private function vehicle(?string $currency, bool $shared = true, string $plate = 'S-TA 1', string $odoUnit = 'km'): Vehicle {
+	/** @param array<string, string> $units more of its units than the counter's */
+	private function vehicle(?string $currency, bool $shared = true, string $plate = 'S-TA 1', string $odoUnit = 'km', array $units = []): Vehicle {
 		$vehicle = $this->vehicles->create(self::OWNER, [
 			'plate' => $plate, 'jurisdiction' => 'de', 'currency' => $currency, 'energy_types' => ['diesel'], 'costs_shared' => $shared, 'odo_unit' => $odoUnit,
-		]);
+		] + $units);
 		$this->vehicleIds[] = (int)$vehicle->getId();
 		\OCP\Server::get(GrantService::class)->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::DRIVER, 'grantee_type' => 'user', 'role' => 'driver']);
 

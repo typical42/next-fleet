@@ -331,7 +331,7 @@ class CostService {
 	}
 
 	/**
-	 * Cents per 100 km or per hour; none without a distance, when the period total stands alone.
+	 * Cents per 100 of the counter's distance unit or per hour; none without a distance, when the period total stands alone.
 	 * Public for StatisticsService, which rates vehicles added up.
 	 */
 	public static function value(int $cents, ?int $distance, string $per): ?float {

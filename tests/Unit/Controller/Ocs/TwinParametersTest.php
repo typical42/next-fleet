@@ -52,4 +52,34 @@ class TwinParametersTest extends TestCase {
 			}
 		}
 	}
+
+	/** @return array<string, array{class-string, string}> */
+	public static function measuredWrites(): array {
+		$writes = [];
+		foreach (['Odometer', 'Trip', 'Energy', 'Maintenance', 'Reminder'] as $kind) {
+			foreach (['create', 'update'] as $method) {
+				$writes["$kind $method"] = ['OCA\\NextFleet\\Controller\\Ocs\\' . $kind . 'Controller', $method];
+			}
+		}
+		$writes['check-out'] = [Ocs\BookingController::class, 'checkOut'];
+		$writes['check-in'] = [Ocs\BookingController::class, 'checkIn'];
+
+		return $writes;
+	}
+
+	/**
+	 * Every write that carries a counter, volume or gas value takes the units its sheet showed
+	 * (docs/api.md#units-the-sheet-showed), and says it can be refused for them.
+	 *
+	 * @param class-string $controller
+	 */
+	#[DataProvider('measuredWrites')]
+	public function testEveryWriteOfAMeasuredValueTakesTheUnitsTheSheetShowed(string $controller, string $method): void {
+		$reflected = new \ReflectionMethod($controller, $method);
+		$parameters = array_map(static fn (\ReflectionParameter $parameter): string => $parameter->getName(), $reflected->getParameters());
+
+		$this->assertContains('units', $parameters);
+		$this->assertStringContainsString('@param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units', (string)$reflected->getDocComment());
+		$this->assertStringContainsString('units_changed', (string)$reflected->getDocComment());
+	}
 }

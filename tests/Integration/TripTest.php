@@ -342,7 +342,7 @@ class TripTest extends TestCase {
 	 */
 	public function testThePrefillOffersThisVehiclesTripWordsLatestFirst(): void {
 		$mine = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 130']);
-		$other = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131']);
+		$other = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131', 'jurisdiction' => 'de']);
 		$uuid = $mine->getUuid();
 		$this->record($uuid, 1750000000, ['end_odo' => 120000, 'from_label' => 'Office', 'to_label' => 'Müller GmbH', 'purpose' => 'Client visit', 'partner' => 'Müller GmbH']);
 		$this->record($uuid, 1750100000, ['end_odo' => 120100, 'from_label' => 'Müller GmbH', 'to_label' => 'Office']);
@@ -448,7 +448,7 @@ class TripTest extends TestCase {
 	 * void's token is spent. The trail still calls it late.
 	 */
 	public function testALateRestoreMovesTheTokenOfTheTripAndItsReading(): void {
-		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131']);
+		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131', 'jurisdiction' => 'de']);
 		$uuid = $vehicle->getUuid();
 		$this->underLogbookMode($vehicle);
 		$trip = $this->record($uuid, 1750000000, ['end_odo' => 120450]);
@@ -540,7 +540,7 @@ class TripTest extends TestCase {
 	 * Reading that would have gone with it.
 	 */
 	public function testAVoidThatLostTheRaceChangesNothing(): void {
-		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131']);
+		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 131', 'jurisdiction' => 'de']);
 		$uuid = $vehicle->getUuid();
 		$this->underLogbookMode($vehicle);
 		$trip = $this->record($uuid, 1750000000, ['end_odo' => 120450]);

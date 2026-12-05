@@ -17,7 +17,9 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleTables;
 use OCA\NextFleet\Tests\MigrationSteps as Steps;
 use OCA\NextFleet\Tests\SchemaExpectations;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\ISchemaWrapper;
+use OCP\IAppConfig;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Migration\IOutput;
@@ -54,7 +56,7 @@ class SchemaTest extends TestCase {
 		// leaves behind is the migration.
 		$schema = $db->createSchema();
 		$wrapper = $this->serverWrapper($schema);
-		foreach (Steps::inOrder($db, Server::get(ReminderRecipientMapper::class), Server::get(PartnerBackfill::class)) as $step) {
+		foreach (Steps::inOrder($db, Server::get(ReminderRecipientMapper::class), Server::get(PartnerBackfill::class), Server::get(IAppConfig::class), Server::get(ITimeFactory::class)) as $step) {
 			$step->changeSchema(
 				$this->createMock(IOutput::class),
 				static fn (): ISchemaWrapper => $wrapper,

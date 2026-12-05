@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\PreferencesController;
-use OCA\NextFleet\Jurisdiction\Jurisdictions;
+use OCA\NextFleet\Service\UnitDefaults;
 use OCA\NextFleet\Service\VehicleService;
 use OCP\AppFramework\Http;
 use OCP\IConfig;
@@ -39,6 +39,10 @@ class PreferencesTest extends TestCase {
 		$this->vehicles = \OCP\Server::get(VehicleService::class);
 		$this->config = \OCP\Server::get(IConfig::class);
 		$this->forget();
+		// Both read German, so a vehicle nobody chose a Country for is under de (UnitDefaults).
+		foreach ([self::OWNER, self::STRANGER] as $person) {
+			$this->config->setUserValue($person, 'core', 'locale', 'de_DE');
+		}
 	}
 
 	protected function tearDown(): void {
@@ -48,7 +52,11 @@ class PreferencesTest extends TestCase {
 	/** The setting and the rows this suite invents, gone for real. */
 	private function forget(): void {
 		foreach ([self::OWNER, self::STRANGER] as $person) {
+			$this->config->deleteUserValue($person, 'core', 'locale');
 			$this->config->deleteUserValue($person, Application::APP_ID, 'jurisdiction');
+			foreach (array_keys(UnitDefaults::UNITS) as $unit) {
+				$this->config->deleteUserValue($person, Application::APP_ID, $unit);
+			}
 			$this->config->deleteUserValue($person, Application::APP_ID, 'dismissed_hints');
 			$this->config->deleteUserValue($person, Application::APP_ID, 'dismissed_logbook_hints');
 			$this->config->deleteUserValue($person, Application::APP_ID, 'reclaim_vat');
@@ -87,12 +95,12 @@ class PreferencesTest extends TestCase {
 		);
 	}
 
-	/** A user who has never opened the screen sees this release's answer and every country. */
-	public function testTheScreenOpensOnThisReleasesJurisdiction(): void {
+	/** A user who has never opened the screen sees their locale's answer and every country. */
+	public function testTheScreenOpensOnTheLocalesJurisdiction(): void {
 		$response = $this->controller()->index();
 
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
-		$this->assertSame(Jurisdictions::DEFAULT, $response->getData()['preferences']['jurisdiction']);
+		$this->assertSame('de', $response->getData()['preferences']['jurisdiction']);
 		$this->assertSame(['de', 'generic'], array_column($response->getData()['jurisdictions'], 'key'));
 	}
 
@@ -107,8 +115,34 @@ class PreferencesTest extends TestCase {
 		$after = $this->vehicles->create(self::OWNER, []);
 
 		$this->assertSame('generic', $after->getJurisdiction());
-		$this->assertNull($after->getCurrency(), 'the generic profile states no currency');
-		$this->assertSame(Jurisdictions::DEFAULT, $this->vehicles->find(self::OWNER, $before->getUuid())->getJurisdiction());
+		$this->assertSame('EUR', $after->getCurrency(), 'the generic profile states none, so the region of the locale does');
+		$this->assertSame('de', $this->vehicles->find(self::OWNER, $before->getUuid())->getJurisdiction());
+	}
+
+	/** Nobody chooses anything: the locale alone gives miles, US gallons, mpg and dollars. */
+	public function testAUserInTheUnitedStatesGetsAmericanUnitsWithoutChoosing(): void {
+		$this->config->setUserValue(self::OWNER, 'core', 'locale', 'en_US');
+
+		$shown = $this->controller()->index()->getData()['preferences'];
+		$vehicle = $this->vehicles->create(self::OWNER, []);
+
+		$this->assertSame(
+			['generic', 'mi', 'us_gal', 'kg', 'mpg_us'],
+			[$shown['jurisdiction'], $shown['odo_unit'], $shown['volume_unit'], $shown['gas_unit'], $shown['consumption_unit']],
+		);
+		$this->assertSame(
+			['generic', 'mi', 'us_gal', 'kg', 'mpg_us', 'USD'],
+			[$vehicle->getJurisdiction(), $vehicle->getOdoUnit(), $vehicle->getVolumeUnit(), $vehicle->getGasUnit(), $vehicle->getConsumptionUnit(), $vehicle->getCurrency()],
+		);
+	}
+
+	/** The units saved beside the Country are what the next vehicle takes; the Country stays the locale's. */
+	public function testTheUnitsTheScreenSavesAreWhatTheNextVehicleTakes(): void {
+		$saved = $this->controller(['odo_unit' => 'mi', 'volume_unit' => 'l', 'consumption_unit' => 'l_100km'])->update();
+		$vehicle = $this->vehicles->create(self::OWNER, []);
+
+		$this->assertSame(Http::STATUS_OK, $saved->getStatus());
+		$this->assertSame(['de', 'mi', 'l', 'l_100km', 'EUR'], [$vehicle->getJurisdiction(), $vehicle->getOdoUnit(), $vehicle->getVolumeUnit(), $vehicle->getConsumptionUnit(), $vehicle->getCurrency()]);
 	}
 
 	/** A dismissed hint is a preference, not browser state (docs/ui.md): a fresh read sees it. */
@@ -148,10 +182,7 @@ class PreferencesTest extends TestCase {
 		$response = $this->controller(['jurisdiction' => 'zz'])->update();
 
 		$this->assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
-		$this->assertSame(
-			Jurisdictions::DEFAULT,
-			$this->config->getUserValue(self::OWNER, Application::APP_ID, 'jurisdiction', Jurisdictions::DEFAULT),
-		);
+		$this->assertSame('', $this->config->getUserValue(self::OWNER, Application::APP_ID, 'jurisdiction', ''));
 	}
 
 	/**
@@ -162,7 +193,7 @@ class PreferencesTest extends TestCase {
 		$this->controller(['jurisdiction' => 'generic'], self::OWNER)->update();
 
 		$this->assertSame(
-			Jurisdictions::DEFAULT,
+			'de',
 			$this->controller([], self::STRANGER)->index()->getData()['preferences']['jurisdiction'],
 		);
 	}

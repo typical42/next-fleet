@@ -466,8 +466,8 @@ class BookingService {
 		[$odo, $level, $notes, $atOff] = self::handover($fields);
 		$now = $this->time->getTime();
 
-		$out = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now): Booking {
-			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::BOOKED);
+		$out = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields): Booking {
+			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::BOOKED, $fields);
 			if ($now >= $booking->getEndsAt()) {
 				throw new \InvalidArgumentException('the booking is over, so the car is no longer taken under it');
 			}
@@ -515,8 +515,8 @@ class BookingService {
 		[$odo, $level, $notes, $atOff] = self::handover($fields);
 		$now = $this->time->getTime();
 
-		$in = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now): Booking {
-			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::OUT);
+		$in = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields): Booking {
+			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::OUT, $fields);
 			$booking->setState(Booking::RETURNED);
 			$booking->setInAt($now);
 			$booking->setInAtOff($atOff);
@@ -594,17 +594,20 @@ class BookingService {
 	 * One booking of the vehicle, under its hold, that is the user's to act on and in `state`.
 	 * The token is checked here as well as by the write, so a stale client hears 412 rather than
 	 * a refusal of a span or state it never saw. A handover sends none: what counts is the state
-	 * the car is in when it is taken, not the one the screen showed.
+	 * the car is in when it is taken, not the one the screen showed. Its counter is checked against
+	 * the units the sheet showed, though (ShownUnits).
 	 *
+	 * @param array<string, mixed> $fields a handover's request
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 * @throws StaleUpdateException
 	 * @throws \InvalidArgumentException
 	 * @throws \OCP\DB\Exception
 	 */
-	private function inState(string $userId, Vehicle $vehicle, string $bookingUuid, ?int $expectedUpdatedAt, string $state): Booking {
-		$this->vehicles->hold((int)$vehicle->getId());
+	private function inState(string $userId, Vehicle $vehicle, string $bookingUuid, ?int $expectedUpdatedAt, string $state, array $fields = []): Booking {
+		$this->vehicles->holdUnits($vehicle);
 		$booking = $this->theirs($userId, $vehicle, $bookingUuid);
+		ShownUnits::check($vehicle, $fields);
 		if ($expectedUpdatedAt !== null && $booking->getUpdatedAt() !== $expectedUpdatedAt) {
 			throw new StaleUpdateException('fleet_bookings row ' . (string)$booking->getId() . ' has changed since it was read');
 		}

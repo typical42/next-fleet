@@ -17,8 +17,27 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<Booking>
  */
 class BookingMapper extends BaseMapper {
+	/** The columns that hold a value on the counter: the handovers'. */
+	private const COUNTED = ['out_odo', 'in_odo'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_bookings', Booking::class);
+	}
+
+	/** @throws \OCP\DB\Exception */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
+	/**
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
 	}
 
 	/**

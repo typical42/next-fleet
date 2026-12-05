@@ -19,9 +19,27 @@ use OCP\Security\ISecureRandom;
 class ReminderMapper extends BaseMapper {
 	/** What a maintenance record's close or its take-back moves on a reminder. */
 	public const COURSE = ['dueDate', 'dueOdo', 'occurrence', 'snoozedUntil', 'state'];
+	/** The columns that hold a value on the counter. */
+	private const COUNTED = ['due_odo', 'lead_odo', 'recur_odo'];
 
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_reminders', Reminder::class);
+	}
+
+	/** @throws \OCP\DB\Exception */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
+	/**
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 * @throws \OCP\DB\Exception
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
 	}
 
 	/**

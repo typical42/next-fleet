@@ -163,15 +163,16 @@ class PartnerController extends OCSController {
 	 * @param string $record the partner's uuid
 	 * @param string|null $from the first day, YYYY-MM-DD; with `to`, or neither for all of it
 	 * @param string|null $to the day after the last
+	 * @param string|null $units `mine` for each trip's distance in the caller's default unit, `vehicle` (the default) for its vehicle's
 	 * @return DataResponse<Http::STATUS_OK, NextFleetPartnerTrips, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
 	 * @throws OCSForbiddenException the caller does not own the list
 	 * @throws OCSNotFoundException no such partner
 	 *
 	 * 200: the trips
-	 * 400: the period is not one
+	 * 400: the period or `units` is not one
 	 */
 	#[NoAdminRequired]
-	public function trips(string $record, mixed $from = null, mixed $to = null): DataResponse {
+	public function trips(string $record, mixed $from = null, mixed $to = null, mixed $units = null): DataResponse {
 		return $this->read(fn (): DataResponse => new DataResponse($this->service->trips($this->userId(), $record, $this->request->getParams())));
 	}
 }

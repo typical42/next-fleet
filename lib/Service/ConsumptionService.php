@@ -21,6 +21,12 @@ use OCA\NextFleet\Db\Vehicle;
  * @psalm-import-type NextFleetSegment from \OCA\NextFleet\ResponseDefinitions as Segment
  * @psalm-import-type NextFleetRolling from \OCA\NextFleet\ResponseDefinitions as Rolling
  * @psalm-import-type NextFleetPeriod from \OCA\NextFleet\ResponseDefinitions as Period
+ * @psalm-type Figure = array{per: string, value: ?float, unit: ?string}
+ * @psalm-type Run = array{energy: string, closes: string, filled_at: int, amount: int, distance: int, per: string, value: ?float, unit: ?string}
+ * @psalm-type Sum = array{energy: string, amount: int, distance: int, per: string, value: ?float, unit: ?string}
+ *
+ * A Run is a Segment, and a Sum a Period, whose form may have no figure: km/l of a tank that burnt
+ * nothing. Periods sum Runs, so the consumption unit, which only shows a figure, never moves a sum.
  */
 class ConsumptionService {
 	public function __construct(
@@ -30,10 +36,11 @@ class ConsumptionService {
 	}
 
 	/**
-	 * Every segment one vehicle's fill-ups close, oldest first. `amount` is millilitres or
-	 * watt-hours, `distance` the counter's advance, and `value` litres or kWh per 100 km, or per
-	 * hour when the counter counts hours. A two-counter vehicle is measured against its kilometres
-	 * by default: the hours are work beside the driving, not instead of it. Against its engine
+	 * Every segment one vehicle's fill-ups close, oldest first. `amount` is thousandths of the
+	 * fill-ups' unit or watt-hours, `distance` the counter's advance in `per`. `value` is a liquid's
+	 * consumption in `unit`, the vehicle's consumption unit; where `unit` is null, as for
+	 * electricity or on a counter of hours, it is the amount's unit per 100 of `per` or per hour. A two-counter vehicle is
+	 * measured against its distance by default: the hours are work beside the driving, not instead of it. Against its engine
 	 * hours (`SECOND`), a segment needs hours at both ends, as on the main counter.
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
@@ -41,14 +48,14 @@ class ConsumptionService {
 	 * @throws \OCP\DB\Exception
 	 */
 	public function of(Vehicle $vehicle, string $counter = OdoReading::MAIN): array {
-		return $this->chained($vehicle, $this->energy->findAllForVehicle((int)$vehicle->getId()), $counter);
+		return self::figured($this->chained($vehicle, $this->energy->findAllForVehicle((int)$vehicle->getId()), $counter));
 	}
 
 	/**
-	 * of() on the main counter, from fill-ups the caller has read already.
+	 * The Runs on the main counter, from fill-ups the caller has read already: what summed() takes.
 	 *
 	 * @param list<Energy> $fills all the vehicle's, as EnergyMapper::findAllForVehicle() reads them
-	 * @return list<Segment>
+	 * @return list<Run>
 	 * @throws \OCP\DB\Exception
 	 */
 	public function ofFills(Vehicle $vehicle, array $fills): array {
@@ -64,6 +71,14 @@ class ConsumptionService {
 	 * @throws \OCP\DB\Exception
 	 */
 	public function ofEachCounter(Vehicle $vehicle): array {
+		return array_map(self::figured(...), $this->runsOnEachCounter($vehicle));
+	}
+
+	/**
+	 * @return array<OdoReading::MAIN|OdoReading::SECOND, list<Run>>
+	 * @throws \OCP\DB\Exception
+	 */
+	private function runsOnEachCounter(Vehicle $vehicle): array {
 		$fills = $this->energy->findAllForVehicle((int)$vehicle->getId());
 		$chains = [OdoReading::MAIN => $this->chained($vehicle, $fills, OdoReading::MAIN)];
 		if ($vehicle->getSecondUnit() !== null) {
@@ -74,9 +89,24 @@ class ConsumptionService {
 	}
 
 	/**
+	 * @param list<Run> $runs
+	 * @return list<Segment>
+	 */
+	private static function figured(array $runs): array {
+		$segments = [];
+		foreach ($runs as $run) {
+			if ($run['value'] !== null) {
+				$segments[] = $run;
+			}
+		}
+
+		return $segments;
+	}
+
+	/**
 	 * @param list<Energy> $fills the vehicle's fill-ups, oldest first
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
-	 * @return list<Segment>
+	 * @return list<Run>
 	 * @throws \OCP\DB\Exception
 	 */
 	private function chained(Vehicle $vehicle, array $fills, string $counter): array {
@@ -92,10 +122,9 @@ class ConsumptionService {
 		}
 
 		$resets = $this->readings->findResets($vehicleId, $counter, PHP_INT_MIN, PHP_INT_MAX);
-		$per = self::per($vehicle, $counter);
 		$segments = [];
-		foreach ($chains as $chain) {
-			array_push($segments, ...self::segments($chain, $counted, $resets, $per));
+		foreach ($chains as $energy => $chain) {
+			array_push($segments, ...self::segments($chain, $counted, $resets, self::figuring($vehicle, $counter, (string)$energy)));
 		}
 		usort($segments, static fn (array $a, array $b): int => $a['filled_at'] <=> $b['filled_at']);
 
@@ -127,7 +156,7 @@ class ConsumptionService {
 
 		$per = self::per($vehicle);
 
-		return ['amount' => $amount, 'distance' => $distance, 'per' => $per, 'value' => self::value($amount, $distance, $per)];
+		return ['amount' => $amount, 'distance' => $distance, 'per' => $per, 'value' => self::raw($amount, $distance, $per)];
 	}
 
 	/**
@@ -142,31 +171,42 @@ class ConsumptionService {
 	 */
 	public function measuredOnEachCounter(Vehicle $vehicle, int $from, int $to): array {
 		$measured = [];
-		foreach ($this->ofEachCounter($vehicle) as $counter => $segments) {
-			$measured[$counter] = self::summed($segments, $from, $to, self::per($vehicle, $counter));
+		foreach ($this->runsOnEachCounter($vehicle) as $counter => $runs) {
+			$summed = self::summed($runs, $from, $to, $vehicle, $counter);
+			$periods = [];
+			foreach ($summed['period'] as $period) {
+				$value = $period['value'];
+				if ($value !== null) {
+					$periods[] = ['energy' => $period['energy'], 'amount' => $period['amount'], 'distance' => $period['distance'], 'per' => $period['per'], 'value' => $value, 'unit' => $period['unit']];
+				}
+			}
+			$measured[$counter] = ['period' => $periods, 'measured' => $summed['measured']];
 		}
 
 		return $measured;
 	}
 
 	/**
-	 * Public for StatisticsService, which sums each vehicle's range the same way.
+	 * Public for StatisticsService, which sums each vehicle's range the same way and works each
+	 * period out again in the reader's units. Each period is worked out from its sums, as a
+	 * segment is; `value` is null where the vehicle's form has none, as a Run's is.
 	 *
-	 * @param list<Segment> $segments
-	 * @return array{period: list<Period>, measured: list<string>}
+	 * @param list<Run> $runs the vehicle's on `counter`
+	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
+	 * @return array{period: list<Sum>, measured: list<string>}
 	 */
-	public static function summed(array $segments, int $from, int $to, string $per): array {
+	public static function summed(array $runs, int $from, int $to, Vehicle $vehicle, string $counter = OdoReading::MAIN): array {
 		$sums = [];
 		$measured = [];
-		foreach ($segments as $segment) {
-			$measured[$segment['energy']] = true;
-			if ($segment['filled_at'] < $from || $segment['filled_at'] >= $to) {
+		foreach ($runs as $run) {
+			$measured[$run['energy']] = true;
+			if ($run['filled_at'] < $from || $run['filled_at'] >= $to) {
 				continue;
 			}
-			$sum = $sums[$segment['energy']] ?? ['amount' => 0, 'distance' => 0];
-			$sums[$segment['energy']] = [
-				'amount' => $sum['amount'] + $segment['amount'],
-				'distance' => $sum['distance'] + $segment['distance'],
+			$sum = $sums[$run['energy']] ?? ['amount' => 0, 'distance' => 0];
+			$sums[$run['energy']] = [
+				'amount' => $sum['amount'] + $run['amount'],
+				'distance' => $sum['distance'] + $run['distance'],
 			];
 		}
 
@@ -176,8 +216,7 @@ class ConsumptionService {
 				'energy' => (string)$energy,
 				'amount' => $sum['amount'],
 				'distance' => $sum['distance'],
-				'per' => $per,
-				'value' => self::value($sum['amount'], $sum['distance'], $per),
+				...self::figuring($vehicle, $counter, (string)$energy)($sum['amount'], $sum['distance']),
 			];
 		}
 
@@ -377,9 +416,10 @@ class ConsumptionService {
 	 * @param list<Energy> $chain in time order
 	 * @param array<int, OdoReading> $counted each fill-up's live Reading on the counter measured, by its id
 	 * @param list<OdoReading> $resets that counter's answered resets
-	 * @return list<Segment>
+	 * @param \Closure(int, int): Figure $figure the chain's figure from an amount and a distance
+	 * @return list<Run>
 	 */
-	private static function segments(array $chain, array $counted, array $resets, string $per): array {
+	private static function segments(array $chain, array $counted, array $resets, \Closure $figure): array {
 		$segments = [];
 		$open = null;
 		$amount = 0;
@@ -406,8 +446,7 @@ class ConsumptionService {
 						'filled_at' => $fill->getFilledAt(),
 						'amount' => $amount,
 						'distance' => $distance,
-						'per' => $per,
-						'value' => self::value($amount, $distance, $per),
+						...$figure($amount, $distance),
 					];
 				}
 			}
@@ -427,11 +466,33 @@ class ConsumptionService {
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 */
 	public static function per(Vehicle $vehicle, string $counter = OdoReading::MAIN): string {
-		return $counter === OdoReading::SECOND || $vehicle->getOdoUnit() === 'h' ? 'h' : 'km';
+		return $counter === OdoReading::SECOND ? 'h' : $vehicle->getOdoUnit();
 	}
 
-	/** Millilitres or watt-hours to litres or kWh, per 100 km or per hour. */
-	private static function value(int $amount, int $distance, string $per): float {
+	/**
+	 * How one energy's figure is worked out on a counter: a liquid on a distance counter in the
+	 * vehicle's consumption unit, through the unit table; anything else as raw() gives it.
+	 *
+	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
+	 * @return \Closure(int, int): Figure `value` null where the form has no figure for the amount
+	 */
+	private static function figuring(Vehicle $vehicle, string $counter, string $energy): \Closure {
+		$per = self::per($vehicle, $counter);
+		$liquid = $per !== 'h' && in_array($energy, Energy::LIQUIDS, true);
+		$unit = $liquid ? $vehicle->getConsumptionUnit() : null;
+
+		return static function (int $amount, int $distance) use ($vehicle, $per, $unit): array {
+			$raw = self::raw($amount, $distance, $per);
+
+			return ['per' => $per, 'value' => $unit === null ? $raw : Units::consumption($raw, $vehicle->getVolumeUnit(), $per, $unit), 'unit' => $unit];
+		};
+	}
+
+	/**
+	 * Thousandths of the amount's unit per 100 of the counter's distance unit, or per hour. Public
+	 * for FigureUnits, which works a figure out again in the reader's units.
+	 */
+	public static function raw(int|float $amount, int|float $distance, string $per): float {
 		return $amount / ($per === 'h' ? 1000.0 : 10.0) / $distance;
 	}
 

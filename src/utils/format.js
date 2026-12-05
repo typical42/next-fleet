@@ -257,21 +257,21 @@ export function jurisdictionWord(key, name = key) {
  * sheets ask by, so a hint names the field the reader will look for.
  *
  * @param {string} column - the column, as the API spells it
- * @param {string} [odoUnit] - the vehicle's `odo_unit`, which names a trip's counters
+ * @param {{odo_unit?: string, volume_unit?: string}} [vehicle] - its units name a trip's counters and the tank's size
  * @return {string} the word for it, or the column where there is none
  */
-export function fieldWord(column, odoUnit) {
+export function fieldWord(column, vehicle = {}) {
 	/** @type {Record<string, string>} */
 	const words = {
 		vin: t('nextfleet', 'VIN'),
 		first_reg: t('nextfleet', 'First registration'),
-		tank_ml: t('nextfleet', 'Tank size (l)'),
+		tank_ml: t('nextfleet', 'Tank size ({unit})', { unit: volumeWord(vehicle.volume_unit ?? 'l') }),
 		battery_wh: t('nextfleet', 'Battery capacity (kWh)'),
 		currency: t('nextfleet', 'Currency'),
 		// What a logbook ruleset may require of a trip (lib/Jurisdiction/ILogbookRules.php).
 		plate: t('nextfleet', 'Registration plate'),
 		started_at: t('nextfleet', 'Departure'),
-		...tripCounterWords(odoUnit),
+		...tripCounterWords(vehicle.odo_unit),
 		to_label: t('nextfleet', 'Destination'),
 		purpose: t('nextfleet', 'Purpose'),
 		partner: t('nextfleet', 'Business partner'),
@@ -282,11 +282,11 @@ export function fieldWord(column, odoUnit) {
 
 /**
  * @param {string[]} columns - the fields a hint or a row asks for, in the order it asks
- * @param {string} [odoUnit] - the vehicle's `odo_unit`
+ * @param {{odo_unit?: string, volume_unit?: string}} [vehicle] - whose fields they are
  * @return {string} their words, as one list for a sentence to carry
  */
-export function fieldWords(columns, odoUnit) {
-	return columns.map((column) => fieldWord(column, odoUnit)).join(', ')
+export function fieldWords(columns, vehicle) {
+	return columns.map((column) => fieldWord(column, vehicle)).join(', ')
 }
 
 /**
@@ -323,34 +323,328 @@ export function formatCount(value, locale = getCanonicalLocale()) {
 }
 
 /**
- * A fill-up's amount as the timeline states it. `amount` counts millilitres or watt-hours by
- * `energy` (docs/architecture.md#data-model), so a thousand of it is a litre or a kilowatt-hour.
+ * The words Intl knows for a counter unit (docs/ui.md#languages). Hours keep their `h`, which
+ * Intl would write as "hr" or "Std.".
  *
- * @param {number} amount - millilitres or watt-hours
- * @param {string} energy - the energy it is an amount of
- * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
- * @return {string} the amount with its unit
+ * @type {Record<string, string>}
  */
-export function formatEnergyAmount(amount, energy, locale = getCanonicalLocale()) {
-	const unit = energy === 'electric' ? 'kWh' : 'l'
+const INTL_UNITS = { km: 'kilometer', mi: 'mile' }
 
-	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(amount / 1000)} ${unit}`
+/**
+ * A count with its unit, as the reader's locale writes both.
+ *
+ * @param {number} value - the whole number to write out
+ * @param {string} unit - the vehicle's `odo_unit`, or `h` for its second counter
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `148.320 km` or `92,013 mi`
+ */
+export function formatCounter(value, unit, locale = getCanonicalLocale()) {
+	return INTL_UNITS[unit] === undefined
+		? [formatCount(value, locale), unit].filter(Boolean).join(' ')
+		: new Intl.NumberFormat(locale, { style: 'unit', unit: INTL_UNITS[unit] }).format(value)
 }
 
 /**
- * A segment's consumption (ConsumptionService). The units stay metric in every language
- * (docs/ui.md), and one decimal is as precise as a pump and an odometer are.
+ * A counter unit alone, as a label or a heading names it.
  *
- * @param {{value: number, per: string}} consumption - litres or kWh per 100 km, or per hour
- * @param {string} energy - which of the two the amount was in
+ * @param {string} unit - the vehicle's `odo_unit`, or `h` for its second counter
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
- * @return {string} e.g. `6,1 l/100 km` or `4,5 l/h`
+ * @return {string} e.g. `km` or `mi`
  */
-export function formatConsumption(consumption, energy, locale = getCanonicalLocale()) {
-	const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(consumption.value)
-	const unit = energy === 'electric' ? 'kWh' : 'l'
+export function unitWord(unit, locale = getCanonicalLocale()) {
+	return INTL_UNITS[unit] === undefined
+		? unit
+		: new Intl.NumberFormat(locale, { style: 'unit', unit: INTL_UNITS[unit] }).formatToParts(1).find((part) => part.type === 'unit')?.value ?? unit
+}
 
-	return `${number} ${unit}/${consumption.per === 'h' ? 'h' : '100 km'}`
+/**
+ * The hundred of a counter unit that a rate is per, as Intl writes it: a plural where the language
+ * has one, so never a unit word glued to a literal number.
+ *
+ * @param {string} unit - the counter unit a rate is per: `km` or `mi`
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `100 km`, or `100 mil` in Polish
+ */
+export function hundredOf(unit, locale = getCanonicalLocale()) {
+	return formatCounter(100, unit, locale)
+}
+
+/**
+ * A counter unit in words, as a choice between counters names it.
+ *
+ * @param {string} unit - `km`, `mi` or `h`
+ * @return {string} the word, or the unit where there is none
+ */
+export function counterUnitWord(unit) {
+	/** @type {Record<string, string>} */
+	const words = {
+		km: t('nextfleet', 'Kilometres'),
+		mi: t('nextfleet', 'Miles'),
+		h: t('nextfleet', 'Engine hours'),
+	}
+
+	return words[unit] ?? unit
+}
+
+/**
+ * A counter, volume or gas unit inside a sentence, where English writes it in lower case and German
+ * keeps its noun's capital. The choice labels (counterUnitWord() and its kin) start with a capital.
+ *
+ * @param {string} unit - `km`, `mi`, `h`, `l`, `us_gal`, `uk_gal`, `kg`, `m3` or `gge`
+ * @return {string} the word, or the unit where there is none
+ */
+export function unitNoun(unit) {
+	/** @type {Record<string, string>} */
+	const words = {
+		// TRANSLATORS: a unit inside a sentence, e.g. "The numbers are already kilometres".
+		km: t('nextfleet', 'kilometres'),
+		// TRANSLATORS: a unit inside a sentence, e.g. "The numbers are already miles".
+		mi: t('nextfleet', 'miles'),
+		// TRANSLATORS: a unit inside a sentence.
+		h: t('nextfleet', 'engine hours'),
+		// TRANSLATORS: a unit inside a sentence, e.g. "This vehicle uses litres instead of US gallons".
+		l: t('nextfleet', 'litres'),
+		us_gal: t('nextfleet', 'US gallons'),
+		uk_gal: t('nextfleet', 'UK gallons'),
+		// TRANSLATORS: a unit of CNG inside a sentence.
+		kg: t('nextfleet', 'kilograms'),
+		// TRANSLATORS: a unit of CNG inside a sentence.
+		m3: t('nextfleet', 'cubic metres'),
+		// TRANSLATORS: a unit of CNG inside a sentence.
+		gge: t('nextfleet', 'gasoline gallon equivalents'),
+	}
+
+	return words[unit] ?? unit
+}
+
+/**
+ * The words Intl knows for a volume unit. The litre keeps its `l`, which Intl writes as "L" in
+ * some locales; a UK gallon is not among the units Intl takes, so the catalogue names it.
+ *
+ * @type {Record<string, string>}
+ */
+const INTL_VOLUMES = { us_gal: 'gallon' }
+
+/**
+ * The decimals a pump states: hundredths of a litre, thousandths of a gallon.
+ *
+ * @type {Record<string, number>}
+ */
+const VOLUME_DIGITS = { l: 2, us_gal: 3, uk_gal: 3 }
+
+/**
+ * A volume unit alone, as a label names it.
+ *
+ * @param {string} unit - the vehicle's `volume_unit`
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `l`, `gal`, or `US gal` in British English
+ */
+export function volumeWord(unit, locale = getCanonicalLocale()) {
+	if (unit === 'uk_gal') {
+		return t('nextfleet', 'UK gal')
+	}
+
+	return INTL_VOLUMES[unit] === undefined
+		? unit
+		: new Intl.NumberFormat(locale, { style: 'unit', unit: INTL_VOLUMES[unit] }).formatToParts(1).find((part) => part.type === 'unit')?.value ?? unit
+}
+
+/**
+ * A volume unit in words, as a choice between them names it.
+ *
+ * @param {string} unit - `l`, `us_gal` or `uk_gal`
+ * @return {string} the word, or the unit where there is none
+ */
+export function volumeUnitWord(unit) {
+	/** @type {Record<string, string>} */
+	const words = {
+		l: t('nextfleet', 'Litres'),
+		us_gal: t('nextfleet', 'US gallons'),
+		uk_gal: t('nextfleet', 'UK gallons'),
+	}
+
+	return words[unit] ?? unit
+}
+
+/**
+ * The words Intl knows for a gas unit. A cubic metre is not among the units Intl takes, and `m³`
+ * is the symbol every language writes; the catalogue names a gasoline gallon equivalent.
+ *
+ * @type {Record<string, string>}
+ */
+const INTL_GASES = { kg: 'kilogram' }
+
+/**
+ * The decimals a CNG pump states: hundredths of a kilogram or a cubic metre, thousandths of a GGE
+ * as of a gallon.
+ *
+ * @type {Record<string, number>}
+ */
+const GAS_DIGITS = { kg: 2, m3: 2, gge: 3 }
+
+/**
+ * A gas unit alone, as a label names it.
+ *
+ * @param {string} unit - the vehicle's `gas_unit`
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `kg`, `m³` or `GGE`
+ */
+export function gasWord(unit, locale = getCanonicalLocale()) {
+	if (unit === 'm3') {
+		return 'm³'
+	}
+	if (unit === 'gge') {
+		return t('nextfleet', 'GGE')
+	}
+
+	return INTL_GASES[unit] === undefined
+		? unit
+		: new Intl.NumberFormat(locale, { style: 'unit', unit: INTL_GASES[unit] }).formatToParts(1).find((part) => part.type === 'unit')?.value ?? unit
+}
+
+/**
+ * A gas unit in words, as a choice between them names it.
+ *
+ * @param {string} unit - `kg`, `m3` or `gge`
+ * @return {string} the word, or the unit where there is none
+ */
+export function gasUnitWord(unit) {
+	/** @type {Record<string, string>} */
+	const words = {
+		kg: t('nextfleet', 'Kilograms'),
+		m3: t('nextfleet', 'Cubic metres'),
+		gge: t('nextfleet', 'Gasoline gallon equivalents'),
+	}
+
+	return words[unit] ?? unit
+}
+
+/**
+ * The units a vehicle fills in. A vehicle read before it named one counts litres and kilograms, as
+ * the server defaults them.
+ *
+ * @typedef {{volume_unit?: string, gas_unit?: string}} FillUnits
+ */
+
+/**
+ * The label of a fill-up's price field: per one of what its amount counts.
+ *
+ * @param {string} energy - the energy filled
+ * @param {FillUnits} units - the vehicle's units
+ * @return {string} e.g. "Price per US gallon"
+ */
+export function unitPriceWord(energy, units) {
+	/** @type {Record<string, string>} */
+	const words = {
+		kWh: t('nextfleet', 'Price per kWh'),
+		us_gal: t('nextfleet', 'Price per US gallon'),
+		uk_gal: t('nextfleet', 'Price per UK gallon'),
+		kg: t('nextfleet', 'Price per kilogram'),
+		m3: t('nextfleet', 'Price per cubic metre'),
+		gge: t('nextfleet', 'Price per GGE'),
+	}
+
+	return words[amountUnit(energy, units)] ?? t('nextfleet', 'Price per litre')
+}
+
+/**
+ * The unit a fill-up's amount counts thousandths of (docs/architecture.md#data-model): a
+ * kilowatt-hour for electricity, the vehicle's gas unit for CNG, else its volume unit.
+ *
+ * @param {string} energy - the energy filled
+ * @param {FillUnits} units - the vehicle's units
+ * @return {string} `kWh`, a gas unit or a volume unit
+ */
+export function amountUnit(energy, units) {
+	if (energy === 'electric') {
+		return 'kWh'
+	}
+
+	return energy === 'cng' ? units.gas_unit ?? 'kg' : units.volume_unit ?? 'l'
+}
+
+/**
+ * The unit of amountUnit() alone, as a label names it.
+ *
+ * @param {string} energy - the energy filled
+ * @param {FillUnits} units - the vehicle's units
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `kWh`, `kg` or `gal`
+ */
+export function amountWord(energy, units, locale = getCanonicalLocale()) {
+	const unit = amountUnit(energy, units)
+	if (unit === 'kWh') {
+		return unit
+	}
+
+	return energy === 'cng' ? gasWord(unit, locale) : volumeWord(unit, locale)
+}
+
+/**
+ * A fill-up's amount as the timeline states it: thousandths of its amountUnit().
+ *
+ * @param {number} amount - the stored integer
+ * @param {string} energy - the energy it is an amount of
+ * @param {FillUnits} units - the vehicle's units
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} the amount with its unit
+ */
+export function formatEnergyAmount(amount, energy, units, locale = getCanonicalLocale()) {
+	const unit = amountUnit(energy, units)
+	const intl = energy === 'cng' ? INTL_GASES[unit] : INTL_VOLUMES[unit]
+	const digits = (energy === 'cng' ? GAS_DIGITS[unit] : VOLUME_DIGITS[unit]) ?? 2
+	if (intl !== undefined) {
+		return new Intl.NumberFormat(locale, { style: 'unit', unit: intl, maximumFractionDigits: digits }).format(amount / 1000)
+	}
+	const number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(amount / 1000)
+
+	return `${number} ${amountWord(energy, units, locale)}`
+}
+
+/**
+ * A consumption unit in words, as a choice between them names it.
+ *
+ * @param {string} unit - `l_100km`, `km_l`, `mpg_us` or `mpg_uk`
+ * @return {string} the word, or the unit where there is none
+ */
+export function consumptionUnitWord(unit) {
+	/** @type {Record<string, string>} */
+	const words = {
+		l_100km: t('nextfleet', 'Litres per 100 km'),
+		km_l: t('nextfleet', 'Kilometres per litre'),
+		mpg_us: t('nextfleet', 'Miles per US gallon'),
+		mpg_uk: t('nextfleet', 'Miles per UK gallon'),
+	}
+
+	return words[unit] ?? unit
+}
+
+/**
+ * A segment's consumption as the server worked it out (ConsumptionService): in the vehicle's
+ * consumption unit, or where `unit` is null, the amount's unit per 100 of the counter unit or per
+ * hour (docs/ui.md). One decimal is as precise as a pump and an odometer are. The litre keeps its
+ * `l` and the imperial mpg is the catalogue's, as volumeWord() has them.
+ *
+ * @param {{value: number, per: string, unit?: string|null}} consumption - the figure
+ * @param {string} energy - what the amount was of
+ * @param {FillUnits} units - the vehicle's units
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} e.g. `6,1 l/100 km`, `30.0 mpg`, `4,1 kg/100 km` or `4,5 l/h`
+ */
+export function formatConsumption(consumption, energy, units, locale = getCanonicalLocale()) {
+	const digits = { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+	const number = new Intl.NumberFormat(locale, digits).format(consumption.value)
+	switch (consumption.unit) {
+	case 'l_100km':
+		return `${number} l/${hundredOf('km', locale)}`
+	case 'km_l':
+		return `${number} ${unitWord('km', locale)}/l`
+	case 'mpg_us':
+		return new Intl.NumberFormat(locale, { ...digits, style: 'unit', unit: 'mile-per-gallon' }).format(consumption.value)
+	case 'mpg_uk':
+		return `${number} ${t('nextfleet', 'UK mpg')}`
+	}
+	return `${number} ${amountWord(energy, units, locale)}/${consumption.per === 'h' ? 'h' : hundredOf(consumption.per, locale)}`
 }
 
 /**
@@ -358,20 +652,40 @@ export function formatConsumption(consumption, energy, locale = getCanonicalLoca
  * what the charger delivered, not what the battery kept, so it says so rather than pass for the
  * segment figure (docs/architecture.md#numbers-consumption-cost-emissions).
  *
- * @param {{value: number, per: string}} rolling - kWh per 100 km, or per hour
+ * @param {{value: number, per: string}} rolling - kWh per 100 of `per`, or per hour
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {{figure: string, note: string}} e.g. `≈ 19,0 kWh/100 km` and the line under it
  */
 export function formatWallSide(rolling, locale = getCanonicalLocale()) {
 	return {
-		figure: `≈ ${formatConsumption(rolling, 'electric', locale)}`,
+		figure: `≈ ${formatConsumption(rolling, 'electric', {}, locale)}`,
 		note: t('nextfleet', 'Approximate: counted at the charger, so charging losses are included'),
 	}
 }
 
 /**
- * Gross cents as the reader's locale writes money. A vehicle without a currency still saves its
- * costs, so a row still states one: as a bare amount.
+ * How many decimals a currency is written with: none for the yen, three for the Kuwaiti dinar. The
+ * column keeps hundredths whatever this says (docs/architecture.md#data-model).
+ *
+ * @param {string|null|undefined} currency - the vehicle's code, as typed
+ * @return {number} the currency's decimals; two where there is no currency or Intl does not know it
+ */
+export function moneyDigits(currency) {
+	// A code stored before the server checked it, or one being typed, may carry spaces.
+	const code = (currency ?? '').trim()
+	try {
+		return code
+			? new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits ?? 2
+			: 2
+	} catch {
+		// The column is free text, and Intl refuses a code it does not know.
+		return 2
+	}
+}
+
+/**
+ * Gross cents as the reader's locale writes money, with the currency's own decimals. A vehicle
+ * without a currency still saves its costs, so a row still states one: as a bare amount.
  *
  * @param {number} cents - the column's integer
  * @param {string|null|undefined} currency - the vehicle's code, as typed
@@ -379,7 +693,8 @@ export function formatWallSide(rolling, locale = getCanonicalLocale()) {
  * @return {string} the amount, with its currency where there is one
  */
 export function formatMoney(cents, currency, locale = getCanonicalLocale()) {
-	const plain = { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+	const digits = moneyDigits(currency)
+	const plain = { minimumFractionDigits: digits, maximumFractionDigits: digits }
 	if (currency) {
 		try {
 			return new Intl.NumberFormat(locale, { ...plain, style: 'currency', currency }).format(cents / 100)
@@ -394,7 +709,7 @@ export function formatMoney(cents, currency, locale = getCanonicalLocale()) {
 
 /**
  * A vehicle's counter as the overview shows it. The unit is the vehicle's own `odo_unit`, so a
- * generator counted in hours never borrows a car's kilometres (docs/ui.md).
+ * generator counted in hours never borrows a car's kilometres, nor a car in miles (docs/ui.md).
  *
  * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
@@ -405,7 +720,7 @@ export function formatOdometer(vehicle, locale = getCanonicalLocale()) {
 		return ''
 	}
 
-	return `${formatCount(vehicle.odo_value, locale)} ${vehicle.odo_unit}`
+	return formatCounter(vehicle.odo_value, vehicle.odo_unit ?? '', locale)
 }
 
 /**
@@ -443,7 +758,7 @@ export function parseWhole(input) {
 
 /**
  * A decimal as somebody typed it, as the integer its column holds (docs/architecture.md#data-model):
- * litres as millilitres, euros as cents. A comma and a point are both the decimal mark
+ * a volume as thousandths, euros as cents. A comma and a point are both the decimal mark
  * (docs/ui.md#languages). A point also groups thousands, as a German receipt prints them, where it
  * cannot be the mark: before a comma, more than once, or with three digits after it in a field
  * that keeps two. A comma never groups: `1,799` is a German price per litre, and reading it as
@@ -465,6 +780,72 @@ export function parseDecimal(input, places) {
 	}
 
 	return Number(parts[1] + (parts[2] ?? '').padEnd(places, '0'))
+}
+
+/**
+ * An amount of money as somebody typed it, as the hundredths its column holds, read with the
+ * currency's own decimals (moneyDigits()): `5000` yen, never a fraction of one, and `1.234` dinars,
+ * where a field that kept two would read a thousands separator. A third decimal rounds half up,
+ * since the column keeps two; the sheet shows the amount that is saved (docs/ui.md).
+ *
+ * Without decimals a comma before three digits can only group, so `5,000` yen reads as Intl writes
+ * it. A field that still says the stored amount saves it unchanged, even a fraction of a yen that
+ * came from a file: rounding it away would change a value nobody touched.
+ *
+ * @param {string} input - what the field holds
+ * @param {string|null|undefined} currency - the vehicle's code, as typed
+ * @param {number|null} [stored] - the hundredths the field opened with, if any
+ * @return {number|null} the hundredths, or null when the field says nothing usable
+ */
+export function parseMoney(input, currency, stored = null) {
+	const digits = moneyDigits(currency)
+	if (digits < 2 && stored !== null && parseDecimal(input, 2) === stored) {
+		return stored
+	}
+	const text = String(input).trim()
+	const typed = digits === 0 && /^[1-9]\d{0,2}(?:,\d{3})+$/.test(text)
+		? Number(text.replaceAll(',', ''))
+		: parseDecimal(text, digits)
+	if (typed === null) {
+		return null
+	}
+	if (digits <= 2) {
+		return typed * 10 ** (2 - digits)
+	}
+
+	const step = 10 ** (digits - 2)
+
+	return Math.floor((typed + step / 2) / step)
+}
+
+/**
+ * The words under a money field in a currency with more decimals than the column keeps: the amount
+ * parseMoney() saves, before the person saves it.
+ *
+ * @param {string} input - what the field holds
+ * @param {string|null|undefined} currency - the vehicle's code, as typed
+ * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
+ * @return {string} the saved amount, or nothing where the field saves what it shows
+ */
+export function moneySaved(input, currency, locale = getCanonicalLocale()) {
+	const cents = moneyDigits(currency) > 2 ? parseMoney(input, currency) : null
+
+	return cents === null ? '' : t('nextfleet', 'Saved as {amount}', { amount: formatMoney(cents, currency, locale) })
+}
+
+/**
+ * What a money field says when parseMoney() could not read it: a decimal in a currency without any
+ * is named as such, since the same text reads in a currency with cents.
+ *
+ * @param {string} input - what the field holds
+ * @param {string|null|undefined} currency - the vehicle's code, as typed
+ * @param {string} complaint - the field's words for a value that is not a number
+ * @return {string} what to say
+ */
+export function moneyComplaint(input, currency, complaint) {
+	return moneyDigits(currency) === 0 && parseDecimal(input, 2) !== null
+		? t('nextfleet', 'Type a whole amount: {currency} has no decimals.', { currency: String(currency).trim().toUpperCase() })
+		: decimalComplaint(input, complaint)
 }
 
 /**

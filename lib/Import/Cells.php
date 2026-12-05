@@ -17,7 +17,7 @@ use OCA\NextFleet\Service\Field;
  */
 final class Cells {
 	/** The entry services' bound per dimension (Field), so the preview refuses what the write would. */
-	private const BOUNDS = ['distance' => Field::COUNTER, 'volume' => Field::AMOUNT, 'energy' => Field::AMOUNT, 'money' => Field::MONEY];
+	private const BOUNDS = ['distance' => Field::COUNTER, 'volume' => Field::AMOUNT, 'gas' => Field::AMOUNT, 'energy' => Field::AMOUNT, 'money' => Field::MONEY];
 
 	/**
 	 * @param list<string> $row as CsvReader yields it; a short row lacks its last cells
@@ -26,6 +26,7 @@ final class Cells {
 	 * @param array<string, ?string> $marks value => the decimal mark its column shows
 	 * @param string $order of slash dates, `dmy` or `mdy`
 	 * @param ?string $currency the vehicle's, from Answers::currency(); null when it states none
+	 * @param array<string, string> $units the vehicle's, from Answers::vehicleUnits()
 	 */
 	public function __construct(
 		private array $row,
@@ -34,6 +35,7 @@ final class Cells {
 		private string $order,
 		private \DateTimeZone $zone,
 		private ?string $currency,
+		private array $units,
 	) {
 	}
 
@@ -165,9 +167,10 @@ final class Cells {
 	}
 
 	/**
-	 * A count in its canonical unit, as the entry services take it: never negative.
+	 * A count in the vehicle's unit, as the entry services take it: never negative.
 	 *
-	 * @param string $dimension a key of Values::UNITS
+	 * @param string $dimension a kind of Units, `energy` or `money` (Values::stored())
+	 * @param string $unit the one the file counts in
 	 */
 	public function count(string $value, string $dimension, string $unit): ?int {
 		return $this->blaming($value, fn (string $cell): ?int => $this->counted($value, $cell, $dimension, $unit));
@@ -239,7 +242,7 @@ final class Cells {
 		if ($decimal === null) {
 			return null;
 		}
-		$count = Values::canonical($decimal, $dimension, $unit);
+		$count = Values::stored($decimal, $dimension, $unit, $this->units[$dimension] ?? null);
 		if ($count < 0) {
 			throw new UnreadableCellException('negative');
 		}

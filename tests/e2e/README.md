@@ -9,8 +9,12 @@ stack has to be up and `js/` built. See [development](../../docs/development.md#
 for the two commands and for what to run where Chromium's system libraries are missing.
 
 `accounts.js` makes the run's own account, which every spec signs in as
-([development](../../docs/development.md#testing)). `demo-fleet.spec.js` reads the fleet
-`occ nextfleet:seed admin` writes, so seed both instances first. The other specs make their own
+([development](../../docs/development.md#testing)). `demo-fleet.spec.js` and `units.spec.js` read
+the fleet `occ nextfleet:seed admin --grant-to anna --grant-to ben` writes, so seed both instances
+first: without a driver the vehicles in their own units have no handover to show. `units.spec.js`
+also makes a `unitse2e-` account per test, with the locale `en_US`; its sheet left open across a
+unit change is a `UNITS-OPEN-` vehicle of the run account's, driven by a `unitse2e-` account it
+deletes afterwards. The other specs make their own
 vehicles under a plate prefix each of them owns — `E2E-` for `m1-slice.spec.js`, `M2-E2E-` for
 `m2-slice.spec.js`, and so on, `ROLES-` for `roles.spec.js`, which signs in as each role on a
 vehicle — and delete what they find under it before they start. The prefixes are disjoint on
@@ -21,3 +25,4 @@ nothing: its owner is an account it makes each run, so no earlier run's vehicle 
 `app.js` holds what more than one file needs: signing in, the app's API from inside the page, and
 the few locators every file reaches for. `server.js` and `job.php` run the reminder job at a moved
 clock inside the container ([development](../../docs/development.md#local-dev-environment)).
+`age.php` backdates a vehicle, so it counts as one from before vehicles named their units.

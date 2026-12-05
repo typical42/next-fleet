@@ -22,6 +22,7 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Import\CsvReader;
 use OCA\NextFleet\Import\Duplicates;
 use OCA\NextFleet\Import\IImporter;
@@ -185,11 +186,13 @@ class ImportService {
 		try {
 			[$answer, $imported] = $this->after->run(function () use ($userId, $vehicle, $proposals, $includeDuplicates, $request): array {
 				$this->vehicles->hold((int)$vehicle->getId());
-				// A twin sent while this one ran has waited here for its commit.
+				// A twin sent while this one ran has waited here for its commit. Its import landed,
+				// so no unit change since refuses it.
 				$remembered = $this->remembered($vehicle, $request);
 				if ($remembered !== null) {
 					return [$remembered, false];
 				}
+				$this->refuseMovedUnits($vehicle);
 				$since = $this->time->getTime();
 				$all = $this->marked($vehicle, $proposals->all);
 				$created = $this->odometer->batch($vehicle, fn (): array => array_map(
@@ -222,6 +225,21 @@ class ImportService {
 		}
 
 		return $answer;
+	}
+
+	/**
+	 * The proposals were converted into the units the vehicle had when it was read. A unit change
+	 * that committed since gives each number the meaning of another unit, so nothing is written.
+	 *
+	 * @throws UnitsChangedException
+	 * @throws \OCP\DB\Exception
+	 */
+	private function refuseMovedUnits(Vehicle $read): void {
+		/** @var Vehicle $held */
+		$held = $this->vehicles->findAnyByUuid($read->getUuid());
+		if ([$held->getOdoUnit(), $held->getVolumeUnit(), $held->getGasUnit()] !== [$read->getOdoUnit(), $read->getVolumeUnit(), $read->getGasUnit()]) {
+			throw new UnitsChangedException('The units of the vehicle changed while the file was read');
+		}
 	}
 
 	/**
@@ -418,6 +436,11 @@ class ImportService {
 			'tz' => $fields['tz'] ?? null,
 			'currency' => $vehicle->getCurrency(),
 			'energies' => $vehicle->getEnergyTypes() ?? [],
+			'vehicle_units' => [
+				Units::DISTANCE => $vehicle->getOdoUnit(),
+				Units::VOLUME => $vehicle->getVolumeUnit(),
+				Units::GAS => $vehicle->getGasUnit(),
+			],
 		];
 		$stream = $this->files->open($file);
 		try {

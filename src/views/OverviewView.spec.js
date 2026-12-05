@@ -208,6 +208,14 @@ describe('the overview', () => {
 		expect(listed[1].text()).toContain('Tyre swap')
 	})
 
+	it('states the counter of a vehicle in miles in miles', async () => {
+		const wrapper = rows([{ ...VEHICLE, odo_value: 92013, odo_unit: 'mi' }])
+		await flushPromises()
+
+		expect(wrapper.find('.overview__list li').text()).toContain('92,013 mi')
+		expect(wrapper.find('.overview__list li').text()).not.toContain('km')
+	})
+
 	/**
 	 * Granted vehicles sort among the reader's own; the server sets `owned_by`, not the browser.
 	 */

@@ -8,7 +8,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ChangedError, deleteEntry, deleteVehicle, detachDocument, getVehicle, restoreDocument, restoreEntry, restoreVehicle, runImport, undoImport, updateEntry } from '../services/api.js'
+import { ChangedError, changeUnits, deleteEntry, deleteVehicle, detachDocument, getVehicle, restoreDocument, restoreEntry, restoreVehicle, RefusedError, runImport, undoImport, undoUnits, UnitsChangedError, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import UndoToast from './UndoToast.vue'
 
@@ -16,6 +16,7 @@ import UndoToast from './UndoToast.vue'
 // is the token the store holds, so the wiring through it is part of what is under test.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
+	changeUnits: vi.fn(),
 	deleteEntry: vi.fn(),
 	deleteVehicle: vi.fn(),
 	detachDocument: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('../services/api.js', async (original) => ({
 	restoreVehicle: vi.fn(),
 	runImport: vi.fn(),
 	undoImport: vi.fn(),
+	undoUnits: vi.fn(),
 	updateEntry: vi.fn(),
 }))
 
@@ -105,6 +107,19 @@ describe('the toast after a save', () => {
 
 		expect(wrapper.text()).toContain('The change could not be undone: Changed since you read it')
 		expect(button(wrapper, 'Undo')).toBeUndefined()
+	})
+
+	/** The edit was read in units the vehicle no longer has (docs/api.md#units-the-sheet-showed). */
+	it('says in words that the units changed since the edit', async () => {
+		vi.mocked(updateEntry).mockRejectedValue(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		const store = useVehiclesStore()
+		store.wrote('v-1', 'trip', { uuid: 't-1', updated_at: 1700000300 }, { distance: 40, units: { odo_unit: 'km' } })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('The change could not be undone: the units of this vehicle changed since.')
 	})
 
 	/**
@@ -447,5 +462,43 @@ describe('the undo toast', () => {
 
 		expect(wrapper.find('.toast').exists()).toBe(false)
 		expect(restoreVehicle).not.toHaveBeenCalled()
+	})
+
+	it('says the units were changed and changes them back', async () => {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'mi', updated_at: 1700000900 })
+		vi.mocked(undoUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'km', updated_at: 1700000901 })
+		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		expect(wrapper.text()).toContain('The units of B-XY 123 were changed.')
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(undoUnits).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 1700000900 }))
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	/** A value in a unit changed since ends the undo, and the toast names which (docs/api.md#the-unit-change). */
+	it.each([
+		['entry', 'The unit change can no longer be undone: a new entry holds a value in the new units. Change the units again instead.'],
+		['edit', 'The unit change can no longer be undone: a value in the new units was changed after it. Change the units again instead.'],
+		['vehicle', 'The unit change can no longer be undone: the units or the tank size of the vehicle were changed after it. Change the units again instead.'],
+		[null, 'The unit change can no longer be undone. Change the units again instead.'],
+	])('says what ended the undo of a unit change: %s', async (ended, message) => {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000900 })
+		vi.mocked(undoUnits).mockRejectedValue(new RefusedError('later', 'not_undoable', /** @type {'entry'|'edit'|'vehicle'|null} */ (ended)))
+		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain(message)
+		expect(button(wrapper, 'Undo')).toBeUndefined()
 	})
 })

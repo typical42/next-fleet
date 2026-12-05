@@ -42,11 +42,42 @@ Names stay under 27 characters, because Nextcloud adds `oc_`.
 
 ### Values
 
-- **Integers only:** cents, kilometres, millilitres, watt-hours.
+- **Integers only:** cents, whole counter units, thousandths of a volume, watt-hours.
   No floats.
+- **A measured value keeps its unit** ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
+  `odo_unit` names what the main counter counts: `km`, `mi` or `h`.
+  Readings, trip distances and a reminder's counter points are in it, and no stored value is converted, except by [the unit change](#the-unit-change).
+  `volume_unit` names what a liquid is filled in: `l`, `us_gal` or `uk_gal`.
+  A liquid fill-up's `amount` and the vehicle's `tank_ml` count thousandths of it, and the fill-up's `unit_price` tenths of a cent per one.
+  `gas_unit` names what CNG is filled in: `kg`, `m3` or `gge`, the same way.
+  The tank does not measure CNG, so a CNG fill-up is never flagged as overfilled.
+  `consumption_unit` names how a liquid's consumption is shown: `l_100km`, `km_l`, `mpg_us` or `mpg_uk`.
+  It holds no value, so it never freezes.
+  Only a worked-out figure converts, through the one table of factors (`Units`, `src/utils/units.js`).
+- **Statistics and Partners show figures in the reader's units or each vehicle's** (`FigureUnits`; `units` in the query, `figure_units` the screen's stored choice).
+  The reader's are their Unit Defaults.
+  A trip's distance converts alone, half up to a whole unit (`Units::whole()`), as on the German papers, so a sum equals the sum of the rows shown.
+  A vehicle's rated distances convert per bucket, and its range is its buckets plus what no bucket counts, so the range still lies between its buckets.
+  A consumption is worked out again from the unconverted amount and distance; the rounded ones only go to the screen, with the unit the amount counts (`amount_unit`).
+  Hours have no factor and stay their own series, and cubic metres of gas stay cubic metres.
+- **A new vehicle takes its owner's defaults** (`UnitDefaults`): what the owner stored in the personal settings, else what the region of their Nextcloud locale gives.
+  The locale is read as Nextcloud reads it: forced, the user's, the instance's, then the user's language, but never Nextcloud's last resort `en_US`.
+  The region's counter, volume and consumption units come from `RegionUnits`, which `tools/cldr-units.mjs` writes from CLDR's unit preferences ([development](development.md#the-units-of-a-region)).
+  The gas unit is `kg` everywhere, because CLDR has none.
+  The currency is the Jurisdiction's, else the region's from ICU where PHP's `intl` is loaded, else none.
+  Nothing else needs `intl`, which Nextcloud only recommends: the locale is read with a pattern.
+  The Jurisdiction is the one registered under the region's code (`Jurisdictions::ofRegion()`), else `generic`.
+  A locale without a region names no country, except a language `Jurisdictions::LANGUAGES` lists: German counts as Germany.
+- **A unit freezes** with its first value, deleted ones included: 400 `unit_in_use` (`UnitRows`).
+  The counter unit freezes with the first value on the main counter: a Reading, a trip, a reminder's point or interval, a due a maintenance record kept, or a handover's counter.
+  A reminder or a handover may come before the first Reading.
+  The volume unit with the first liquid fill-up or a tank capacity, the gas unit with the first CNG fill-up.
+  Every vehicle answer carries `units_frozen` by the same rules, read for the whole list in a fixed number of queries (`UnitRows::frozen()`).
   `unit_price` counts tenths of a cent, because pumps price to a tenth.
 - **Money carries a `currency` and a `vat_rate`.**
   A report that mixes net and gross is useless.
+  The column keeps hundredths whatever the currency's decimals: the screen reads and writes yen without decimals and dinars with three, rounded half up to two ([ui](ui.md#the-entry-sheet-in-detail)).
+  The server refuses no amount for its currency.
 - **The currency freezes** once an amount is recorded in it, voided ones included.
   A new code would relabel every amount without converting one: 400 `currency_in_use`.
   A vehicle without a valid code can still take one, because naming a currency only labels the amounts.
@@ -55,7 +86,8 @@ Names stay under 27 characters, because Nextcloud adds `oc_`.
   A category the country charges no VAT on (`IRateProvider::vatFreeCategories()`) is prefilled with 0.
 - **No column is named after a unit it might not hold.**
   `odo`, not `km`, because a tractor counts hours.
-  `fleet_energy.amount` is millilitres or watt-hours, as `energy` says.
+  `fleet_energy.amount` is thousandths of a volume, thousandths of a gas unit or watt-hours, as `energy` says.
+  `tank_ml` is the one exception: API v1 has the name, and it counts thousandths of `volume_unit`.
 - **`engine` classifies, `energy_types` decides.**
   `engine` is for display and defaults.
   `energy_types` decides which entries and figures exist.
@@ -111,12 +143,56 @@ Names stay under 27 characters, because Nextcloud adds `oc_`.
   A creation starts at null.
   A field nobody stated is left out, because a diff that lists what did not change buries what did.
   Facts the change carried, such as `late` or `derived`, are keys beside these two.
-- The words: on a trip `created`, `edited`, `voided`, `restored`; on a vehicle `switched`, `edited`, `transferred`.
+- The words: on a trip `created`, `edited`, `voided`, `restored`; on a vehicle `switched`, `edited`, `transferred`, `units`; on any row a unit change converted, `converted`.
   A Reconciliation Trip is `created` with `derived: true`.
 - **An undo is a change too.**
   A trail that stopped at the void would say "voided" over a trip the export lists as driven.
 - An edit that changes nothing writes no row and moves no token.
 - It is written for a trip under [Logbook mode](#logbook-mode), and for each mode flip and each change of a vehicle's plate, jurisdiction, currency or type.
+  A [unit change](#the-unit-change) writes one for the vehicle and one for each row it converts.
+
+### The unit change
+
+A frozen unit changes only through `UnitChange`, by the owner or `occ nextfleet:units` ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
+The app cannot know what a number typed before meant, so the owner says it, unit by unit:
+
+- **A relabel** says the numbers already are in the new unit.
+  Only the vehicle's column changes; no row and no token moves.
+- **A conversion** changes each value once, through `Units::whole()`, half up to the whole unit or thousandth it is stored in.
+  Counter: every Reading of the main chain, a trip's counters and distance, an entry's counter, a maintenance record's, a reminder's point and interval, a handover's counters.
+  Volume or gas: a fill-up's `amount` and `unit_price`, and for the volume the tank.
+  A total in cents never changes.
+  Hours and cubic metres of gas have no factor and are only relabelled.
+- **A trip keeps fitting its counters.**
+  With both, its distance is the difference of the converted counters; otherwise it converts alone.
+  The preview lists each trip whose distance then no longer fits its Reading, since rule 6 counted that Reading off the one before.
+- **Deleted rows convert too**, because an undo of the delete brings them back.
+  They keep their token, so that undo still matches; a live row's token moves.
+- **One transaction under the vehicle's hold**, the vehicle's row first, so a sheet that read old units gets 412 before anything moves.
+  The main chain is settled afterwards: two Readings that differed may now read the same.
+  An import converts its rows before it holds the vehicle, so under the hold it reads the units again and gives up with a stale write if they moved.
+- **A form left open across a change is refused, not saved in the wrong unit.**
+  Each write of a counter, volume or gas value reads the vehicle's units again under the hold (`VehicleMapper::holdUnits()`), and works in those.
+  It compares them with the `units` its form showed (`ShownUnits`): 412 `units_changed` ([api](api.md#units-the-sheet-showed)).
+  A relabel moves no row token, and a conversion none of a row whose measured columns are empty, so the token alone would let such a form through.
+- **Nothing is stored beside the audit rows.**
+  The vehicle's row holds the units before and after, which columns converted, the highest id per table of the vehicle's rows, and a hash of every value in a unit on them.
+  Each converted row's holds its values before and after, the token it was left with, and the id of the vehicle's row.
+- **The undo reads them back**, until a value in a unit changes.
+  A new row that holds one, a hash that no longer matches, or a unit or tank edited since ends it: 400 `not_undoable`, with `ended` naming which.
+  Such a value written since is in the new unit, and the undo would give it the old one's meaning.
+  A write that changes none leaves it open: the sweep moving a reminder's state, a booking cancelled or seen, a trip's purpose, a delete.
+  The undo writes only the columns the change wrote, under each row's token as it is now.
+  The way back passes what a change passes: under Logbook mode it converts nothing.
+  A reminder's mail receipts follow its converted due both ways, so no mail goes twice.
+  Its app notice goes again in the new unit, because the notifier drops one whose due moved.
+  It writes rows of its own, the vehicle's naming the change it `undoes`.
+- **A written logbook is not converted.**
+  Under Logbook mode, or for a counter whose trips set off in a period the mode was on, a conversion is 400 `logbook_kept`.
+  A relabel is taken, and the [printed logbook](#the-fahrtenbuch-export) dates it in a line of its own.
+  A converted trip is no late change: a conversion never reaches a trip the logbook vouched for.
+- **The hint** asks the owner of a vehicle created before the vehicles named their units, whose units differ from the owner's defaults ([ui](ui.md)).
+  Step 14 stamped that moment once, as the app's `units_since`.
 
 ### Deleting and erasing
 
@@ -390,14 +466,15 @@ Six rules:
    A distance adds up its segments.
    A consumption segment over a reset gives no number, and a Gap is measured from the reset.
    An edit that changes the number asks again.
-4. **`value` is km or engine hours**, per vehicle.
+4. **`value` is in the vehicle's `odo_unit`**: kilometres, miles or engine hours.
    `second_unit = h` adds a second chain of engine hours with its own order, flags and cache (`second_value`).
    Trips, Gaps, Logbook mode and the Fahrtenbuch read the main chain only.
-   The main unit never changes once Readings exist: their numbers mean what the unit meant when they were read.
+   The main unit freezes with its first value ([Values](#values)): the numbers mean what the unit meant when they were read.
+   Only [the unit change](#the-unit-change) moves it, as a relabel or a conversion with an audit row per row.
 5. **An Entry writes its Readings at its own moment:** a trip one, at `ended_at`, on the main chain; a fill-up or maintenance record one per counter given.
    A trip's `start_odo` is a claim, not a Reading.
    Comparing it with the Reading the last trip left is gap detection.
-   A Reading no trip wrote accounts for no kilometre.
+   A Reading no trip wrote accounts for no distance.
    The Reading goes where its Entry goes: a void or an undo takes both, in one transaction.
    An edit restates the same Reading, and counts its number again only when the counter, the distance or the start changed.
    An Odometer Entry is its own Reading.
@@ -449,12 +526,17 @@ The first fill-up gives no number.
 - Each energy is its own chain.
   The distance is always the main counter's.
   `ConsumptionService` is the one place this is computed.
+- **A liquid's figure is in the vehicle's consumption unit**, worked out from the summed amount and distance in their own units (`Units::consumption()`).
+  `unit` names it.
+  Electricity stays kWh per 100 of the counter unit, and a figure per hour stays the amount's unit per hour; their `unit` is null.
+  A form of distance per volume has no figure for a segment that burnt nothing.
+  Its amount and distance still count in the period's sum, so the form never moves a period's figure.
 - A vehicle that also counts engine hours gets a figure per hour on the second counter.
   Both figures can rest on different segments.
 - `measured` names the energies that ever closed a segment, so the header can say what a figure needs instead of staying silent.
 - **Electric gets a second figure, not a broken first one.**
   Nobody charges to a "full tank".
-  Beside the segment rule, a wall-side kWh/100 km over all charges in the period is shown as approximate, charging losses included.
+  Beside the segment rule, a wall-side kWh per 100 of the counter unit over all charges in the period is shown as approximate, charging losses included.
   Two honest numbers beat one that is wrong on most rows.
 - **Hybrids show both figures side by side.**
   A blended number means nothing.
@@ -465,7 +547,7 @@ Resets split it into segments that add up.
 A segment that ran backwards hides an unanswered question, so the period has no distance.
 `ConsumptionService::distance()` reads the ends and the resets with indexed lookups, never the whole chain; the Statistics screen is the exception below.
 
-**Cost per 100 km** is energy plus maintenance plus expenses, divided by the distance, times 100, shown beside the energy-only cost (`CostService`).
+**Cost per 100 of the counter unit** (100 km or 100 mi) is energy plus maintenance plus expenses, divided by the distance, times 100, shown beside the energy-only cost (`CostService`).
 
 - A fill-up without a price makes the figure incomplete.
 - Without a distance, the cost is the period's total.
@@ -497,13 +579,16 @@ A segment that ran backwards hides an unanswered question, so the period has no 
 An empty field hides it.
 Neither price has a VAT rate, so both count as entered.
 
-**Nothing is summed across currencies or units.**
+**Nothing is summed across currencies.**
 No exchange rates, ever.
-The labels come from the vehicle: `€/100 km`, `€/h`.
+Distances of different units are summed only once converted to the reader's ([Values](#values)); else each unit is its own series.
+The labels come from the vehicle: `€/100 km`, `$/100 mi`, `€/h`.
 
 **CO₂** is the amount times a versioned factor on the fill-up's day (`IRateProvider::emissionFactorAt()`).
+A fuel factor counts grams per litre, or per kilogram for CNG, so a liquid in gallons is worked out in litres first and CNG in GGE in kilograms.
 Electricity uses the person's own grid factor, or the country's newest average with its year, because a grid average is published years late.
-CNG has no factor: it is entered in litres at no stated pressure.
+`de` gives CNG 2620 g/kg, an estimate from the UBA publication it cites for every fuel: that source states no factor per kilogram, so the figure is the carbon share of the gas make-up it measured, weighted by its national split of H-gas and L-gas.
+CNG in cubic metres has no CO₂: a volume of gas has no mass without its pressure.
 Under `generic` there are no factors, so the figure is unavailable, not zero.
 It is always labelled an estimate.
 
@@ -529,7 +614,7 @@ An edit rewrites the trip in place and writes an audit row with the diff.
   A trip's `start_odo` is measured against the newest Reading a trip wrote before its start ([rule 5](#odometer-rules)).
   A higher claim leaves the difference unaccounted.
   A Reading without a journey, such as a fill-up, proves the counter moved, not who drove.
-  So it accounts for no kilometre.
+  So it accounts for no distance.
   But a question between the two (a flagged Reading, one above the claim) opens no Gap until it is answered.
 - **A Gap is closed by one confirmation, one Gap at a time.**
   It creates one private trip marked `reconciled`, and its audit row says derived.
@@ -565,30 +650,43 @@ It is rate-limited and logged by ids ([security](security.md)).
 Its CSP allows inline style and nothing else.
 
 - **The core decides what is in it, the country how it reads.**
-  `LogbookExport` hands a `LogbookReport` to the country's `IReportRenderer`: the year's trips by local date, voided ones included, what each lacks, its late changes, and the mode periods with their plates.
+  `LogbookExport` hands a `LogbookReport` to the country's `IReportRenderer`: the year's trips by local date, voided ones included, what each lacks, its late changes, the mode periods with their plates, and the changes of the counter unit the page states.
   A country without a renderer answers 404, not an empty page that passes for a logbook.
 - **A late change is on its trip's line**, with what each field said before.
   Late is decided at export, against the export's rules, not by the flag the row stored.
 - **A link is no logbook field** ([ADR 0013](adr/0013-a-partner-is-a-record-the-trip-keeps-its-text.md)).
   The trail records `partner_uuid` and `cost_centre_uuid` like any column, but the line shows only the columns it prints (`Trip::LINKS`).
   A row that moved only a link, such as a merge's, is no late change.
+- **A unit change is a dated line of its own**, not a late change on each trip ([the unit change](#the-unit-change)).
+  The trips print in today's unit.
+  A page states each change made in its year, and each conversion that still stands and was made no earlier than one of its trips was entered, whatever year that is (`LogbookPeriods::onPage()`).
+  An undo and the change it took back do not stand: the numbers are as read again.
 - **A change that left no audit row** was made around the app.
   The line says *Geändert ohne Protokoll am*.
   Defence in depth, not a rule anything relies on.
 - **Outside the mode**, every trip is listed, but only trips that set off inside a period say what they lack.
   An auditor must not read "incomplete" on months no logbook was kept.
   Server instants print in the reader's time zone with the offset written beside them.
-- **Under `generic`** it is a plain listing in the reader's language, with no periods, missing fields or late changes.
+- **Under `generic`** it is a plain listing in the reader's language, with no periods, missing fields or late changes, and the dated unit changes.
 
 ### The mileage claim
 
 `GET /apps/nextfleet/vehicles/{uuid}/mileage/{year}` is served like the logbook.
 It takes `costs`, not `view`: it puts a money value on the trips.
-It exists where the country has rates and a renderer, for vehicles in kilometres.
+It exists where the country has rates and a renderer, for a vehicle on a distance counter.
 
 - **The core values, the country prints.**
-  Each business trip of the year is its kilometres times `IRateProvider::mileageRateAt()` for the vehicle type on that day, rounded half up once.
-  No rate or no kilometres: "not stated", left out of the total.
+  Each business trip of the year is its distance times `IRateProvider::mileageRateAt()` for the vehicle type on that day, rounded half up once.
+  No rate or no distance: "not stated", left out of the total.
+- **A distance in another unit than the rate's is converted trip by trip.**
+  `Units::whole()` turns each trip's distance into whole units of `IRateProvider::mileageUnit()`, half up, in integers.
+  `MileageClaim` carries both: `read`, as the counter read it, and `distance`, what was valued.
+  The lines add up to the sums printed.
+- **German papers for a counter in miles** keep the miles as read and show each trip's kilometres beside them, the same `Units::whole()` figure on the Fahrtenbuch and the claim.
+  A note under the table names the factor ([legal](legal.md#a-german-tax-audit-can-reject-the-logbook)).
+  The generic logbook prints the vehicle's unit and converts nothing.
+- **The claim states the unit changes the Fahrtenbuch would**, by the same rule for its own lines.
+  The German note calls numbers read only where no conversion that stands reached them, and dates each one that did.
 - **What the tax office would not accept is listed, not summed.**
   A trip with missing fields or a Reconciliation Trip keeps its amount out of the total, and the page says why.
 - **Commutes are not on it.**
@@ -603,13 +701,16 @@ A link like the logbook: no token, rate-limited, logged by ids, `view` access.
 
 - A row is in the year of its own offset (`LocalYear`).
   A voided trip is included, with `voided` 1.
-- The figures are the stored integers under the field's name, with `currency` beside money.
+- The figures are the stored integers under the field's name, with `currency` beside money and the vehicle's unit beside a measured value: `odo_unit` in each file with a counter.
   An instant is its local time plus its offset.
   So nothing depends on the reader's decimal separator.
 - The file is for a spreadsheet (`Csv`): UTF-8 with a BOM, comma, CRLF, and formula injection defused ([security](security.md#hostile-content)).
-- Each file ends in `cost_centre_code` and `cost_centre_name`, so a spreadsheet groups by either.
+- Each file has `cost_centre_code` and `cost_centre_name`, so a spreadsheet groups by either.
   They name the live record the row's answer names in `cost_centre_uuid`, archived ones too; else they are empty.
   The trip file's `partner` stays the text the logbook prints.
+- A column added after 1.0.0 goes at the end of its row, so a reader that finds a column by its place still finds it.
+  The fill-up file ends in `volume_unit` and `gas_unit`: the unit of `amount` and `unit_price` for a liquid and for CNG.
+  Each row carries both, whatever its energy; electricity counts watt-hours.
 
 `GET /apps/nextfleet/partners/{record}/csv?from=&to=` is one partner's trips across the owner's vehicles, the owner's alone.
 It is a link like the others, and has one line per live trip, with its vehicle, its text and its distance.
@@ -660,7 +761,7 @@ One rule set for the templates (HU/AU, oil change, brake fluid, tyre swap) and f
 **The state at an instant.**
 `ReminderEngine::evaluate()` is pure: a reminder, a day and the newest main Reading in, a state and a point out.
 Everything that shows or sends a state asks it, so a test moves the same clock as the job.
-A km reminder has no "day after", so it stays due and never turns overdue.
+A counter reminder has no "day after", so it stays due and never turns overdue.
 Dismissing a recurring reminder moves it on from the **planned** due, because nothing was done.
 
 **The estimate** (`ReminderEngine::estimate()`) uses the newest unflagged segment of the last 90 days.
@@ -669,7 +770,11 @@ The state never reads the estimate.
 
 **The sheet.**
 A template fills fields only at creation, so an edit can clear a recurrence.
-A date reminder refuses km fields and the other way round: the engine would never read them.
+A template writes its distances in km (`ReminderTemplate::UNIT`).
+A vehicle in another distance unit gets them converted and rounded half up to a hundred, because they are a starting point, not a measurement.
+Hours have no factor and take the figures as written.
+A reading in a notice, a mail or `occ` output carries the vehicle's unit; nothing on the way converts it.
+A date reminder refuses counter fields and the other way round: the engine would never read them.
 The owner and the managers write reminders.
 Drivers and viewers read them.
 
@@ -690,7 +795,7 @@ After a delete that changed nothing (`took_back` false), it keeps the link.
 It drops the link only in these cases:
 
 - Since the delete, a close or a dismissal changed the reminder, an edit moved a due the record kept, or something changed the record the close was handed up to.
-- A record from before, or a one-off's close made to recur by km since, lacks the counter the reminder now recurs by.
+- A record from before, or a one-off's close made to recur by the counter since, lacks the counter the reminder now recurs by.
 - The delete changed nothing, and the app did not yet store `took_back` when it was made.
 - The reminder is gone for good.
 
@@ -713,7 +818,7 @@ Taking someone off withdraws their notices after the commit.
 - The newest point goes to each recipient once per occurrence and due.
   The receipt is claimed first, and only a new receipt sends.
   So a missed day skips the points between, and a second run sends nothing.
-- A receipt keeps the due it was sent for, and counts only for the due on its point's own axis: the km for the km points, the date for the rest.
+- A receipt keeps the due it was sent for, and counts only for the due on its point's own axis: the counter for the counter points, the date for the rest.
   A take-back can return the reminder below an occurrence that rang, and a later close or skip can reach that occurrence again at another due.
   That due rings: the old receipt gives way.
   An undo closes at the due that rang, so it does not ring twice.
@@ -879,6 +984,11 @@ Importing takes `edit`, because it writes many entries at once.
   Money is in the vehicle's currency.
   A row in another is unreadable.
   A sign never stands for the euro by default.
+- **Into the vehicle's units.**
+  The user names the file's units, and each value converts once to the vehicle's (`Values::stored()`): in exact decimal digits through the unit table, rounded half up.
+  A file in the vehicle's own units keeps every number as written.
+  Hours and cubic metres of gas have no factor, so a row in another unit is unreadable (`unit`).
+  Spritmonitor states CNG in kilograms; for LubeLogger the user names the gas unit, and a client that names none gets kilograms.
 - **Duplicates** are live entries of the same kind on the same local day with the same counter, or the same amount.
 - **One transaction under the hold.**
   Each row goes through its entry service's `add()`.

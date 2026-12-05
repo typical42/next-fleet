@@ -19,8 +19,10 @@ use OCA\NextFleet\Service\BookingService;
 use OCA\NextFleet\Service\VehicleService;
 use OCA\NextFleet\Tests\Fixture\SchemaWrapper;
 use OCA\NextFleet\Tests\MigrationSteps;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\ISchemaWrapper;
 use OCP\DB\Types;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Migration\IOutput;
 use PHPUnit\Framework\TestCase;
@@ -173,7 +175,7 @@ class DesignDiagramsTest extends TestCase {
 		$db->method('getDatabaseProvider')->willReturn(IDBConnection::PLATFORM_MYSQL);
 
 		$schema = new SchemaWrapper(platform: new MariaDBPlatform());
-		foreach (MigrationSteps::inOrder($db, $this->createMock(ReminderRecipientMapper::class), $this->createMock(PartnerBackfill::class)) as $step) {
+		foreach (MigrationSteps::inOrder($db, $this->createMock(ReminderRecipientMapper::class), $this->createMock(PartnerBackfill::class), $this->createMock(IAppConfig::class), $this->createMock(ITimeFactory::class)) as $step) {
 			$step->changeSchema($this->createMock(IOutput::class), static fn (): ISchemaWrapper => $schema, []);
 		}
 

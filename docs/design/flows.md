@@ -592,6 +592,13 @@ sequenceDiagram
     critical AfterCommit::run
         Import->>db: VehicleMapper::hold(vehicle_id)
         Import->>Cache: the answer again, for a twin that waited
+        break the twin's import landed
+            Import-->>Controller: that answer
+        end
+        Import->>db: the vehicle again, refuseMovedUnits
+        break its units moved since the file was read
+            Import-->>Controller: UnitsChangedException → 412 units_changed
+        end
         Import->>db: each kind's findBetween, duplicates marked again
         Import->>Odometer: batch(vehicle, write)
         loop each row the preview counted as creates
@@ -611,6 +618,50 @@ sequenceDiagram
 An odometer row goes through `OdometerService::add()`.
 A refused row stops the whole import.
 `occ nextfleet:import` makes the same two calls.
+
+## A unit change
+
+The owner says, unit by unit, whether the numbers are relabelled or converted ([the unit change](../architecture.md#the-unit-change)).
+The preview runs the same steps and writes nothing.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Sheet as UnitSheet
+    participant Store as useVehiclesStore
+    participant Controller as UnitController
+    participant Change as UnitChange
+    participant Rows as MeasuredRows
+    participant Odometer as OdometerService
+    participant db as database
+    Owner->>Sheet: the new units, relabel or convert each, Preview
+    Sheet->>Controller: GET …/units/preview
+    Controller-->>Sheet: the last Reading, fill-up and tank before and after, values, unfit trips
+    Owner->>Sheet: Change units
+    Sheet->>Store: reunit(vehicle, asked)
+    Store->>Controller: POST …/units, updated_at
+    Controller->>Change: change(userId, uuid, updated_at, fields)
+    Note over Change: reach(userId, OWN, uuid), ask(): h and m3 relabel only
+    critical one transaction
+        Change->>db: VehicleMapper::hold(vehicle_id)
+        break a conversion under Logbook mode, or of a counter with trips from a mode period
+            Change-->>Controller: 400 logbook_kept
+        end
+        Change->>Rows: each converted row, deleted ones too
+        Change->>db: VehicleMapper::updateChecked, the units and the tank
+        break the vehicle moved since the sheet read it
+            Change-->>Controller: StaleUpdateException → 412
+        end
+        Change->>Rows: rewrite each row, checked against its token
+        Change->>Odometer: settleMain(vehicle)
+        Change->>db: an audit row for the vehicle, one for each converted row
+    end
+    Controller-->>Store: 200, the vehicle
+    Store-->>Owner: UndoToast offers Undo until a value in a unit changes
+```
+
+The undo, `POST …/units/undo`, reads the audit rows of the newest change and writes each value back in the same way, until a value in one of the vehicle's units changes ([the unit change](../architecture.md#the-unit-change) lists what ends it).
+`occ nextfleet:units` calls `changeOf()` and `undoOf()` with no access check.
 
 ## A personal data export
 

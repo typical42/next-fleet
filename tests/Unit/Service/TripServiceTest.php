@@ -22,6 +22,7 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
 use OCA\NextFleet\Jurisdiction\ILogbookRules;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
@@ -85,6 +86,8 @@ class TripServiceTest extends TestCase {
 	private ?int $cached = null;
 	/** Whether the vehicle the gate hands back is under Logbook Mode. */
 	private bool $logbookMode = false;
+	/** The counter unit a unit change committed before the hold, if one did. */
+	private ?string $heldOdoUnit = null;
 	/** The mode's flips on the vehicle's trail, oldest first. @var list<Audit> */
 	private array $flips = [];
 	/** Whether the vehicle's jurisdiction has a logbook ruleset at all. */
@@ -109,6 +112,7 @@ class TripServiceTest extends TestCase {
 		$this->nextReadingId = 1;
 		$this->cached = null;
 		$this->logbookMode = false;
+		$this->heldOdoUnit = null;
 		$this->flips = [];
 		$this->ruleset = true;
 		$this->now = self::ENTERED_AT;
@@ -263,6 +267,12 @@ class TripServiceTest extends TestCase {
 			});
 		$this->vehicles->method('hold')->willReturnCallback(function (): void {
 			$this->calls[] = 'hold';
+		});
+		$this->vehicles->method('holdUnits')->willReturnCallback(function (Vehicle $vehicle): void {
+			$this->calls[] = 'hold';
+			if ($this->heldOdoUnit !== null) {
+				$vehicle->setOdoUnit($this->heldOdoUnit);
+			}
 		});
 
 		// Who reaches which vehicle is VehicleAccessTest's; what this states is which operation a
@@ -720,7 +730,7 @@ class TripServiceTest extends TestCase {
 	public function testAnEndCounterEqualToTheStartIsAStandingTrip(): void {
 		$trip = $this->service()->record(self::OWNER, self::VEHICLE, ['start_odo' => 120450] + $this->drove(1750000000, 120450));
 
-		$this->assertSame(0, $trip->kilometres());
+		$this->assertSame(0, $trip->travelled());
 	}
 
 	/**
@@ -1181,6 +1191,40 @@ class TripServiceTest extends TestCase {
 	 * a second trip row. The token moves, so the client holds the one the next write is checked
 	 * against.
 	 */
+	/**
+	 * A trip's counters are compared in the units its sheet showed with the vehicle's as read under
+	 * the hold: 120 450 km is no 120 450 mi (docs/api.md#units-the-sheet-showed).
+	 */
+	public function testATripTypedInUnitsTheVehicleNoLongerHasIsRefused(): void {
+		$service = $this->service();
+		$trip = $service->record(self::OWNER, self::VEHICLE, $this->drove(1750000000, 120450) + ['units' => ['odo_unit' => 'km']]);
+		$this->heldOdoUnit = 'mi';
+		$before = $this->calls;
+
+		foreach ([
+			'a new trip' => fn () => $service->record(self::OWNER, self::VEHICLE, $this->drove(1750090000, 120600) + ['units' => ['odo_unit' => 'km']]),
+			'an edit' => fn () => $service->update(self::OWNER, self::VEHICLE, $trip->getUuid(), $trip->getUpdatedAt(), $this->drove(1750000000, 120460) + ['units' => ['odo_unit' => 'km']]),
+		] as $write => $call) {
+			try {
+				$call();
+				$this->fail($write . ' was written in km on a vehicle in mi');
+			} catch (UnitsChangedException) {
+			}
+		}
+
+		$this->assertCount(1, $this->trips);
+		$this->assertSame(120450, $this->trips[0]->getEndOdo());
+		$this->assertSame([], array_intersect(['trip', 'edit', 'audit', 'reading'], array_slice($this->calls, count($before))), 'nothing written');
+	}
+
+	public function testATripTypedInTheUnitsTheVehicleHasUnderTheHoldIsWritten(): void {
+		$this->heldOdoUnit = 'mi';
+
+		$trip = $this->service()->record(self::OWNER, self::VEHICLE, $this->drove(1750000000, 120450) + ['units' => ['odo_unit' => 'mi']]);
+
+		$this->assertSame(120450, $trip->getEndOdo());
+	}
+
 	public function testAnEditRewritesTheTripInPlace(): void {
 		$service = $this->service();
 		$trip = $service->record(self::OWNER, self::VEHICLE, $this->drove(1750000000, 120450));

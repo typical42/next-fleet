@@ -5,7 +5,8 @@
 
 /**
  * Which capacity each energy implies. The Energy Types, not the Engine, decide it (CONTEXT.md): a
- * plug-in hybrid has a tank and a battery, a trailer has neither.
+ * plug-in hybrid has a tank and a battery, a trailer has neither. CNG implies none: the tank holds
+ * liquids only, and a gas cylinder's size is not asked.
  *
  * @type {Record<string, string>}
  */
@@ -13,7 +14,6 @@ const CAPACITY = {
 	petrol: 'tank_ml',
 	diesel: 'tank_ml',
 	lpg: 'tank_ml',
-	cng: 'tank_ml',
 	electric: 'battery_wh',
 }
 
@@ -29,7 +29,7 @@ const ORDER = ['vin', 'first_reg', 'tank_ml', 'battery_wh', 'currency']
  * @return {string[]} the columns still unanswered, as the API spells them
  */
 export function missingFrom(vehicle) {
-	const asked = ['vin', 'first_reg', 'currency', ...(vehicle.energy_types ?? []).map((one) => CAPACITY[one])]
+	const asked = ['vin', 'first_reg', 'currency', ...(vehicle.energy_types ?? []).flatMap((one) => CAPACITY[one] ?? [])]
 
 	return ORDER.filter((column) => asked.includes(column) && !answered(vehicle, column))
 }

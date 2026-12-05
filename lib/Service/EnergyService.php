@@ -109,8 +109,9 @@ class EnergyService {
 
 		// Retried for the reason TripService::record() gives. The replay builds a fresh row.
 		return $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$once->check();
+			ShownUnits::check($vehicle, $fields);
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}, $this->db));
@@ -158,9 +159,10 @@ class EnergyService {
 
 		// Looked up inside the transaction for the reason TripService::delete() gives.
 		$edited = $this->atomicRetry(function () use ($userId, $vehicle, $energyUuid, $expectedUpdatedAt, $fields): Energy {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$energy = $this->energies->findOnVehicle((int)$vehicle->getId(), $energyUuid);
 			$this->fleet->change($userId, VehicleAccess::EDIT, $vehicle, $energy->getCreatedBy());
+			ShownUnits::check($vehicle, $fields);
 			$this->apply($vehicle, $energy, $fields);
 			$this->costCentres->apply($energy, $vehicle, $fields, false);
 			$edited = $this->energies->updateChecked($energy, $expectedUpdatedAt);
@@ -309,9 +311,14 @@ class EnergyService {
 		if ($energy->getTotal() === null) {
 			$flags[] = self::NO_PRICE;
 		}
-		// Watt-hours go into the battery and millilitres into the tank; `amount` says which by
-		// `energy` alone. A capacity nobody entered flags nothing.
-		$capacity = $energy->getEnergy() === 'electric' ? $vehicle->getBatteryWh() : $vehicle->getTankMl();
+		// Watt-hours go into the battery and thousandths of a volume into the tank; `amount` says
+		// which by `energy` alone. CNG counts its gas unit, which the tank does not. A capacity
+		// nobody entered flags nothing.
+		$capacity = match (true) {
+			$energy->getEnergy() === 'electric' => $vehicle->getBatteryWh(),
+			in_array($energy->getEnergy(), Energy::LIQUIDS, true) => $vehicle->getTankMl(),
+			default => null,
+		};
 		if ($capacity !== null && $energy->getAmount() > $capacity) {
 			$flags[] = self::OVERFILLED;
 		}
@@ -335,8 +342,8 @@ class EnergyService {
 			$energy->$setter(Field::read($column, 'flag', null, $fields[$column] ?? null) ?? false);
 		}
 
-		// A litre and a kilowatt-hour are both a thousand of what `amount` counts, so cents over
-		// thousandths is tenths of a cent per unit either way (docs/architecture.md#data-model).
+		// A litre, a gallon and a kilowatt-hour are each a thousand of what `amount` counts, so
+		// cents over thousandths is tenths of a cent per unit (docs/architecture.md#data-model).
 		if ($energy->getUnitPrice() === null && $energy->getTotal() !== null && $energy->getAmount() > 0) {
 			$energy->setUnitPrice((int)round($energy->getTotal() * 10000 / $energy->getAmount()));
 		}

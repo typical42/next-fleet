@@ -101,6 +101,7 @@ class RemindersCommand extends Command {
 					'title' => ReminderWords::title($l, $reminder),
 					'due_date' => $reminder['due_date'],
 					'due_odo' => $reminder['due_odo'],
+					'odo_unit' => $vehicle->getOdoUnit(),
 					'estimate' => $reminder['estimate'],
 					'state' => $reminder['state'],
 					'snoozed_until' => $reminder['snoozed_until'],

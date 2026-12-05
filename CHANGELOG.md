@@ -1,5 +1,111 @@
 # Changelog
 
+## 1.1.0 — not released
+
+### Units
+
+- A vehicle can count miles.
+  Readings and trips stay in miles, and every screen shows miles for this vehicle.
+  A vehicle in miles can also count engine hours.
+- A vehicle can fill up in US gallons or UK gallons.
+  The amount, the price per gallon and the tank size stay in gallons.
+  Existing vehicles keep litres.
+- CNG has its own unit: kilograms, cubic metres or gasoline gallon equivalents (GGE).
+  The amount and the price per unit of a CNG fill-up use it, and the consumption shows it per 100 km or per 100 mi.
+  CNG fill-ups that you recorded before show kilograms.
+  Their numbers do not change.
+  CNG is sold by the kilogram, so the numbers are most likely kilograms.
+  A CNG fill-up is no longer compared with the tank size, which counts the liquid fuel.
+  A vehicle with only CNG is no longer asked for a tank size.
+- A new vehicle gets its units, its currency and its country from the region of your Nextcloud locale.
+  For example, **English (United States)** gives miles, US gallons, miles per US gallon and US dollars.
+  Before, every new vehicle was German, in kilometres, litres and euros.
+  Only Germany gives the German rules; every other region gives **Generic**.
+  A locale without a region gives kilometres and litres, and no country, except German, which counts as Germany.
+  A country that you selected in the settings stays.
+- The settings show the units of new vehicles beside the country, and you can change them there.
+  The sheet that adds a vehicle shows the volume unit, the gas unit and the consumption unit too.
+- The counter unit of a vehicle cannot change after its first reading, trip, reminder by counter, next due of a maintenance record or handover, deleted ones included.
+  The volume unit cannot change after its first fill-up of petrol, diesel or LPG, or after a tank size.
+  The gas unit cannot change after its first CNG fill-up.
+  A new unit would change the meaning of every recorded value.
+- A vehicle shows the consumption of petrol, diesel and LPG in its consumption unit: litres per 100 km, kilometres per litre, miles per US gallon or miles per UK gallon.
+  You can change it at any time.
+  Existing vehicles keep litres per 100 km.
+- Electricity shows kWh per 100 km or per 100 mi, by the counter.
+- The CO₂ estimate of a vehicle in gallons counts the litres that the gallons hold.
+  CNG now has a CO₂ estimate in Germany: 2620 g per kilogram, worked out from the gas make-up that the Umweltbundesamt measured.
+  CNG in GGE counts its kilograms, and CNG in cubic metres has no estimate.
+- A German vehicle that counts miles gets the Fahrtenbuch and the mileage claim.
+  Both show the odometer and the distances in miles, as you recorded them, and the kilometres of each trip beside them.
+  Each trip's kilometres are its miles × 1.609344, rounded half up to a whole kilometre.
+  The claim values these kilometres.
+  A note on both pages gives the factor.
+- After a conversion of the odometer, the Fahrtenbuch and the mileage claim of each year with converted trips show the date of the conversion.
+  Their note says that the numbers recorded up to the conversion were converted, not read.
+- The German words for the odometer say **Zählerstand**, not **Kilometerstand**, where the vehicle can count miles.
+- The plain logbook shows miles for a vehicle that counts miles.
+- Reminders, notifications, reminder mails and `occ nextfleet:reminders` show a counter reading in the unit of the vehicle, for example **due at 10000 mi**.
+  The check-in notice does too.
+- The **Oil change** template offers a vehicle in miles every 9300 mi with a warning 600 mi before: its 15000 km and 1000 km, rounded to a hundred.
+- **Statistics** has the new choice **Units**: **My units** or **Each vehicle's units**.
+  **My units** is the default: it shows all distances, costs per distance and consumptions in the units of your settings, and adds up vehicles in kilometres and in miles.
+  Each trip's distance is changed alone and rounded to a whole unit.
+  **Each vehicle's units** shows a section for each unit, as before.
+  NextFleet keeps your choice, and the **Partners** page follows it.
+  Vehicles in engine hours always keep their own section.
+- The CSV of a partner's trips has the new columns `shown_distance` and `shown_unit` at the end of each row: the distance as the page shows it.
+- The CSV export of fill-ups has the new columns `volume_unit` and `gas_unit` at the end of each row.
+  The other columns keep their places.
+- The Spritmonitor and LubeLogger imports change each value to the units of the vehicle.
+  A file in miles and gallons keeps its numbers in a vehicle in miles and gallons.
+  The import form starts with the units of the vehicle.
+  The Spritmonitor import reads CNG amounts as kilograms; for a LubeLogger file, you select the unit of CNG.
+  CNG in cubic metres cannot be changed to a different unit, or from one.
+  A vehicle that counts engine hours takes a file in hours.
+- The owner can change the counter unit, the volume unit and the gas unit of a vehicle that holds values: **Edit vehicle**, then **Change units…**.
+  Each change keeps the numbers and changes only the unit, or converts each value one time.
+  A preview shows the last reading and fill-up before and after, and the trips whose distance no longer agrees with their readings.
+  **Undo** takes the change back until a value in one of the units changes: a new reading, trip or fill-up, a changed counter or amount, or a changed unit or tank size.
+  A trip's purpose, a deleted entry and the reminders' background checks do not end it.
+  If **Undo** is refused, the message names what ended it.
+  After a conversion, the notification of a reminder is sent again with the new number; its mail is not sent again.
+  A vehicle that you added before 1.1.0, in units that are not those of your settings, shows a hint with **Change units** and **Keep**.
+  A vehicle in Logbook mode cannot convert. Its logbook and print show the change of the unit name as a dated line.
+  `occ nextfleet:units` does the same for an administrator.
+  An entry, a reminder or a handover that another user has open during the change is not saved in the new unit.
+  The sheet keeps the values, shows the new units, and asks the user to examine the numbers.
+- API: amounts are in the units of the vehicle.
+  `odo_unit` takes `mi`, and the new field `volume_unit` takes `l`, `us_gal` or `uk_gal`.
+  The new field `gas_unit` takes `kg`, `m3` or `gge`.
+  The new field `consumption_unit` takes `l_100km`, `km_l`, `mpg_us` or `mpg_uk`.
+  A consumption figure has the new field `unit`: the consumption unit its `value` is in, or null for electricity, CNG and a figure per hour.
+  A change of a unit that holds values is refused with the reason `unit_in_use`.
+  `/api/v1/preferences` has the new fields `odo_unit`, `volume_unit`, `gas_unit` and `consumption_unit`: the units of new vehicles.
+  `…/statistics` and a partner's trips take the new parameter `units`: `mine` for the caller's units, `vehicle` (the default) for each vehicle's.
+  A consumption line in `…/statistics` has the new field `amount_unit`, and each trip of a partner the new field `per`.
+  `/api/v1/preferences` has the new field `figure_units`: the choice of the Statistics screen.
+  The new routes `…/units/preview`, `…/units` and `…/units/undo` change the units of a vehicle; they refuse with the reasons `logbook_kept` and `not_undoable`.
+  A refused undo has the new field `ended`: `entry`, `edit` or `vehicle`.
+  `/api/v1/preferences` has the new fields `dismissed_unit_hints` and `units_since`.
+  A write of a reading, a trip, a fill-up, a maintenance record, a reminder, a check-out or a check-in takes the new optional field `units`: the units that the form showed.
+  If the units of the vehicle changed since, the write is refused with 412 and the reason `units_changed`.
+  A vehicle has the new read-only field `units_frozen`: for `odo_unit`, `volume_unit` and `gas_unit`, whether a change would be refused.
+- The edit sheet shows a unit that holds values greyed out, with a line that points to **Change units…**.
+  A new vehicle type does not change such a counter unit, and the sheet says so.
+- **Statistics** names the unit in **Distance by trip category** and **Distance by driver**, for example **Distance by driver (mi)**.
+- The demo seed adds five vehicles in their own units: from the US, the UK, Canada and Japan, and a US car in Germany that counts miles.
+  With `--grant-to`, the first account drives them, and each has a handover by the owner.
+
+### Money
+
+- Amounts show as many decimals as their currency has: none for yen or won, three for the Kuwaiti dinar.
+- A price field takes no decimals in a currency without cents.
+- A price field in a currency with three decimals, such as KWD, reads `1.234` as 1.234 dinars.
+  Before, it read 1 234 dinars.
+  NextFleet keeps two decimals, so the third decimal rounds half up.
+  The field shows the amount that NextFleet saves before you save.
+
 ## 1.0.0 — 2026-11-26
 
 ### Partners

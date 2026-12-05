@@ -42,7 +42,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * else.
  *
  * @psalm-type Paper = array{kind: string, name: string, says: string, belongs_to?: string}
- * @psalm-type Seeded = array{vehicle: array<string, mixed>, disposed?: int, readings: list<array<string, int|string>>, energy?: list<array<string, mixed>>, maintenance?: list<array<string, mixed>>, expenses?: list<array<string, mixed>>, trips?: list<array<string, mixed>>, papers?: list<Paper>, reminders?: list<array<string, mixed>>}
+ * @psalm-type Handover = array{out: int, in: int, purpose: string}
+ * @psalm-type Seeded = array{vehicle: array<string, mixed>, disposed?: int, readings: list<array<string, int|string>>, fill?: array<string, mixed>, energy?: list<array<string, mixed>>, maintenance?: list<array<string, mixed>>, expenses?: list<array<string, mixed>>, trips?: list<array<string, mixed>>, papers?: list<Paper>, reminders?: list<array<string, mixed>>, handover?: Handover}
  */
 class SeedCommand extends Command {
 	/**
@@ -410,6 +411,210 @@ class SeedCommand extends Command {
 				['template_key' => 'hu_au', 'due_in_months' => 5],
 			],
 		],
+		// Four vehicles that measure the way their owners' pumps and dashboards do, each in units of
+		// its own (docs/adr/0014-a-measured-value-keeps-its-unit.md), and a car brought in from
+		// abroad whose counter still reads miles under German law. Every number below is in the
+		// vehicle's own units: counters in its odo_unit, amounts in thousandths of its volume_unit,
+		// money in hundredths of its currency. Each has full fill-ups a consumption is worked out
+		// between, two trips from where the counter stood, and an oil change by the counter ahead of
+		// them. Once somebody else may drive them (--grant-to), each also has a handover of the
+		// owner's, taken out where the last trip ended.
+		[
+			'vehicle' => [
+				'plate' => self::DISTRICT . 'SD 801',
+				'display_name' => 'Sales truck Denver',
+				'manufacturer' => 'Ford',
+				'model' => 'F-150',
+				'vehicle_type' => 'car',
+				'engine' => 'petrol',
+				'energy_types' => ['petrol'],
+				'tank_ml' => 26000,
+				'first_reg' => '2022-04-11',
+				'vin' => '1FTFW1E50NFA00801',
+				'odo_unit' => 'mi',
+				'volume_unit' => 'us_gal',
+				'consumption_unit' => 'mpg_us',
+				'currency' => 'USD',
+				'jurisdiction' => self::NO_COUNTRY,
+				'lifecycle' => 'active',
+			],
+			'fill' => self::UNSTATED,
+			'readings' => [
+				['days' => 200, 'value' => 31200],
+				['days' => 30, 'value' => 34600],
+			],
+			// About 20 mpg, at $3.40 to $3.52 a gallon.
+			'energy' => [
+				['days' => 90, 'odo' => 33000, 'amount' => 17800, 'total' => 6050, 'station' => 'Conoco Colfax Ave'],
+				['days' => 80, 'odo' => 33370, 'amount' => 18500, 'total' => 6399, 'station' => 'Conoco Colfax Ave'],
+				['days' => 70, 'odo' => 33745, 'amount' => 18750, 'total' => 6598, 'station' => 'Shell Federal Blvd'],
+				['days' => 60, 'odo' => 34110, 'amount' => 18250, 'total' => 6367, 'station' => 'Conoco Colfax Ave'],
+			],
+			'trips' => [
+				['days' => 12, 'minutes' => 70, 'start_odo' => 34600, 'end_odo' => 34648, 'category' => 'business', 'from_label' => 'Denver, Office', 'to_label' => 'Golden, Miller Supply', 'purpose' => 'Customer visit'],
+				['days' => 8, 'minutes' => 25, 'start_odo' => 34648, 'end_odo' => 34661, 'category' => 'private', 'from_label' => 'Denver, Office', 'to_label' => 'Denver, Union Station', 'purpose' => 'Errand'],
+			],
+			'reminders' => [
+				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 35500],
+			],
+			'handover' => ['out' => 34661, 'in' => 34702, 'purpose' => 'Site visit'],
+		],
+		[
+			'vehicle' => [
+				'plate' => self::DISTRICT . 'SL 802',
+				'display_name' => 'Delivery van Leeds',
+				'manufacturer' => 'Ford',
+				'model' => 'Transit Custom',
+				'vehicle_type' => 'van',
+				'engine' => 'diesel',
+				'energy_types' => ['diesel'],
+				'tank_ml' => 80000,
+				'first_reg' => '2021-09-01',
+				'vin' => 'WF0XXXTTGXNA00802',
+				'odo_unit' => 'mi',
+				'consumption_unit' => 'mpg_uk',
+				'currency' => 'GBP',
+				'jurisdiction' => self::NO_COUNTRY,
+				'lifecycle' => 'active',
+			],
+			'fill' => self::UNSTATED,
+			'readings' => [
+				['days' => 200, 'value' => 58400],
+				['days' => 30, 'value' => 61800],
+			],
+			// About 35 UK mpg out of litres, at £1.42 to £1.45 a litre.
+			'energy' => [
+				['days' => 90, 'odo' => 60000, 'amount' => 55000, 'total' => 7805, 'station' => 'Esso Kirkstall Road'],
+				['days' => 80, 'odo' => 60460, 'amount' => 60100, 'total' => 8588, 'station' => 'Esso Kirkstall Road'],
+				['days' => 70, 'odo' => 60925, 'amount' => 60800, 'total' => 8749, 'station' => 'BP Armley'],
+				['days' => 60, 'odo' => 61380, 'amount' => 59400, 'total' => 8607, 'station' => 'Esso Kirkstall Road'],
+			],
+			'trips' => [
+				['days' => 12, 'minutes' => 55, 'start_odo' => 61800, 'end_odo' => 61842, 'category' => 'business', 'from_label' => 'Leeds, Depot', 'to_label' => 'Bradford, Hall & Sons', 'purpose' => 'Delivery'],
+				['days' => 8, 'minutes' => 30, 'start_odo' => 61842, 'end_odo' => 61861, 'category' => 'private', 'from_label' => 'Leeds, Depot', 'to_label' => 'Leeds, Market', 'purpose' => 'Errand'],
+			],
+			'reminders' => [
+				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 62600],
+			],
+			'handover' => ['out' => 61861, 'in' => 61890, 'purpose' => 'Collection'],
+		],
+		[
+			'vehicle' => [
+				'plate' => self::DISTRICT . 'SC 803',
+				'display_name' => 'Site pickup Calgary',
+				'manufacturer' => 'Ram',
+				'model' => '1500',
+				'vehicle_type' => 'car',
+				'engine' => 'petrol',
+				'energy_types' => ['petrol'],
+				'tank_ml' => 98000,
+				'first_reg' => '2022-02-15',
+				'vin' => '1C6SRFFT3NN000803',
+				'odo_unit' => 'km',
+				'consumption_unit' => 'mpg_uk',
+				'currency' => 'CAD',
+				'jurisdiction' => self::NO_COUNTRY,
+				'lifecycle' => 'active',
+			],
+			'fill' => self::UNSTATED,
+			'readings' => [
+				['days' => 200, 'value' => 74000],
+				['days' => 30, 'value' => 79000],
+			],
+			// About 14 l/100 km, which reads 20 UK mpg, at C$1.58 to C$1.61 a litre.
+			'energy' => [
+				['days' => 90, 'odo' => 76500, 'amount' => 72000, 'total' => 11441, 'station' => 'Petro-Canada 16 Ave'],
+				['days' => 80, 'odo' => 77070, 'amount' => 80100, 'total' => 12808, 'station' => 'Petro-Canada 16 Ave'],
+				['days' => 70, 'odo' => 77640, 'amount' => 79200, 'total' => 12506, 'station' => 'Shell Crowchild Trail'],
+				['days' => 60, 'odo' => 78215, 'amount' => 81000, 'total' => 13033, 'station' => 'Petro-Canada 16 Ave'],
+			],
+			'trips' => [
+				['days' => 12, 'minutes' => 65, 'start_odo' => 79000, 'end_odo' => 79085, 'category' => 'business', 'from_label' => 'Calgary, Yard', 'to_label' => 'Airdrie, Prairie Builders', 'purpose' => 'Site inspection'],
+				['days' => 8, 'minutes' => 35, 'start_odo' => 79085, 'end_odo' => 79112, 'category' => 'private', 'from_label' => 'Calgary, Yard', 'to_label' => 'Calgary, Hardware store', 'purpose' => 'Errand'],
+			],
+			'reminders' => [
+				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 80500],
+			],
+			'handover' => ['out' => 79112, 'in' => 79160, 'purpose' => 'Material run'],
+		],
+		[
+			'vehicle' => [
+				'plate' => self::DISTRICT . 'SO 804',
+				'display_name' => 'Delivery van Osaka',
+				'manufacturer' => 'Suzuki',
+				'model' => 'Every',
+				'vehicle_type' => 'van',
+				'engine' => 'petrol',
+				'energy_types' => ['petrol'],
+				'tank_ml' => 37000,
+				'first_reg' => '2021-11-30',
+				'vin' => 'JS3DA17V0N4000804',
+				'odo_unit' => 'km',
+				'consumption_unit' => 'km_l',
+				'currency' => 'JPY',
+				'jurisdiction' => self::NO_COUNTRY,
+				'lifecycle' => 'active',
+			],
+			'fill' => self::UNSTATED,
+			'readings' => [
+				['days' => 200, 'value' => 21000],
+				['days' => 30, 'value' => 24300],
+			],
+			// About 15 km/l, at ¥175 or ¥176 a litre: whole yen, as a yen amount is.
+			'energy' => [
+				['days' => 90, 'odo' => 22500, 'amount' => 28000, 'total' => 490000, 'station' => 'ENEOS Namba'],
+				['days' => 80, 'odo' => 22950, 'amount' => 30000, 'total' => 528000, 'station' => 'ENEOS Namba'],
+				['days' => 70, 'odo' => 23400, 'amount' => 29600, 'total' => 518000, 'station' => 'Idemitsu Tennoji'],
+				['days' => 60, 'odo' => 23860, 'amount' => 30400, 'total' => 532000, 'station' => 'ENEOS Namba'],
+			],
+			'trips' => [
+				['days' => 12, 'minutes' => 50, 'start_odo' => 24300, 'end_odo' => 24335, 'category' => 'business', 'from_label' => 'Osaka, Shop', 'to_label' => 'Sakai, Tanaka Shoten', 'purpose' => 'Delivery'],
+				['days' => 8, 'minutes' => 20, 'start_odo' => 24335, 'end_odo' => 24342, 'category' => 'private', 'from_label' => 'Osaka, Shop', 'to_label' => 'Osaka, Market', 'purpose' => 'Errand'],
+			],
+			'reminders' => [
+				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 25500],
+			],
+			'handover' => ['out' => 24342, 'in' => 24370, 'purpose' => 'Delivery round'],
+		],
+		[
+			// Readings in miles beside a kilometres column on the Fahrtenbuch, and a claim that
+			// values the kilometres (docs/legal.md).
+			'vehicle' => [
+				'plate' => self::DISTRICT . 'SM 805',
+				'display_name' => 'Importwagen Stuttgart',
+				'manufacturer' => 'Ford',
+				'model' => 'Mustang GT',
+				'vehicle_type' => 'car',
+				'engine' => 'petrol',
+				'energy_types' => ['petrol'],
+				'tank_ml' => 61000,
+				'first_reg' => '2022-07-19',
+				'vin' => '1FA6P8CF5N5000805',
+				'odo_unit' => 'mi',
+				'currency' => 'EUR',
+				'jurisdiction' => self::HOME_COUNTRY,
+				'lifecycle' => 'active',
+			],
+			'readings' => [
+				['days' => 200, 'value' => 46000],
+				['days' => 30, 'value' => 49000],
+			],
+			// About 12.6 l/100 km over miles, at €1.74 to €1.77 a litre.
+			'energy' => [
+				['days' => 90, 'odo' => 48000, 'amount' => 55000, 'total' => 9620, 'station' => 'Aral Hauptstraße'],
+				['days' => 75, 'odo' => 48280, 'amount' => 57000, 'total' => 10026, 'station' => 'Aral Hauptstraße'],
+				['days' => 60, 'odo' => 48560, 'amount' => 58000, 'total' => 10086, 'station' => 'Shell Ringstraße'],
+				['days' => 45, 'odo' => 48830, 'amount' => 56000, 'total' => 9906, 'station' => 'Aral Hauptstraße'],
+			],
+			'trips' => [
+				['days' => 12, 'minutes' => 60, 'start_odo' => 49000, 'end_odo' => 49052, 'category' => 'business', 'from_label' => 'Stuttgart, Büro', 'to_label' => 'Heilbronn, Weber Logistik', 'purpose' => 'Kundentermin', 'partner' => 'Weber Logistik GmbH'],
+				['days' => 8, 'minutes' => 30, 'start_odo' => 49052, 'end_odo' => 49070, 'category' => 'private', 'from_label' => 'Stuttgart, Büro', 'to_label' => 'Stuttgart, Wochenmarkt', 'purpose' => 'Einkauf'],
+			],
+			'reminders' => [
+				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 49900],
+			],
+			'handover' => ['out' => 49070, 'in' => 49112, 'purpose' => 'Werkstattfahrt'],
+		],
 	];
 
 	/**
@@ -473,6 +678,15 @@ class SeedCommand extends Command {
 	 */
 	private const FILL = ['full_tank' => true, 'vat_rate' => 1900];
 
+	/**
+	 * What a fill-up of a vehicle under no country states instead: no VAT rate, since the German
+	 * one is not its own, and generic knows none.
+	 */
+	private const UNSTATED = ['vat_rate' => null];
+
+	/** How long the booking a handover is taken under lasts, in seconds. */
+	private const HANDED_FOR = 3600;
+
 	private const DAY = 86400;
 
 	/**
@@ -487,6 +701,19 @@ class SeedCommand extends Command {
 	 * inspection scheme offers no `hu_au` to write.
 	 */
 	private const HOME_COUNTRY = 'de';
+
+	/**
+	 * Likewise the units its fill-ups are written in, which are not the seeding account's
+	 * defaults either (UnitDefaults). Each vehicle states its counter, and one that measures
+	 * otherwise states the rest of its units too.
+	 */
+	private const HOME_UNITS = ['volume_unit' => 'l', 'gas_unit' => 'kg', 'consumption_unit' => 'l_100km'];
+
+	/**
+	 * Where the vehicles that measure in other units are kept: no country's law applies to them.
+	 * Their entries still keep HOME's offsets, as one account in one zone seeds the whole demo.
+	 */
+	private const NO_COUNTRY = 'generic';
 
 	public function __construct(
 		private IUserManager $users,
@@ -514,7 +741,7 @@ class SeedCommand extends Command {
 		$this->setName('nextfleet:seed')
 			->setDescription('Write a demo fleet into one user\'s account')
 			->addArgument('user', InputArgument::REQUIRED, 'the uid the fleet belongs to')
-			->addOption('grant-to', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'a uid to give vehicles to as a driver, at most twice. The first gets the Passat, with a trip and a booking of theirs, and the Volvo, a pool car whose costs drivers do not see, with a booking of theirs waiting for approval. A second shares the Volvo. The owner books the Volvo for the last one given');
+			->addOption('grant-to', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'a uid to give vehicles to as a driver, at most twice. The first gets the Passat, with a trip and a booking of theirs, and the Volvo, a pool car whose costs drivers do not see, with a booking of theirs waiting for approval. The first also drives the vehicles that measure in their own units, each with a handover the owner took. A second shares the Volvo. The owner books the Volvo for the last one given');
 	}
 
 	protected function execute(InputInterface $input, OutputInterface $output): int {
@@ -561,6 +788,8 @@ class SeedCommand extends Command {
 		$reminders = 0;
 		/** @var array<string, Vehicle> $vehicles by plate */
 		$vehicles = [];
+		/** @var array<string, Handover> $handed by vehicle uuid, taken once somebody else may drive it */
+		$handed = [];
 		foreach (self::FLEET as $entry) {
 			$plate = $entry['vehicle']['plate'];
 			$vehicle = $this->fleet->create($userId, $this->fields($entry) + (isset($named[$plate]) ? ['cost_centre_uuid' => $named[$plate]] : []));
@@ -571,7 +800,7 @@ class SeedCommand extends Command {
 			foreach ($entry['readings'] as $reading) {
 				$this->odometer->record($userId, $uuid, $this->dated($reading, 'read_at'));
 			}
-			$fill = self::FILL + ['energy' => ($entry['vehicle']['energy_types'] ?? [null])[0]];
+			$fill = ($entry['fill'] ?? []) + self::FILL + ['energy' => ($entry['vehicle']['energy_types'] ?? [null])[0]];
 			foreach ($entry['energy'] ?? [] as $row) {
 				$this->energy->record($userId, $uuid, $this->dated($row, 'filled_at') + $fill);
 			}
@@ -599,6 +828,9 @@ class SeedCommand extends Command {
 			// Last, so a reminder by kilometres is planned against the counter as it now reads.
 			foreach ($entry['reminders'] ?? [] as $row) {
 				$this->reminders->create($userId, $uuid, $this->planned($row));
+			}
+			if (isset($entry['handover'])) {
+				$handed[$uuid] = $entry['handover'];
 			}
 			$written = count($entry['energy'] ?? []) + count($entry['maintenance'] ?? []) + count($entry['expenses'] ?? []);
 			$due = count($entry['reminders'] ?? []);
@@ -628,7 +860,7 @@ class SeedCommand extends Command {
 		$uuid = $vehicles[self::GRANTED['plate']]->getUuid();
 		$pool = $vehicles[self::GRANTED['costs_kept']]->getUuid();
 		foreach ($drivers as $driver) {
-			$granted = $driver === $first ? [$uuid, $pool] : [$pool];
+			$granted = $driver === $first ? [$uuid, $pool, ...array_keys($handed)] : [$pool];
 			try {
 				foreach ($granted as $one) {
 					$asksForEachUse = $one === $pool && $driver === $first;
@@ -657,8 +889,12 @@ class SeedCommand extends Command {
 		$this->bookings->book($first, $pool, $this->booked(self::GRANTED['request']));
 		$last = $drivers[count($drivers) - 1];
 		$this->bookings->book($userId, $pool, $this->booked(self::POOL['booked_for']) + ['user_id' => $last]);
+		foreach ($handed as $one => $handover) {
+			$this->handOver($userId, $one, $handover);
+		}
 		$output->writeln('Gave ' . $first . ' access to ' . self::GRANTED['plate'] . ' as a driver, with one trip and one booking of theirs, and to '
 			. self::GRANTED['costs_kept'] . ', a pool car whose costs are kept from drivers, with a booking of theirs waiting for approval.');
+		$output->writeln('Gave ' . $first . ' access to the ' . count($handed) . ' vehicles that measure in their own units, each with a handover of ' . $userId . '\'s.');
 		$output->writeln('The pool car ' . self::GRANTED['costs_kept'] . ' asks for approval as ' . $userId . '\'s default says; '
 			. implode(' and ', $drivers) . ' drive it, ' . $first . ' asks for each Take it now, and ' . $userId . ' booked it for ' . $last . '.');
 		$output->writeln('Gave ' . $userId . ' the cost centres ' . implode(' and ', array_column(self::COST_CENTRES, 'name')) . '; '
@@ -754,10 +990,10 @@ class SeedCommand extends Command {
 	 */
 	private function fields(array $entry): array {
 		if (!isset($entry['disposed'])) {
-			return $entry['vehicle'];
+			return $entry['vehicle'] + self::HOME_UNITS;
 		}
 
-		return $entry['vehicle'] + ['disposed_at' => $this->dayOf($this->instant($entry['disposed']))];
+		return $entry['vehicle'] + self::HOME_UNITS + ['disposed_at' => $this->dayOf($this->instant($entry['disposed']))];
 	}
 
 	/**
@@ -811,6 +1047,29 @@ class SeedCommand extends Command {
 			'ends_at_off' => $this->offsetAt($ends),
 			'purpose' => $row['purpose'],
 		];
+	}
+
+	/**
+	 * The owner took the car now and brought it back, as the handover sheet sends both steps: Take
+	 * it now books from this moment. Only on a vehicle somebody else may drive, since only that one
+	 * shows its bookings. No trip is logged from it, so the bookings offer one, prefilled with the
+	 * two counters.
+	 *
+	 * @param Handover $handover
+	 * @throws \OCP\DB\Exception
+	 */
+	private function handOver(string $userId, string $uuid, array $handover): void {
+		$now = $this->time->getTime();
+		$off = $this->offsetAt($now);
+		$booking = $this->bookings->book($userId, $uuid, [
+			'starts_at' => $now,
+			'starts_at_off' => $off,
+			'ends_at' => $now + self::HANDED_FOR,
+			'ends_at_off' => $this->offsetAt($now + self::HANDED_FOR),
+			'purpose' => $handover['purpose'],
+		]);
+		$this->bookings->checkOut($userId, $uuid, $booking['uuid'], ['odo' => $handover['out'], 'level' => 80, 'at_off' => $off]);
+		$this->bookings->checkIn($userId, $uuid, $booking['uuid'], ['odo' => $handover['in'], 'level' => 70, 'at_off' => $off]);
 	}
 
 	/**

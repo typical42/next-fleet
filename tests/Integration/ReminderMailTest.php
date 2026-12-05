@@ -22,6 +22,7 @@ use OCA\NextFleet\Service\NotificationService;
 use OCA\NextFleet\Service\OdometerService;
 use OCA\NextFleet\Service\RecipientService;
 use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\UnitChange;
 use OCA\NextFleet\Service\UserZone;
 use OCA\NextFleet\Service\VehicleAccess;
 use OCA\NextFleet\Service\VehicleService;
@@ -95,7 +96,7 @@ class ReminderMailTest extends TestCase {
 	private function forget(): void {
 		$db = \OCP\Server::get(IDBConnection::class);
 		$people = array_keys(self::LANGUAGES);
-		foreach (['fleet_vehicles' => 'user_id', 'fleet_odo_readings' => 'created_by', 'fleet_reminders' => 'created_by', 'fleet_reminder_recipients' => 'user_id', 'fleet_reminder_receipts' => 'user_id', 'fleet_maintenance' => 'created_by'] as $table => $column) {
+		foreach (['fleet_vehicles' => 'user_id', 'fleet_odo_readings' => 'created_by', 'fleet_reminders' => 'created_by', 'fleet_reminder_recipients' => 'user_id', 'fleet_reminder_receipts' => 'user_id', 'fleet_maintenance' => 'created_by', 'fleet_audit' => 'created_by'] as $table => $column) {
 			$qb = $db->getQueryBuilder();
 			$qb->delete($table)->where($qb->expr()->in($column, $qb->createNamedParameter($people, $qb::PARAM_STR_ARRAY)));
 			$qb->executeStatement();
@@ -306,6 +307,32 @@ class ReminderMailTest extends TestCase {
 		$this->assertCount(1, $this->mails(self::OWNER));
 	}
 
+	/**
+	 * A conversion rewrites the due, and the bell drops a notice whose due moved: it rings again in
+	 * the new unit. A mail cannot be taken back, so it is not sent again. The undo the same way.
+	 */
+	public function testAConversionAndItsUndoRingTheBellAgainAndMailNothing(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-KM 1', 'odo_unit' => 'km', 'reminder_mail' => 'daily']);
+		\OCP\Server::get(OdometerService::class)->record(self::OWNER, $vehicle->getUuid(), ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 16100]);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 16000]);
+		$this->runAt('2031-05-03 07:00');
+		$this->assertSame(['2031-05-03'], $this->notifiedOn(self::OWNER));
+		$this->assertCount(1, $this->mails(self::OWNER));
+		$units = \OCP\Server::get(UnitChange::class);
+
+		$converted = $units->change(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt(), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		$this->runAt('2031-05-04 07:00');
+
+		$this->assertSame(['2031-05-04'], $this->notifiedOn(self::OWNER), 'told again, once');
+		$this->assertCount(1, $this->mails(self::OWNER));
+
+		$units->undo(self::OWNER, $vehicle->getUuid(), $converted->getUpdatedAt());
+		$this->runAt('2031-05-05 07:00');
+
+		$this->assertSame(['2031-05-05'], $this->notifiedOn(self::OWNER), 'told again, once');
+		$this->assertCount(1, $this->mails(self::OWNER));
+	}
+
 	/** Off, laid up or disposed: nothing by mail. */
 	public function testAVehicleOffOrOutOfServiceIsNotMailed(): void {
 		foreach ([['reminder_mail' => 'off'], ['reminder_mail' => 'daily', 'lifecycle' => 'laid_up']] as $fields) {
@@ -329,6 +356,19 @@ class ReminderMailTest extends TestCase {
 		$mails = $this->mails(self::OWNER);
 		$this->assertCount(1, $mails);
 		$this->assertStringContainsString('Hydrauliköl ist bei 1500 h fällig', $mails[0]['Text']);
+	}
+
+	/** Miles stay miles whatever language the mail is in: the unit is the vehicle's, the words the reader's. */
+	public function testALeadInMilesNamesTheMilesInEachReadersLanguage(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-MI 1', 'odo_unit' => 'mi', 'reminder_mail' => 'daily']);
+		$this->recipients->add(self::OWNER, $vehicle->getUuid(), self::OUTSIDER);
+		\OCP\Server::get(OdometerService::class)->record(self::OWNER, $vehicle->getUuid(), ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 9500]);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 10000, 'lead_odo' => 600]);
+
+		$this->runAt('2031-05-03 07:00');
+
+		$this->assertStringContainsString('Oil ist bei 10000 mi fällig', $this->mails(self::OWNER)[0]['Text']);
+		$this->assertStringContainsString('Oil is due at 10000 mi', $this->mails(self::OUTSIDER)[0]['Text']);
 	}
 
 	/** A disabled account on the list is told nothing. */
@@ -576,6 +616,11 @@ class ReminderMailTest extends TestCase {
 		]);
 
 		return json_decode((string)$response->getBody(), true) ?? [];
+	}
+
+	/** @return list<string> the day of each of the user's notifications of this app, in UTC */
+	private function notifiedOn(string $uid): array {
+		return array_map(static fn (array $one): string => (new \DateTimeImmutable((string)$one['datetime']))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d'), $this->notifications($uid));
 	}
 
 	/** @return list<array<string, mixed>> the user's notifications of this app, over OCS */

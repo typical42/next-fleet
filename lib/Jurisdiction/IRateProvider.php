@@ -37,8 +37,8 @@ interface IRateProvider {
 	public function vatSourceUrl(): string;
 
 	/**
-	 * Grams of CO₂ one litre of `$energy` gives off when burnt, on the day `$when` falls on, or
-	 * null for an energy or a day the table does not state. Never electricity's: a kWh emits what
+	 * Grams of CO₂ one litre of `$energy` gives off when burnt, or one kilogram for `cng`, on the
+	 * day `$when` falls on, or null for an energy or a day the table does not state. Never electricity's: a kWh emits what
 	 * the grid behind it does (`gridFactor()`).
 	 */
 	public function emissionFactorAt(string $energy, \DateTimeInterface $when): ?int;
@@ -53,13 +53,20 @@ interface IRateProvider {
 	public function emissionSourceYear(): ?int;
 
 	/**
-	 * What one business kilometre in a `$vehicleType` is worth on the day `$when` falls on, in
-	 * tenths of a cent of the jurisdiction's currency, or null for a type or a day the table does
+	 * What one business `mileageUnit()` in a `$vehicleType` is worth on the day `$when` falls on,
+	 * in tenths of a cent of the jurisdiction's currency, or null for a type or a day the table does
 	 * not state. The mileage claim's rate; a commute is a different deduction and not asked here.
 	 *
 	 * @param string $vehicleType one of `VehicleService::VEHICLE_TYPES`
 	 */
 	public function mileageRateAt(string $vehicleType, \DateTimeInterface $when): ?int;
+
+	/**
+	 * The distance the mileage rate pays for, `km` or `mi`, as the law states it. A vehicle may
+	 * count the other (docs/adr/0014-a-measured-value-keeps-its-unit.md), so a claim converts a
+	 * trip's distance to it.
+	 */
+	public function mileageUnit(): string;
 
 	/** Where the mileage rate is written down. */
 	public function mileageSourceUrl(): string;

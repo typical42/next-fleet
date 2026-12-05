@@ -5,7 +5,7 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { energyWord, formatConsumption, formatCount, formatEnergyAmount, formatMoney } from './format.js'
+import { energyWord, formatConsumption, formatCounter, formatEnergyAmount, formatMoney, hundredOf } from './format.js'
 import { t } from './l10n.js'
 
 /**
@@ -18,11 +18,14 @@ import { t } from './l10n.js'
  */
 
 /**
- * @param {'km'|'h'} per - the unit the counters count
+ * @param {string} per - the unit the counters count
  * @return {string} what a rate in it is called
  */
 export function rateWord(per) {
-	return per === 'h' ? t('nextfleet', 'Cost per hour') : t('nextfleet', 'Cost per 100 km')
+	return per === 'h'
+		? t('nextfleet', 'Cost per hour')
+		// TRANSLATORS: {distance} is a hundred of the counter's unit, such as "100 km" or "100 mi".
+		: t('nextfleet', 'Cost per {distance}', { distance: hundredOf(per) })
 }
 
 /**
@@ -89,6 +92,7 @@ export function vehiclesTableOf(series, names, locale = getCanonicalLocale()) {
  * @return {Table} the table
  */
 export function segmentsTableOf(line, locale = getCanonicalLocale(), timeZone = undefined) {
+	const units = unitsOf(line)
 	const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone })
 
 	return {
@@ -96,7 +100,7 @@ export function segmentsTableOf(line, locale = getCanonicalLocale(), timeZone = 
 		rows: (line.segments ?? []).map((segment) => ({
 			key: segment.closes,
 			label: day.format(segment.filled_at * 1000),
-			cells: [distanceOf(segment.distance, segment.per, locale), formatEnergyAmount(segment.amount, line.energy, locale), formatConsumption(segment, line.energy, locale)],
+			cells: [distanceOf(segment.distance, segment.per, locale), formatEnergyAmount(segment.amount, line.energy, units, locale), formatConsumption(segment, line.energy, units, locale)],
 		})),
 	}
 }
@@ -116,19 +120,32 @@ export function averagesTableOf(lines, names, locale = getCanonicalLocale()) {
 		rows: lines.map((line) => ({
 			key: `${line.uuid}:${line.energy}`,
 			label: names[line.uuid] ?? line.uuid,
-			cells: [energyWord(line.energy), distanceOf(line.distance, line.per, locale), formatConsumption(line, line.energy, locale)],
+			cells: [energyWord(line.energy), distanceOf(line.distance, line.per, locale), formatConsumption(line, line.energy, unitsOf(line), locale)],
 		})),
 	}
 }
 
 /**
+ * The units a line's amounts count, which the server names: the reader's or the vehicle's
+ * (docs/api.md#statistics). Only the one its energy reads matters.
+ *
+ * @param {import('../services/api.js').ConsumptionLine} line - one energy's
+ * @return {import('./format.js').FillUnits} for format.js
+ */
+export function unitsOf(line) {
+	const unit = line.amount_unit ?? undefined
+
+	return { volume_unit: unit, gas_unit: unit }
+}
+
+/**
  * @param {number} distance - how far a counter moved
- * @param {'km'|'h'} per - what it counts
+ * @param {string} per - what it counts
  * @param {string} locale - the reader's
  * @return {string} the distance with its unit
  */
 export function distanceOf(distance, per, locale) {
-	return `${formatCount(distance, locale)} ${per}`
+	return formatCounter(distance, per, locale)
 }
 
 /**

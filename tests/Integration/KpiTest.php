@@ -87,12 +87,12 @@ class KpiTest extends TestCase {
 
 		$kpis = $this->kpis->of(self::OWNER, $uuid, ['from' => 1749900000, 'to' => 1750200000, 'net' => 'false']);
 
-		$this->assertSame([['energy' => 'diesel', 'amount' => 250000, 'distance' => 1000, 'per' => 'km', 'value' => 25.0]], $kpis['consumption']);
+		$this->assertSame([['energy' => 'diesel', 'amount' => 250000, 'distance' => 1000, 'per' => 'km', 'value' => 25.0, 'unit' => 'l_100km']], $kpis['consumption']);
 		$this->assertNull($kpis['wall_side']);
 		$this->assertSame(100000, $kpis['cost']['total']);
 		$this->assertSame(10000.0, $kpis['cost']['value']);
 		$this->assertSame(40, $kpis['hours']);
-		$this->assertSame([['energy' => 'diesel', 'amount' => 250000, 'distance' => 40, 'per' => 'h', 'value' => 6.25]], $kpis['consumption_per_hour']);
+		$this->assertSame([['energy' => 'diesel', 'amount' => 250000, 'distance' => 40, 'per' => 'h', 'value' => 6.25, 'unit' => null]], $kpis['consumption_per_hour']);
 		$this->assertSame(['diesel'], $kpis['measured']);
 		$this->assertSame(['diesel'], $kpis['measured_per_hour']);
 		$this->assertSame(2500.0, $kpis['cost']['value_per_hour']);
@@ -211,10 +211,23 @@ class KpiTest extends TestCase {
 		$this->assertSame(344, $co2['grid']['grams'] ?? null);
 		$this->assertSame(2025, $co2['grid']['year'] ?? null);
 
+		// 30 kg × 2620 g/kg.
 		$this->energy->record(self::OWNER, $uuid, ['filled_at' => 1742000000, 'filled_at_off' => 60, 'energy' => 'cng', 'amount' => 30000]);
 		$co2 = $this->kpis->year(self::OWNER, $uuid, '2025', ['tz' => 'Europe/Berlin'])['co2'];
 
-		$this->assertSame(106000 + 3440, $co2['grams'] ?? null);
+		$this->assertSame(106000 + 3440 + 78600, $co2['grams'] ?? null);
+		$this->assertFalse($co2['unstated']);
+	}
+
+	/** Cubic metres of gas weigh what their pressure says, so no factor applies and the figure says so. */
+	public function testCngInCubicMetresLeavesItsCo2Unstated(): void {
+		$uuid = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 124', 'jurisdiction' => 'de', 'energy_types' => ['diesel', 'cng'], 'gas_unit' => 'm3'])->getUuid();
+		$this->energy->record(self::OWNER, $uuid, ['filled_at' => 1740000000, 'filled_at_off' => 60, 'energy' => 'diesel', 'amount' => 40000]);
+		$this->energy->record(self::OWNER, $uuid, ['filled_at' => 1742000000, 'filled_at_off' => 60, 'energy' => 'cng', 'amount' => 30000]);
+
+		$co2 = $this->kpis->year(self::OWNER, $uuid, '2025', ['tz' => 'Europe/Berlin'])['co2'];
+
+		$this->assertSame(106000, $co2['grams'] ?? null);
 		$this->assertTrue($co2['unstated']);
 	}
 

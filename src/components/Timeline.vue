@@ -15,7 +15,7 @@ import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRe
 import { closeGap, ConflictError, readGaps, readTimeline, RefusedError, resetReading } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { formatCount, formatMonth, fullMoment, monthKey } from '../utils/format.js'
+import { formatCounter, formatMonth, fullMoment, monthKey } from '../utils/format.js'
 import TimelineRow from './TimelineRow.vue'
 import { t } from '../utils/l10n.js'
 
@@ -103,7 +103,7 @@ const groups = computed(() => {
 			months.push({
 				key,
 				month: formatMonth(entry.occurred_at, entry.occurred_at_off),
-				gap: distance === undefined ? '' : `${formatCount(distance)} ${props.vehicle.odo_unit}`,
+				gap: distance === undefined ? '' : formatCounter(distance, props.vehicle.odo_unit),
 				rows: [],
 			})
 		}
@@ -158,7 +158,7 @@ const question = computed(() => {
 	}
 
 	return t('nextfleet', 'Record {distance} driven between {from} and {to} as one private trip?', {
-		distance: `${formatCount(gap.distance)} ${props.vehicle.odo_unit}`,
+		distance: formatCounter(gap.distance, props.vehicle.odo_unit),
 		from: fullMoment(gap.from_at, gap.from_at_off),
 		to: fullMoment(gap.to_at, gap.to_at_off),
 	})
@@ -221,9 +221,11 @@ onMounted(reload)
 
 // Each starts the list over from the top. A chip: the previous chip's cursor names a place in an
 // order the narrower list lacks (docs/architecture.md#the-timeline). A vehicle: the shell swaps it
-// under one screen (src/App.vue). Logbook Mode switched on: its Gaps were never read. An open Gap
-// question belongs to the list it was asked from.
-watch([chip, () => props.vehicle.uuid, () => props.vehicle.logbook_mode === true], () => {
+// under one screen (src/App.vue). Logbook Mode switched on: its Gaps were never read. The
+// consumption unit: the server works each fill-up's figure out in it. A unit of the values: a
+// conversion elsewhere changed every row. An open Gap question belongs to the list it was asked from.
+const UNITS = ['consumption_unit', 'odo_unit', 'volume_unit', 'gas_unit']
+watch([chip, () => props.vehicle.uuid, () => props.vehicle.logbook_mode === true, () => UNITS.map((column) => props.vehicle[column]).join()], () => {
 	closing.value = null
 	reload()
 })

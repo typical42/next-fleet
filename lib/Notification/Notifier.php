@@ -322,21 +322,23 @@ class Notifier implements INotifier {
 		$booker = $this->users->getDisplayName($booking->getUserId()) ?? $booking->getUserId();
 		$name = VehicleWords::name($l, $vehicle);
 		$at = self::at($l, $p);
-		$odo = (string)($p['odo'] ?? '');
+		// The unit it was sent in: a conversion since moved the booking's counter, not this notice.
+		// So it also keeps its label after a relabel. One sent before notices named their unit
+		// reads in the vehicle's current one, which is wrong after a conversion.
+		$unit = is_string($p['odo_unit'] ?? null) ? $p['odo_unit'] : $vehicle->getOdoUnit();
+		$odo = CounterWords::reading((string)($p['odo'] ?? ''), $unit);
 		$level = $p['level'] ?? null;
-		$hours = $vehicle->getOdoUnit() === 'h';
 
 		return match ($event) {
 			Vehicle::NOTICE_BOOKED => $l->t('%1$s booked %2$s from %3$s to %4$s', [$booker, $name, $at('starts_at'), $at('ends_at')]),
 			Vehicle::NOTICE_TAKEN => $l->t('%1$s took %2$s until %3$s', [$booker, $name, $at('ends_at')]),
 			Vehicle::NOTICE_CHANGED => $l->t('The booking of %1$s by %2$s now runs from %3$s to %4$s', [$name, $booker, $at('starts_at'), $at('ends_at')]),
 			Vehicle::NOTICE_CANCELLED => $l->t('The booking of %1$s by %2$s from %3$s was cancelled', [$name, $booker, $at('starts_at')]),
-			Vehicle::NOTICE_RETURNED => match (true) {
-				$level === null && $hours => $l->t('%1$s returned %2$s at %3$s h', [$booker, $name, $odo]),
-				$level === null => $l->t('%1$s returned %2$s at %3$s km', [$booker, $name, $odo]),
-				$hours => $l->t('%1$s returned %2$s at %3$s h, tank or battery at %4$s%%', [$booker, $name, $odo, (string)$level]),
-				default => $l->t('%1$s returned %2$s at %3$s km, tank or battery at %4$s%%', [$booker, $name, $odo, (string)$level]),
-			},
+			// TRANSLATORS: %3$s is a counter reading with its unit, such as "52140 km", "52140 mi" or "812 h".
+			Vehicle::NOTICE_RETURNED => $level === null
+				? $l->t('%1$s returned %2$s at %3$s', [$booker, $name, $odo])
+				// TRANSLATORS: %3$s is a counter reading with its unit, such as "52140 km"; %4$s%% a share, such as "75%".
+				: $l->t('%1$s returned %2$s at %3$s, tank or battery at %4$s%%', [$booker, $name, $odo, (string)$level]),
 			default => throw new UnknownNotificationException(),
 		};
 	}

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service;
 
+use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -19,9 +20,11 @@ use OCA\NextFleet\Jurisdiction\IRateProvider;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Jurisdiction\MileageClaim;
 use OCA\NextFleet\Service\Completeness;
+use OCA\NextFleet\Service\LogbookPeriods;
 use OCA\NextFleet\Service\MileageClaimExport;
 use OCA\NextFleet\Service\VehicleAccess;
 use OCA\NextFleet\Service\VehicleService;
+use OCP\IDateTimeZone;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -41,6 +44,8 @@ class MileageClaimExportTest extends TestCase {
 	private array $tripRows = [];
 	private int $nextId = 1;
 	private string $odoUnit = 'km';
+	/** The distance the rate pays for. */
+	private string $rateUnit = 'km';
 	private bool $hasRates = true;
 	private bool $hasRenderer = true;
 	/** Whether the owner shares the costs with the driver. */
@@ -97,6 +102,7 @@ class MileageClaimExportTest extends TestCase {
 			};
 		});
 		$rates->method('mileageSourceUrl')->willReturn(self::SOURCE);
+		$rates->method('mileageUnit')->willReturnCallback(fn (): string => $this->rateUnit);
 
 		$renderer = $this->createMock(IClaimRenderer::class);
 		$renderer->method('render')->willReturnCallback(function (MileageClaim $claim): string {
@@ -126,7 +132,12 @@ class MileageClaimExportTest extends TestCase {
 
 		$jurisdictions = new Jurisdictions($container);
 
-		return new MileageClaimExport($fleet, $trips, $jurisdictions, new Completeness($jurisdictions), $logger);
+		$audit = $this->createMock(AuditMapper::class);
+		$audit->method('findForEntity')->willReturn([]);
+		$zone = $this->createMock(IDateTimeZone::class);
+		$zone->method('getTimeZone')->willReturn(new \DateTimeZone('UTC'));
+
+		return new MileageClaimExport($fleet, $trips, $jurisdictions, new Completeness($jurisdictions), $logger, new LogbookPeriods($audit), $zone);
 	}
 
 	/** @param array<string, mixed> $row */
@@ -179,11 +190,11 @@ class MileageClaimExportTest extends TestCase {
 		$this->assertSame(2026, $claim->year);
 		$this->assertSame(self::SOURCE, $claim->sourceUrl);
 		$this->assertSame([1, 5], array_map(static fn (array $line): int => (int)$line['trip']->getId(), $claim->lines));
-		$this->assertSame([120, 33], array_map(static fn (array $line): ?int => $line['kilometres'], $claim->lines));
+		$this->assertSame([120, 33], array_map(static fn (array $line): ?int => $line['distance'], $claim->lines));
 		// 120 km × 30,0 ct and 33 km × 30,0 ct, in cents.
 		$this->assertSame([3600, 990], self::amounts($claim));
 		$this->assertSame(4590, $claim->total);
-		$this->assertSame(153, $claim->kilometres);
+		$this->assertSame(153, $claim->distance);
 	}
 
 	/**
@@ -214,9 +225,9 @@ class MileageClaimExportTest extends TestCase {
 
 		$this->assertSame([null, null, 1200], self::amounts($claim));
 		$this->assertNull($claim->lines[0]['rate']);
-		$this->assertNull($claim->lines[1]['kilometres']);
+		$this->assertNull($claim->lines[1]['distance']);
 		$this->assertSame(1200, $claim->total);
-		$this->assertSame(40, $claim->kilometres);
+		$this->assertSame(40, $claim->distance);
 	}
 
 	/**
@@ -229,10 +240,10 @@ class MileageClaimExportTest extends TestCase {
 
 		$claim = $this->claim();
 
-		$this->assertNull($claim->lines[0]['kilometres']);
+		$this->assertNull($claim->lines[0]['distance']);
 		$this->assertSame([null, 1200], self::amounts($claim));
 		$this->assertSame(1200, $claim->total);
-		$this->assertSame(40, $claim->kilometres);
+		$this->assertSame(40, $claim->distance);
 	}
 
 	/**
@@ -252,7 +263,7 @@ class MileageClaimExportTest extends TestCase {
 		// Each is still valued, so the reader sees what completing it is worth.
 		$this->assertSame([3600, 1200, 300], self::amounts($claim));
 		$this->assertSame(3600, $claim->total);
-		$this->assertSame(120, $claim->kilometres);
+		$this->assertSame(120, $claim->distance);
 	}
 
 	/** Half a cent rounds up, line by line, so the lines printed add up to the total printed. */
@@ -290,7 +301,7 @@ class MileageClaimExportTest extends TestCase {
 
 		$this->assertCount(1, $claim->lines);
 		$this->assertNull($claim->total);
-		$this->assertNull($claim->kilometres);
+		$this->assertNull($claim->distance);
 	}
 
 	/** A trip belongs to the year it set off in where it set off, as in the Fahrtenbuch. */
@@ -339,10 +350,46 @@ class MileageClaimExportTest extends TestCase {
 	}
 
 	/**
-	 * Unavailable, not empty: where the country states no rate, prints no claim, or the vehicle
-	 * counts hours, which no kilometre rate values.
+	 * A counter in miles under a rate per kilometre: each trip keeps its miles as read, and is
+	 * valued by its own kilometres, rounded half up alone, so the lines add up to the sums.
 	 */
-	public function testThereIsNoClaimWithoutARateAPageOrKilometres(): void {
+	public function testMilesAreValuedByEachTripsWholeKilometres(): void {
+		$this->odoUnit = 'mi';
+		$this->trip('2026-03-02T08:00:00', ['distance' => 10]);
+		$this->trip('2026-03-03T08:00:00', ['distance' => 311]);
+		$this->trip('2026-03-04T08:00:00', ['distance' => null, 'end_odo' => 50000]);
+
+		$claim = $this->claim();
+
+		$this->assertSame('km', $claim->unit);
+		$this->assertSame([10, 311, null], array_map(static fn (array $line): ?int => $line['read'], $claim->lines));
+		// 16.09344 km and 500.505984 km.
+		$this->assertSame([16, 501, null], array_map(static fn (array $line): ?int => $line['distance'], $claim->lines));
+		// 16 km × 30,0 ct and 501 km × 30,0 ct.
+		$this->assertSame([480, 15030, null], self::amounts($claim));
+		$this->assertSame(15510, $claim->total);
+		$this->assertSame(517, $claim->distance);
+	}
+
+	/** And the other way round: kilometres under a rate per mile. */
+	public function testKilometresAreValuedByEachTripsWholeMilesUnderARatePerMile(): void {
+		$this->rateUnit = 'mi';
+		$this->trip('2026-03-02T08:00:00', ['distance' => 100]);
+
+		$claim = $this->claim();
+
+		$this->assertSame('mi', $claim->unit);
+		$this->assertSame(100, $claim->lines[0]['read']);
+		// 62.137… mi × 30,0 ct.
+		$this->assertSame(62, $claim->lines[0]['distance']);
+		$this->assertSame([1860], self::amounts($claim));
+	}
+
+	/**
+	 * Unavailable, not empty: where the country states no rate, prints no claim, or the vehicle
+	 * counts hours, which no rate per distance values.
+	 */
+	public function testThereIsNoClaimWithoutARateAPageOrADistance(): void {
 		$this->trip('2026-03-02T08:00:00');
 
 		$this->hasRates = false;

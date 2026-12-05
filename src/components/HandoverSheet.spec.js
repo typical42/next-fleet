@@ -9,9 +9,11 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useVehiclesStore } from '../store/index.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BookingConflictError, checkIn, checkOut, createBooking } from '../services/api.js'
+import { BookingConflictError, checkIn, checkOut, createBooking, getVehicle, UnitsChangedError } from '../services/api.js'
 import HandoverSheet from './HandoverSheet.vue'
 
 vi.mock('../services/api.js', async (original) => ({
@@ -19,6 +21,7 @@ vi.mock('../services/api.js', async (original) => ({
 	checkIn: vi.fn(),
 	checkOut: vi.fn(),
 	createBooking: vi.fn(),
+	getVehicle: vi.fn(),
 }))
 
 vi.mock('@nextcloud/l10n', async (original) => ({
@@ -101,6 +104,7 @@ function button(wrapper, text) {
 }
 
 beforeEach(() => {
+	setActivePinia(createPinia())
 	vi.resetAllMocks()
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(FRIDAY_ONE_TWENTY)
@@ -122,8 +126,20 @@ describe('taking the car', () => {
 		await button(wrapper, 'Take the car').vm.$emit('click')
 		await flushPromises()
 
-		expect(checkOut).toHaveBeenCalledWith('v-1', MINE, { odo: 52140, level: 80, at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset() })
+		expect(checkOut).toHaveBeenCalledWith('v-1', MINE, { odo: 52140, level: 80, at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), units: { odo_unit: 'km' } })
 		expect(wrapper.emitted('saved')).toEqual([[out]])
+	})
+
+	/** The counter stated is a value in the counter unit, which ends a unit change's undo (store.measured()). */
+	it('ends the undo of a unit change with the counter it states', async () => {
+		vi.mocked(checkOut).mockResolvedValue({ ...MINE, state: /** @type {const} */ ('out') })
+		useVehiclesStore().reunited = { vehicle: 'v-1' }
+		const wrapper = sheet()
+
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(useVehiclesStore().reunited).toBeNull()
 	})
 
 	/** The owner or a manager taking someone else's booking is not the one who drives. */
@@ -239,6 +255,12 @@ describe('taking the car', () => {
 describe('giving the car back', () => {
 	const OUT = { ...MINE, state: /** @type {const} */ ('out'), out_odo: 52140, may: ['check_in'] }
 
+	it('asks for the counter of a vehicle in miles in miles', () => {
+		const wrapper = sheet(OUT, null, { ...VEHICLE, odo_unit: 'mi' })
+
+		expect(field(wrapper, 'Counter reading (mi)').props('helperText')).toBe('Taken at 52,140 mi')
+	})
+
 	it('asks for the counter afresh, names the one it was taken at, and checks in with the note', async () => {
 		const answer = /** @type {any} */ ({ ...OUT, state: 'returned', trip_draft: {} })
 		vi.mocked(checkIn).mockResolvedValue(answer)
@@ -251,7 +273,40 @@ describe('giving the car back', () => {
 		await button(wrapper, 'Return the car').vm.$emit('click')
 		await flushPromises()
 
-		expect(checkIn).toHaveBeenCalledWith('v-1', OUT, { odo: 52310, notes: 'Wiper fluid low', at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset() })
+		expect(checkIn).toHaveBeenCalledWith('v-1', OUT, { odo: 52310, notes: 'Wiper fluid low', at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), units: { odo_unit: 'km' } })
+		expect(wrapper.emitted('saved')).toEqual([[answer]])
+	})
+
+	/**
+	 * 52 310 typed as kilometres is not 52 310 miles. The sheet keeps the number for the driver to
+	 * check against the unit the vehicle now counts in, and sends nothing until they do.
+	 */
+	it('keeps the counter and reads the vehicle again when its units changed meanwhile', async () => {
+		vi.mocked(checkIn).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, odo_unit: 'mi', odo_value: 32505 }))
+		const answer = /** @type {any} */ ({ ...OUT, state: 'returned', trip_draft: {} })
+		vi.mocked(checkIn).mockResolvedValueOnce(answer)
+		const wrapper = sheet(OUT)
+
+		await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52310')
+		await button(wrapper, 'Return the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(getVehicle).toHaveBeenCalledWith('v-1')
+		expect(wrapper.getComponent(NcNoteCard).props()).toMatchObject({ type: 'warning', text: 'The units of this vehicle changed while you had this open. Check the numbers before you save again.' })
+		expect(field(wrapper, 'Counter reading (km)').props('modelValue')).toBe('52310')
+		// The booking's counter was converted too, but the sheet holds the copy it opened on.
+		expect(field(wrapper, 'Counter reading (km)').props('helperText')).toBe('')
+		expect(checkIn).toHaveBeenCalledTimes(1)
+		expect(wrapper.emitted('saved')).toBeUndefined()
+
+		// The parent hands the sheet the vehicle the store read again.
+		await wrapper.setProps({ vehicle: { ...VEHICLE, odo_unit: 'mi', odo_value: 32505 } })
+		await field(wrapper, 'Counter reading (mi)').vm.$emit('update:modelValue', '32505')
+		await button(wrapper, 'Return the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(checkIn).toHaveBeenLastCalledWith('v-1', OUT, expect.objectContaining({ odo: 32505, units: { odo_unit: 'mi' } }))
 		expect(wrapper.emitted('saved')).toEqual([[answer]])
 	})
 })
@@ -278,7 +333,7 @@ describe('taking it now', () => {
 			ends_at: new Date(2026, 9, 2, 17, 30).getTime() / 1000,
 			ends_at_off: -new Date(2026, 9, 2, 17, 30).getTimezoneOffset(),
 		})
-		expect(checkOut).toHaveBeenCalledWith('v-1', BOOKED_NOW, { odo: 52000, at_off: off })
+		expect(checkOut).toHaveBeenCalledWith('v-1', BOOKED_NOW, { odo: 52000, at_off: off, units: { odo_unit: 'km' } })
 		expect(wrapper.emitted('saved')).toEqual([[{ ...BOOKED_NOW, state: /** @type {const} */ ('out') }]])
 	})
 

@@ -421,6 +421,36 @@ class ReminderTest extends TestCase {
 		$this->assertSame(['oil_change', 'brake_fluid', 'tyre_swap'], array_column($this->reminders->templates(self::OWNER, $elsewhere->getUuid()), 'key'));
 	}
 
+	/**
+	 * The service intervals count in km. A vehicle in miles gets them in miles, rounded to a
+	 * hundred, as a starting point the sheet lets the user change; hours have no factor and take
+	 * them as they are.
+	 */
+	public function testAVehicleInMilesIsOfferedItsIntervalsInMiles(): void {
+		$miles = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'odo_unit' => 'mi']);
+		$tractor = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 124', 'vehicle_type' => 'tractor', 'odo_unit' => 'h']);
+
+		$offered = array_column($this->reminders->templates(self::OWNER, $miles->getUuid()), null, 'key')['oil_change'];
+		$written = $this->reminders->create(self::OWNER, $miles->getUuid(), ['template_key' => 'oil_change', 'due_date' => '2027-03-31', 'due_odo' => 20000]);
+
+		// 15000 km is 9320.6 mi, 1000 km 621.4 mi.
+		$this->assertSame([9300, 600], [$offered['recur_odo'], $offered['lead_odo']]);
+		$this->assertSame([9300, 600], [$written['recur_odo'], $written['lead_odo']]);
+		$hours = array_column($this->reminders->templates(self::OWNER, $tractor->getUuid()), null, 'key')['oil_change'];
+		$this->assertSame([15000, 1000], [$hours['recur_odo'], $hours['lead_odo']]);
+	}
+
+	/** Nothing on the way converts: every 10000 mi is every 10000 mi. */
+	public function testAReminderEveryTenThousandMilesRecursAtExactlyTenThousandMiles(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'odo_unit' => 'mi']);
+		$this->odometer->record(self::OWNER, $vehicle->getUuid(), ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 10050]);
+		$written = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => Reminder::ODO, 'due_odo' => 10000, 'recur_odo' => 10000]);
+
+		$dismissed = $this->reminders->dismiss(self::OWNER, $vehicle->getUuid(), $written['uuid'], $written['updated_at']);
+
+		$this->assertSame([20000, 10000], [$dismissed['due_odo'], $dismissed['recur_odo']]);
+	}
+
 	/** A new car's first HU/AU comes later than its cadence, so the sticker question can prefill it. */
 	public function testTheInspectionTemplateStatesWhenTheFirstOneIsDue(): void {
 		$car = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'vehicle_type' => 'car', 'jurisdiction' => 'de']);

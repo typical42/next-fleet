@@ -158,6 +158,20 @@ class NotifierTest extends TestCase {
 		$this->assertSame('B-XY 123: Oil change is due at 1500 h', $parsed);
 	}
 
+	public function testALeadInMilesNamesTheMiles(): void {
+		$parsed = null;
+		$notification = $this->notification('odo', null, 10000);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(reminder: self::reminder(null, 10000), unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame('B-XY 123: Oil change is due at 10000 mi', $parsed);
+	}
+
 	/** What the notice said when it rang stays, though the plate changed and a name came since. */
 	public function testAPlatedNoticeKeepsThePlateItRangWith(): void {
 		$parsed = null;
@@ -450,6 +464,65 @@ class NotifierTest extends TestCase {
 		$this->assertSame('erased-x returned B-XY 123 at 812 h', $parsed);
 	}
 
+	/** @return array<string, array{array<string, int|null>, string}> */
+	public static function returnsInMiles(): array {
+		return [
+			'with a level' => [['odo' => 52140, 'level' => 75], 'Dave returned B-XY 123 at 52140 mi, tank or battery at 75%'],
+			'without' => [['odo' => 52140, 'level' => null], 'Dave returned B-XY 123 at 52140 mi'],
+		];
+	}
+
+	/**
+	 * @param array<string, int|null> $p
+	 */
+	#[DataProvider('returnsInMiles')]
+	public function testAReturnInMilesNamesTheMiles(array $p, string $expected): void {
+		$booking = new Booking();
+		$booking->setUserId('dave');
+		$parsed = null;
+		$notification = $this->eventNotice('returned', $p);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(null, $booking, unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame($expected, $parsed);
+	}
+
+	/** @return array<string, array{array<string, int|string|null>, string}> */
+	public static function returnsAfterAUnitChange(): array {
+		return [
+			'sent with its unit' => [['odo' => 52140, 'level' => null, 'odo_unit' => 'km'], 'Dave returned B-XY 123 at 52140 km'],
+			'sent before notices named it' => [['odo' => 52140, 'level' => null], 'Dave returned B-XY 123 at 52140 mi'],
+		];
+	}
+
+	/**
+	 * A conversion since changes the booking's counter, not the notice: it reads in the unit it
+	 * was sent in.
+	 *
+	 * @param array<string, int|string|null> $p
+	 */
+	#[DataProvider('returnsAfterAUnitChange')]
+	public function testAReturnReadsInTheUnitItWasSentIn(array $p, string $expected): void {
+		$booking = new Booking();
+		$booking->setUserId('dave');
+		$parsed = null;
+		$notification = $this->eventNotice('returned', $p);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(null, $booking, unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame($expected, $parsed);
+	}
+
 	public function testABookingEventTheReaderNoLongerSeesIsProcessed(): void {
 		$booking = new Booking();
 		$booking->setUserId('dave');
@@ -686,7 +759,7 @@ class NotifierTest extends TestCase {
 	}
 
 	/**
-	 * @param array<string, int|null> $p
+	 * @param array<string, int|string|null> $p
 	 * @return INotification&\PHPUnit\Framework\MockObject\MockObject
 	 */
 	private function eventNotice(string $event, array $p): INotification {

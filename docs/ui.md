@@ -73,7 +73,7 @@ Where the country requires an inspection and none is set, the banner asks "When 
 **The timeline** pages 50 rows at a time, with the month as a sticky header.
 Five years of a company car is thousands of rows.
 At most four pages stay on screen, and *Show newer entries* brings older pages back from memory.
-Under [Logbook mode](architecture.md#logbook-mode), each month header also states its unaccounted kilometres, for the whole month from the first page on.
+Under [Logbook mode](architecture.md#logbook-mode), each month header also states its unaccounted distance in the counter unit, for the whole month from the first page on.
 
 **A row states the figure the driver gave**: a trip's distance or its end counter, never both and never one worked out from the other ([odometer rules](architecture.md#odometer-rules)).
 Flags are words, not colours.
@@ -97,7 +97,7 @@ Drawn in [design/components.md#frontend](design/components.md#frontend).
 | **Inbox** | The receipts waiting in the inbox folder ([below](#the-inbox-screen)) | Attach |
 | **Partners** | The owner's partner list ([ADR 0013](adr/0013-a-partner-is-a-record-the-trip-keeps-its-text.md)); one partner opens with its fields, its trips over a range with a CSV, *Merge…* and *Delete…*. In the navigation for whoever owns a vehicle or keeps a list (the access table below). | Save |
 | **Reports** | The logbook and the mileage claim, as a page to print ([ADR 0005](adr/0005-no-pdf-library.md)) | Open |
-| **Personal settings** | Country, "I reclaim VAT", grid factor, inbox folder, *Bookings need approval* under *Bookings* for an owner of a shared vehicle, and under *Cost centres and budgets* the owner's cost-centre list, behind the switch *Use cost centres and budgets* for an owner who shares no vehicle. A block on Nextcloud's settings page, with its own bundle. | Pick, it saves |
+| **Personal settings** | Country and the four units a new vehicle takes (counter in kilometres or miles, volume, gas, consumption), each from the region of the Nextcloud locale until chosen; "I reclaim VAT", grid factor, inbox folder, *Bookings need approval* under *Bookings* for an owner of a shared vehicle, and under *Cost centres and budgets* the owner's cost-centre list, behind the switch *Use cost centres and budgets* for an owner who shares no vehicle. A block on Nextcloud's settings page, with its own bundle. | Pick, it saves |
 
 **Reports** offers each button only where the country prints it, because any other opens a 404.
 Sold vehicles are offered too.
@@ -112,15 +112,21 @@ It reads every vehicle the person sees, or one, picked in *Vehicle*.
 Up to 24 months are cut into months, a longer range into years.
 *All time* is always years side by side: that is the year-over-year comparison.
 
-**Sections**, each a chart and a table, one per currency or unit, since nothing is summed across them:
+**Units:** *My units* (the default) or *Each vehicle's units*, kept per person as `figure_units`.
+A fleet is read in the units its reader thinks in; a vehicle's own are for checking one against its papers.
+The Partners page follows the same choice and shows no picker of its own.
+A consumption table writes each line's amounts in the unit the line names, not the vehicle's.
+
+**Sections**, each a chart and a table, one per currency, and one per unit under *Each vehicle's units*; nothing is summed across currencies, and hours always stand apart:
 
 - *Costs in {currency}*: energy, maintenance and expenses stacked, and each category's share of the range.
   For one vehicle and a calendar year with a budget, a meter under the chart holds the spent sum against the budget, yellow from 80 %, red from 100 %, where the warnings go out, and says whether it counts net or gross.
   It counts as the budget warning does, so it can differ from the bars.
-- *Cost per 100 km* or *per hour*: a line, the vehicle's own or the fleet's; under the fleet's, a table compares the vehicles by cost, distance and rate.
+- *Cost per 100 km*, *per 100 mi* or *per hour*: a line, the vehicle's own or the fleet's; under the fleet's, a table compares the vehicles by cost, distance and rate.
   A note says when a cost in a period without a distance is left out of the rate.
-- *Distance by trip category* (*Hours by …* on an hour meter): business, private and commute stacked.
-- *Distance by driver* (or *Hours by driver*): trips, distance and business share over the range.
+- *Distance by trip category (km)*, *(mi)* (*Hours by …* on an hour meter): business, private and commute stacked.
+  The unit is in the heading, so two sections under *Each vehicle's units* are two regions with two names.
+- *Distance by driver (km)*, *(mi)* (or *Hours by driver*): trips, distance and business share over the range.
   The owner and managers of a vehicle see every driver, anyone else only themselves, and the screen says so ([legal](legal.md)).
 - *By cost centre*: a table only, trips and distance per unit, then costs per currency, *No cost centre* last.
   It shows once an entry in the range names a cost centre; a row of *No cost centre* alone says nothing.
@@ -171,6 +177,12 @@ Rules for all five:
 
 - Everything that can be prefilled **is**, and every prefilled value is visibly editable.
 - Decimal fields take `7,2`, `7.2` and a receipt's `1.234,56` ([languages](#languages)).
+- **A money field takes the decimals of the vehicle's currency** (`moneyDigits()` in `src/utils/format.js`, from `Intl`).
+  None for JPY, so `5000,5` is refused in words that name the currency, and `5,000` groups as Intl writes it.
+  A field that still shows its stored amount saves it unchanged, even a fraction of a yen from an import.
+  Three for KWD, so `1.234` is a dinar and not a thousand: the column keeps cents, so the third decimal rounds half up, and the field shows *Saved as …* under it before the save.
+  The edit sheet's money fields and the budgets do the same, by the currency in the sheet.
+  Amounts on screen show the same decimals.
 - **The sheet never blocks on validation.**
   An odd counter is saved and flagged.
   A driver at a pump will not debug a form.
@@ -182,6 +194,13 @@ Rules for all five:
 - **A refused write offers _Save anyway_.**
   When the row moved on ([concurrency](architecture.md#concurrency)), the sheet says so.
   *Save anyway* reads the row back and writes what is on screen under the new token.
+- **A write in units the vehicle no longer has offers no _Save anyway_.**
+  Each sheet with a counter, volume or gas value sends the units it opened on ([api](api.md#units-the-sheet-showed)).
+  On 412 `units_changed` it keeps every value typed and asks for the numbers to be checked.
+  It reads again the vehicle, the row it edits, whose token a conversion moved, and what it prefilled.
+  A number it filled in that nobody changed (the edited row's, the counter as it stood, a handover's) takes the value read again.
+  The labels follow the new units; the next *Save* is the person's own click.
+  An edit saved after it offers no *Undo*: what the sheet opened on is in the old units.
   The person looking at it knows whether the other change matters.
 - **Undo, not "are you sure?".**
   Saving returns to where you were with a toast.
@@ -210,7 +229,7 @@ The code is no credential ([security](security.md#things-that-are-visible-in-the
 
 *Edit vehicle* has four sections, each under a heading, in this order:
 
-1. *Vehicle*: identity, registration, counter, energy, VIN, first registration, the HU/AU with its reminder recipients, tank, battery, country, Logbook mode, lifecycle, colour, notes.
+1. *Vehicle*: identity, registration, counter unit and engine hours, volume unit, gas unit (only with CNG), consumption unit (not on a counter of hours), energy, VIN, first registration, the HU/AU with its reminder recipients, tank, battery, country, Logbook mode, lifecycle, colour, notes.
 2. *Costs*: purchase price, residual value, currency, *Default cost centre* where the owner uses cost centres, the budgets, and *Drivers and viewers see costs*.
    The budgets show where the owner uses cost centres and budgets and the reader sees the costs: a row per year with its amount, net or gross.
    The owner adds a year, changes an amount and deletes one; each saves at once, like the access list, and a manager only reads.
@@ -304,10 +323,29 @@ The import sheet takes the vehicle sheet's place, so one dialog is open at a tim
 1. **The file**, from Nextcloud's picker.
    Nothing is uploaded.
 2. **The format**: one choice names the file and its record type, such as "CSV (Spritmonitor format) — costs".
+   The units the file does not say follow, preset to the vehicle's; a counter of hours asks none.
 3. **The preview**: counts in words ("New: 12. Already there: 3. Not readable: 1."), then only the questions the file leaves open.
    Every answer previews again.
 4. **The import**: the result is the undo toast.
    *Undo* takes back the whole import or nothing.
+
+### Changing units
+
+A vehicle created before 1.1.0 took kilometres and litres, whatever its owner measured in ([the unit change](architecture.md#the-unit-change)).
+Where its units differ from the owner's defaults, its page shows the owner one hint, "Are these the units you measure in?", with *Change units* and *Keep*.
+*Keep* answers it for good, on every machine.
+The edit sheet offers *Change units…* to the owner at any time; it takes that sheet's place, as the import does.
+The edit sheet shows a unit the vehicle's `units_frozen` names read-only, with a line that points to *Change units…*.
+A vehicle type picked there never changes a frozen counter unit; the sheet says the counter stays.
+
+1. **The question**, once for each unit that changes.
+   From the hint, each unit is preset to the owner's default; from the edit sheet, to the vehicle's own, so changing one unit asks nothing about the others.
+   "The numbers are already miles" relabels; "The numbers are kilometres: convert them" converts.
+   A unit inside a sentence is lower case in English (`unitNoun()`); the dropdowns keep their capitals.
+   Under Logbook Mode, and for a unit with no factor, the conversion is offered greyed, with a line that says why only the relabel is left.
+2. **The preview**: the last Reading, fill-up and tank before and after, how many values change, and each trip whose converted distance no longer fits its Readings.
+3. **The change**: the result is the undo toast, until an entry with a value in a unit ([architecture](architecture.md#the-unit-change)).
+   A refused undo says what ended it.
 
 ### Screens follow the role
 
@@ -350,11 +388,13 @@ Access through a group cannot be left: the screen names the group instead.
 
 - **Ask for five fields, not twelve.**
   Creating a vehicle asks plate, display name, make, model, engine and counter.
+  Its units are offered beside the counter, already set to the owner's defaults: few change them.
+  The gas unit shows for a CNG engine only.
   The rest arrives through a dismissible "complete this vehicle" hint.
   A twelve-field wall on first run loses people before their first record.
   The energies are not asked either: the server takes them from the engine.
 - **The country is not asked.**
-  It comes from the personal setting and changes in the edit sheet.
+  It comes from the personal setting, else from the region of the owner's locale, and changes in the edit sheet.
   A freelancer's vehicles are all in one country.
 - **Only what undo cannot reach asks.**
   Switching Logbook mode off asks: switching back on is a second flip, not a way back.
@@ -372,8 +412,15 @@ Access through a group cannot be left: the screen names the group instead.
   A traffic light has an icon and a word.
 - **Sort by urgency.**
   The overview is a to-do list, not an inventory.
-- **Never sum across currencies or units.**
-  Labels come from the vehicle: `€/100 km`, `€/h`.
+- **Never sum across currencies, nor across units unconverted.**
+  Only Statistics and Partners convert, to the reader's units under *My units*.
+  Labels come from the vehicle: `€/100 km`, `$/100 mi`, `€/h`.
+  A unit word comes from `src/utils/format.js`, never from a component.
+  It is Intl's where Intl has the unit, so a US gallon is `gal`, and `US gal` in British English; the same for `mpg` and `mpg US`.
+  The litre and the hour keep `l` and `h`, where Intl writes `L` and `hr` in some locales, so kilometres per litre are `km/l`.
+  Intl has no UK gallon, so the catalogue names it and its `UK mpg`.
+  CNG is `kg` from Intl, `m³` as written in every language, and `GGE` from the catalogue.
+  Intl writes a hundred of a unit, so the plural of each language holds: `100 mil` in Polish.
 - **One primary button per screen.**
   On the vehicle screen it is **New entry**, not *Edit vehicle*, which people need twice a year.
 - **Keyboard:** `n` starts the screen's primary action.
@@ -417,7 +464,8 @@ Ship both, worded differently.
 - **Units follow the vehicle, not the language.**
   English does not quietly become mpg.
   Each vehicle names its units ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
+  A string that names no unit shows for every counter, so German says "Zählerstand", never "Kilometerstand".
 - **CI checks it.**
-  `TranslationsTest` fails when a marked string is missing from a file, when a file holds a string nothing marks, or when `de_DE` says "du" or `de` says "Sie".
+  `TranslationsTest` fails when a marked string is missing from a file, when a file holds a string nothing marks, when `de_DE` says "du" or `de` says "Sie", or when German says "Kilometerstand" where English names no unit.
 
 Next: [The OCS API](api.md)

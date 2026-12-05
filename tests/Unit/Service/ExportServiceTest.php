@@ -124,12 +124,55 @@ class ExportServiceTest extends TestCase {
 		$this->assertSame(['Brakes', ''], [$record[7], $record[9]]);
 	}
 
+	/** The stored thousandths, with the unit they count beside them, as `currency` stands beside money. */
+	public function testAFillUpFileNamesTheVolumeItsAmountsCount(): void {
+		$energy = $this->createMock(EnergyMapper::class);
+		$energy->method('findBetween')->willReturn([
+			Energy::fromRow(['id' => 1, 'uuid' => 'f1', 'vehicle_id' => 7, 'filled_at' => gmmktime(10, 0, 0, 3, 1, 2026), 'filled_at_off' => -300, 'energy' => 'petrol', 'amount' => 10532, 'unit_price' => 3459, 'total' => 3643, 'created_by' => 'alice']),
+		]);
+		$service = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger(), ['plate' => 'US 1', 'odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'currency' => 'USD'], energy: $energy);
+
+		[$head, $fill] = array_map('str_getcsv', explode("\r\n", trim($service->csv('alice', self::VEHICLE, 2026, 'energy')['body'], "\u{FEFF}\r\n")));
+		$row = array_combine(array_map('strval', $head), $fill);
+
+		$this->assertSame(
+			['mi', 'us_gal', '10532', '3459', '3643', 'USD'],
+			[$row['odo_unit'], $row['volume_unit'], $row['amount'], $row['unit_price'], $row['total'], $row['currency']],
+		);
+	}
+
+	/** A CNG fill-up counts the gas unit, which the file names after the volume unit. */
+	public function testAFillUpFileNamesTheGasItsCngAmountsCount(): void {
+		$energy = $this->createMock(EnergyMapper::class);
+		$energy->method('findBetween')->willReturn([
+			Energy::fromRow(['id' => 1, 'uuid' => 'f1', 'vehicle_id' => 7, 'filled_at' => gmmktime(10, 0, 0, 3, 1, 2026), 'filled_at_off' => 60, 'energy' => 'cng', 'amount' => 4200, 'unit_price' => 1399, 'total' => 588, 'created_by' => 'alice']),
+		]);
+		$service = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger(), ['plate' => 'US 2', 'volume_unit' => 'us_gal', 'gas_unit' => 'gge', 'currency' => 'USD'], energy: $energy);
+
+		[$head, $fill] = array_map('str_getcsv', explode("\r\n", trim($service->csv('alice', self::VEHICLE, 2026, 'energy')['body'], "\u{FEFF}\r\n")));
+		$row = array_combine(array_map('strval', $head), $fill);
+
+		$this->assertSame(['us_gal', 'gge', 'cng', '4200'], [$row['volume_unit'], $row['gas_unit'], $row['energy'], $row['amount']]);
+	}
+
+	/** A reader that finds a column by its place still finds every 1.0.0 column: new ones come last. */
+	public function testAFillUpFileKeepsTheColumnsOf100InTheirPlaces(): void {
+		$service = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger());
+
+		$head = str_getcsv(explode("\r\n", ltrim($service->csv('alice', self::VEHICLE, 2026, 'energy')['body'], "\u{FEFF}"))[0]);
+
+		$this->assertSame(
+			['uuid', 'filled', 'filled_offset_min', 'odo', 'second_odo', 'odo_unit', 'energy', 'amount', 'unit_price', 'total', 'currency', 'vat_rate', 'full_tank', 'missed_previous', 'station', 'is_dc', 'location_kind', 'entered_by', 'cost_centre_code', 'cost_centre_name', 'volume_unit', 'gas_unit'],
+			$head,
+		);
+	}
+
 	/**
 	 * @param array<string, string> $vehicle
 	 * @param list<string> $may what the gate leaves on the vehicle
 	 */
 	private function service(ExpenseMapper $expenses, SpyLogger $logger, array $vehicle = ['plate' => 'B-XY 123'], array $may = ['view', 'costs'], ?EnergyMapper $energy = null, ?MaintenanceMapper $maintenance = null): ExportService {
-		$reached = Vehicle::fromRow(['id' => 7, 'uuid' => self::VEHICLE, 'currency' => 'EUR'] + $vehicle);
+		$reached = Vehicle::fromRow($vehicle + ['id' => 7, 'uuid' => self::VEHICLE, 'currency' => 'EUR']);
 		$reached->setMay($may);
 		$fleet = $this->createMock(VehicleService::class);
 		$fleet->method('reach')->willReturn($reached);

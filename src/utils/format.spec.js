@@ -5,11 +5,11 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import LABELS from '../../tests/Fixture/vehicle-labels.json'
-import { categoryWord, formatConsumption, formatCount, formatDecimal, formatDay, formatEnergyAmount, formatMoney, formatWallSide, fullMoment, formatMonth, formatOdometer, formatSpan, formatWhen, isoInstant, monthKey, nameOf, parseDay, parseDecimal, parseWhole, secondLabelOf, shortDate, subtitleOf } from './format.js'
+import { categoryWord, consumptionUnitWord, fieldWord, formatConsumption, formatCount, formatCounter, formatDecimal, formatDay, formatEnergyAmount, formatMoney, formatWallSide, fullMoment, gasUnitWord, moneyComplaint, gasWord, formatMonth, formatOdometer, formatSpan, formatWhen, hundredOf, isoInstant, monthKey, nameOf, parseDay, parseDecimal, parseMoney, parseWhole, secondLabelOf, shortDate, subtitleOf, unitWord, unitPriceWord, volumeUnitWord, volumeWord } from './format.js'
 
 vi.mock('@nextcloud/l10n', () => ({
 	getCanonicalLocale: () => 'en-GB',
-	t: (/** @type {string} */ app, /** @type {string} */ text) => text,
+	t: (/** @type {string} */ app, /** @type {string} */ text, /** @type {Record<string, string>} */ vars = {}) => text.replace(/\{(\w+)\}/g, (/** @type {string} */ whole, /** @type {string} */ key) => vars[key] ?? whole),
 }))
 
 describe('formatCount', () => {
@@ -24,18 +24,100 @@ describe('formatCount', () => {
 })
 
 describe('formatEnergyAmount', () => {
-	it('says litres for a fuel and kilowatt-hours for electricity', () => {
-		expect(formatEnergyAmount(48200, 'diesel', 'de-DE')).toBe('48,2 l')
-		expect(formatEnergyAmount(13456, 'electric', 'en-GB')).toBe('13.46 kWh')
-		expect(formatEnergyAmount(40000, 'petrol', 'en-GB')).toBe('40 l')
+	it('says the volume unit for a fuel and kilowatt-hours for electricity', () => {
+		expect(formatEnergyAmount(48200, 'diesel', { volume_unit: 'l' }, 'de-DE')).toBe('48,2 l')
+		expect(formatEnergyAmount(13456, 'electric', { volume_unit: 'us_gal' }, 'en-GB')).toBe('13.46 kWh')
+		expect(formatEnergyAmount(40000, 'petrol', { volume_unit: 'l' }, 'en-GB')).toBe('40 l')
+	})
+
+	/** A US pump states thousandths of a gallon, and so does the row. */
+	it('writes gallons to the thousandth, as the pump does', () => {
+		expect(formatEnergyAmount(10532, 'petrol', { volume_unit: 'us_gal' }, 'en-US')).toBe('10.532 gal')
+		expect(formatEnergyAmount(10532, 'petrol', { volume_unit: 'us_gal' }, 'en-GB')).toBe('10.532 US gal')
+		expect(formatEnergyAmount(9250, 'diesel', { volume_unit: 'uk_gal' }, 'en-GB')).toBe('9.25 UK gal')
+	})
+
+	/** "L" is what Intl writes in en-US; the screen of a vehicle in litres stays as it was. */
+	it('keeps the litre as l in every locale', () => {
+		expect(formatEnergyAmount(48200, 'diesel', { volume_unit: 'l' }, 'en-US')).toBe('48.2 l')
+	})
+})
+
+describe('CNG', () => {
+	/** Kilograms where Intl has them, m³ as the symbol every language writes, GGE from the catalogue. */
+	it('says the gas unit of the vehicle', () => {
+		expect(formatEnergyAmount(4200, 'cng', { volume_unit: 'l', gas_unit: 'kg' }, 'de-DE')).toBe('4,2 kg')
+		expect(formatEnergyAmount(4250, 'cng', { volume_unit: 'l', gas_unit: 'm3' }, 'en-GB')).toBe('4.25 m³')
+		expect(formatEnergyAmount(4125, 'cng', { volume_unit: 'us_gal', gas_unit: 'gge' }, 'en-US')).toBe('4.125 GGE')
+	})
+
+	/** A vehicle read before it named a gas unit filled CNG by the kilogram. */
+	it('counts kilograms where the vehicle names no gas unit', () => {
+		expect(formatEnergyAmount(4200, 'cng', { volume_unit: 'l' }, 'en-GB')).toBe('4.2 kg')
+	})
+
+	it('names each gas unit short and in words', () => {
+		expect(['kg', 'm3', 'gge'].map((unit) => gasWord(unit, 'en-US'))).toEqual(['kg', 'm³', 'GGE'])
+		expect(['kg', 'm3', 'gge'].map(gasUnitWord)).toEqual(['Kilograms', 'Cubic metres', 'Gasoline gallon equivalents'])
+	})
+
+	it('asks the price per one of the gas unit', () => {
+		expect(['kg', 'm3', 'gge'].map((unit) => unitPriceWord('cng', { volume_unit: 'us_gal', gas_unit: unit })))
+			.toEqual(['Price per kilogram', 'Price per cubic metre', 'Price per GGE'])
+	})
+
+	it('says the gas unit per 100 of the counter', () => {
+		expect(formatConsumption({ value: 4.06, per: 'km', unit: null }, 'cng', { volume_unit: 'l', gas_unit: 'kg' }, 'de-DE')).toBe('4,1 kg/100 km')
+		expect(formatConsumption({ value: 2.5, per: 'mi', unit: null }, 'cng', { volume_unit: 'us_gal', gas_unit: 'gge' }, 'en-US')).toBe('2.5 GGE/100 mi')
+	})
+})
+
+describe('volume words', () => {
+	it('names each volume unit short, as a label beside a field', () => {
+		expect([volumeWord('l', 'en-US'), volumeWord('us_gal', 'en-US'), volumeWord('us_gal', 'en-GB'), volumeWord('uk_gal', 'en-GB')])
+			.toEqual(['l', 'gal', 'US gal', 'UK gal'])
+	})
+
+	it('names each volume unit in words, as a choice between them', () => {
+		expect(['l', 'us_gal', 'uk_gal'].map(volumeUnitWord)).toEqual(['Litres', 'US gallons', 'UK gallons'])
+	})
+
+	it('asks the price per one of the volume unit, or per kWh', () => {
+		expect([unitPriceWord('petrol', { volume_unit: 'l' }), unitPriceWord('petrol', { volume_unit: 'us_gal' }), unitPriceWord('diesel', { volume_unit: 'uk_gal' }), unitPriceWord('electric', { volume_unit: 'us_gal' })])
+			.toEqual(['Price per litre', 'Price per US gallon', 'Price per UK gallon', 'Price per kWh'])
+	})
+
+	it('labels the tank in the volume unit of the vehicle', () => {
+		expect(fieldWord('tank_ml', { volume_unit: 'us_gal' })).toBe('Tank size (US gal)')
 	})
 })
 
 describe('formatConsumption', () => {
-	it('says litres or kWh per 100 km, or per hour on an hour counter', () => {
-		expect(formatConsumption({ value: 6.125, per: 'km' }, 'diesel', 'de-DE')).toBe('6,1 l/100 km')
-		expect(formatConsumption({ value: 18, per: 'km' }, 'electric', 'en-GB')).toBe('18.0 kWh/100 km')
-		expect(formatConsumption({ value: 4.5, per: 'h' }, 'diesel', 'en-GB')).toBe('4.5 l/h')
+	it('names the consumption unit the server worked the figure out in', () => {
+		expect(formatConsumption({ value: 6.125, per: 'km', unit: 'l_100km' }, 'diesel', { volume_unit: 'l' }, 'de-DE')).toBe('6,1 l/100 km')
+		expect(formatConsumption({ value: 6.2, per: 'mi', unit: 'l_100km' }, 'petrol', { volume_unit: 'l' }, 'en-US')).toBe('6.2 l/100 km')
+		expect(formatConsumption({ value: 15, per: 'km', unit: 'km_l' }, 'diesel', { volume_unit: 'l' }, 'ja-JP')).toBe('15.0 km/l')
+		expect(formatConsumption({ value: 30, per: 'mi', unit: 'mpg_us' }, 'petrol', { volume_unit: 'us_gal' }, 'en-US')).toBe('30.0 mpg')
+		expect(formatConsumption({ value: 41.37, per: 'mi', unit: 'mpg_uk' }, 'petrol', { volume_unit: 'l' }, 'en-GB')).toBe('41.4 UK mpg')
+	})
+
+	/** Intl writes plain "mpg" in en-US and "mpg US" where the imperial gallon is the norm. */
+	it('tells a US mpg from an imperial one where the reader might take it for one', () => {
+		expect(formatConsumption({ value: 30, per: 'mi', unit: 'mpg_us' }, 'petrol', { volume_unit: 'us_gal' }, 'en-GB')).toBe('30.0 mpg US')
+	})
+
+	it('says kWh per 100 of the counter, or the volume per hour, where no consumption unit applies', () => {
+		expect(formatConsumption({ value: 18, per: 'km', unit: null }, 'electric', { volume_unit: 'l' }, 'en-GB')).toBe('18.0 kWh/100 km')
+		expect(formatConsumption({ value: 25, per: 'mi', unit: null }, 'electric', { volume_unit: 'us_gal' }, 'en-US')).toBe('25.0 kWh/100 mi')
+		expect(formatConsumption({ value: 4.5, per: 'h', unit: null }, 'diesel', { volume_unit: 'l' }, 'en-GB')).toBe('4.5 l/h')
+		expect(formatConsumption({ value: 1.2, per: 'h', unit: null }, 'diesel', { volume_unit: 'us_gal' }, 'en-US')).toBe('1.2 gal/h')
+	})
+})
+
+describe('consumption unit words', () => {
+	it('names each consumption unit in words, as a choice between them', () => {
+		expect(['l_100km', 'km_l', 'mpg_us', 'mpg_uk'].map(consumptionUnitWord))
+			.toEqual(['Litres per 100 km', 'Kilometres per litre', 'Miles per US gallon', 'Miles per UK gallon'])
 	})
 })
 
@@ -63,11 +145,128 @@ describe('formatMoney', () => {
 	it('writes a code Intl does not know beside the amount rather than failing', () => {
 		expect(formatMoney(8210, 'X!', 'en-GB')).toBe('82.10 X!')
 	})
+
+	it('writes as many decimals as the currency has', () => {
+		expect(formatMoney(500000, 'JPY', 'en-US')).toBe('¥5,000')
+		expect(formatMoney(123, 'KWD', 'en-US')).toBe('KWD 1.230')
+	})
+
+	/** The column keeps hundredths whatever the currency; a yen with cents rounds on screen only. */
+	it('rounds a stored fraction of a yen on screen only', () => {
+		expect(formatMoney(500050, 'JPY', 'en-US')).toBe('¥5,001')
+	})
+})
+
+describe('parseMoney', () => {
+	it('reads an amount in a currency with cents as hundredths', () => {
+		expect(parseMoney('1.234,56', 'EUR')).toBe(123456)
+		expect(parseMoney('82.1', 'EUR')).toBe(8210)
+		expect(parseMoney('82.1', null)).toBe(8210)
+	})
+
+	it('reads whole yen and refuses a decimal', () => {
+		expect(parseMoney('5000', 'JPY')).toBe(500000)
+		expect(parseMoney('5.000', 'JPY')).toBe(500000)
+		expect(parseMoney('5000,5', 'JPY')).toBeNull()
+	})
+
+	/** Thousandths of a dinar are read, then kept as hundredths: the third decimal rounds half up. */
+	it('reads three decimals of a dinar and keeps two', () => {
+		expect(parseMoney('1.234', 'KWD')).toBe(123)
+		expect(parseMoney('1.235', 'KWD')).toBe(124)
+		expect(parseMoney('1,5', 'KWD')).toBe(150)
+		expect(parseMoney('1.2345', 'KWD')).toBeNull()
+	})
+
+	it('reads whole yen grouped as English writes them', () => {
+		expect(parseMoney('5,000', 'JPY')).toBe(500000)
+		expect(parseMoney('5,000,000', 'JPY')).toBe(500000000)
+		expect(parseMoney('5,00', 'JPY')).toBeNull()
+	})
+
+	/** A yen with cents came from a file or from before; a field still saying it saves it as it is. */
+	it('keeps a stored fraction of a yen the field still shows', () => {
+		expect(parseMoney('5000.5', 'JPY', 500050)).toBe(500050)
+		expect(parseMoney('5000,5', 'JPY', 500050)).toBe(500050)
+		expect(parseMoney('5000.6', 'JPY', 500050)).toBeNull()
+	})
+
+	it('reads a code as the server keeps it, in capitals and without spaces', () => {
+		expect(parseMoney('5000', ' jpy ')).toBe(500000)
+		expect(parseMoney('5000,5', ' jpy ')).toBeNull()
+	})
+
+	it('reads back what a money field shows, in every currency and locale', () => {
+		for (const locale of ['en-US', 'de-DE', 'ja-JP']) {
+			for (const cents of [0, 5, 8210, 123456, 99999999]) {
+				expect(parseMoney(formatDecimal(cents, 2, locale), 'EUR')).toBe(cents)
+				expect(parseMoney(formatDecimal(cents, 2, locale), 'KWD')).toBe(cents)
+				expect(parseMoney(formatDecimal(cents * 100, 2, locale), 'JPY')).toBe(cents * 100)
+			}
+		}
+	})
+})
+
+describe('moneyComplaint', () => {
+	it('says that a currency without cents takes a whole amount', () => {
+		expect(moneyComplaint('5000,5', 'JPY', 'That is not a price.')).toBe('Type a whole amount: JPY has no decimals.')
+		expect(moneyComplaint('a lot', 'JPY', 'That is not a price.')).toBe('That is not a price.')
+		expect(moneyComplaint('5000,5', 'EUR', 'That is not a price.')).toBe('That is not a price.')
+	})
+})
+
+describe('formatCounter', () => {
+	it('writes a count in the unit it was read in', () => {
+		expect(formatCounter(148320, 'km', 'de-DE')).toBe('148.320 km')
+		expect(formatCounter(92013, 'mi', 'en-US')).toBe('92,013 mi')
+		expect(formatCounter(1200, 'h', 'de-DE')).toBe('1.200 h')
+	})
+})
+
+describe('hundredOf', () => {
+	/** Polish writes "1 mila" but "100 mil": the word after a hundred is the plural. */
+	it('writes the hundred a rate is per as the language counts it', () => {
+		expect(hundredOf('km', 'de-DE')).toBe('100 km')
+		expect(hundredOf('mi', 'en-US')).toBe('100 mi')
+		expect(hundredOf('mi', 'pl-PL')).toBe('100 mil')
+	})
+})
+
+describe('unitWord', () => {
+	it('names a counter unit as a label shows it', () => {
+		expect(unitWord('km', 'en-US')).toBe('km')
+		expect(unitWord('mi', 'de-DE')).toBe('mi')
+		expect(unitWord('h', 'de-DE')).toBe('h')
+	})
+})
+
+/**
+ * A counter typed is the counter parsed, and an amount formatted and parsed again is the amount,
+ * in each locale: neither passes through a factor
+ * (docs/adr/0014-a-measured-value-keeps-its-unit.md). The server's side is
+ * tests/Integration/ValueAsWrittenTest.php.
+ */
+describe('a value written is the value read', () => {
+	let seed = 14
+	const next = () => {
+		seed = (seed * 48271) % 2147483647
+		return seed / 2147483647
+	}
+
+	it.each(['en-US', 'de-DE', 'ja-JP'])('in %s', (locale) => {
+		for (let i = 0; i < 500; i++) {
+			const counter = Math.floor(next() * 10_000_000)
+			expect(parseWhole(String(counter))).toBe(counter)
+			const thousandths = Math.floor(next() * 10_000_000)
+			expect(parseDecimal(formatDecimal(thousandths, 3, locale), 3)).toBe(thousandths)
+		}
+	})
 })
 
 describe('formatOdometer', () => {
 	it('takes its unit from the vehicle', () => {
 		expect(formatOdometer({ odo_value: 148320, odo_unit: 'km' }, 'de-DE')).toBe('148.320 km')
+		expect(formatOdometer({ odo_value: 92013, odo_unit: 'mi' }, 'en-US')).toBe('92,013 mi')
 		expect(formatOdometer({ odo_value: 1200, odo_unit: 'h' }, 'de-DE')).toBe('1.200 h')
 	})
 

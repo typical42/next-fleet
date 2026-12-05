@@ -60,11 +60,12 @@ function preview(more = {}) {
 let picked = /** @type {Promise<any>} */ (Promise.resolve([]))
 
 /**
+ * @param {object} [vehicle] - the vehicle it imports into
  * @return {Promise<import('@vue/test-utils').VueWrapper>} the sheet, once the picker answered
  */
-async function sheet() {
+async function sheet(vehicle = VEHICLE) {
 	const wrapper = shallowMount(ImportSheet, {
-		props: { vehicle: VEHICLE },
+		props: { vehicle },
 		global: {
 			renderStubDefaultSlot: true,
 			stubs: { NcDialog: { template: '<div class="dialog"><slot /><slot name="actions" /></div>' } },
@@ -155,10 +156,32 @@ describe('the import sheet', () => {
 			file_id: 42,
 			importer: 'lubelogger',
 			record_type: 'fuel',
-			units: { distance: 'km', volume: 'us_gal' },
+			units: { distance: 'km', volume: 'us_gal', gas: 'kg' },
 			tz: ZONE,
 			include_duplicates: false,
 		})
+	})
+
+	/** A file is most likely in the units its vehicle counts in: those are preset. */
+	it('presets the units of the vehicle', async () => {
+		const wrapper = await sheet({ ...VEHICLE, energy_types: ['petrol', 'cng'], odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'gge' })
+		await choose(wrapper, 'Format', 'lubelogger/fuel')
+
+		expect(select(wrapper, 'Distance in the file').props('modelValue').id).toBe('mi')
+		expect(select(wrapper, 'Volume in the file').props('modelValue').id).toBe('us_gal')
+		expect(select(wrapper, 'CNG in the file').props('modelValue').id).toBe('gge')
+	})
+
+	/** Hours convert to nothing else, so a counter of hours takes a file in hours and asks nothing. */
+	it('sends hours for a vehicle that counts them and asks no distance', async () => {
+		const wrapper = await sheet({ ...VEHICLE, odo_unit: 'h' })
+		await choose(wrapper, 'Format', 'lubelogger/odometer')
+		expect(select(wrapper, 'Distance in the file')).toBeUndefined()
+
+		await button(wrapper, 'Preview').vm.$emit('click')
+		await flushPromises()
+
+		expect(vi.mocked(previewImport).mock.calls[0][1].units).toEqual({ distance: 'h', volume: 'l', gas: 'kg' })
 	})
 
 	it('shows the columns, the counts, and each sample row left out with its reason', async () => {

@@ -234,6 +234,30 @@ class SeedAccessTest extends TestCase {
 	}
 
 	/**
+	 * The vehicles that measure in their own units are theirs to drive too, so each shows its
+	 * bookings: one handover the owner took, back with both counters in the vehicle's unit.
+	 */
+	public function testTheAccountDrivesTheVehiclesInTheirOwnUnitsEachBackFromAHandover(): void {
+		$expected = ['NF-SD 801' => [34661, 34702], 'NF-SL 802' => [61861, 61890], 'NF-SC 803' => [79112, 79160], 'NF-SO 804' => [24342, 24370], 'NF-SM 805' => [49070, 49112]];
+		$handed = [];
+		foreach (\OCP\Server::get(VehicleService::class)->list(self::DRIVER) as $vehicle) {
+			$plate = (string)$vehicle->getPlate();
+			if ($vehicle->getUserId() !== self::OWNER || !isset($expected[$plate])) {
+				continue;
+			}
+			$this->assertTrue($vehicle->jsonSerialize()['ever_granted'], $plate);
+			$bookings = \OCP\Server::get(BookingService::class)->list(self::OWNER, $vehicle->getUuid(), []);
+			$this->assertCount(1, $bookings, $plate);
+			$this->assertSame([self::OWNER, Booking::RETURNED], [$bookings[0]['user_id'], $bookings[0]['state']], $plate);
+			$handed[$plate] = [$bookings[0]['out_odo'], $bookings[0]['in_odo']];
+		}
+
+		ksort($expected);
+		ksort($handed);
+		$this->assertSame($expected, $handed);
+	}
+
+	/**
 	 * Seeding the account it was granted to retires that account's own demo fleet and nobody
 	 * else's: the owner's Passat, which it reaches, stays.
 	 */

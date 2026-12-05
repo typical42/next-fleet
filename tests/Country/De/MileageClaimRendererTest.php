@@ -28,9 +28,9 @@ class MileageClaimRendererTest extends TestCase {
 
 	/**
 	 * @param array<string, mixed> $row
-	 * @return array{trip: Trip, kilometres: ?int, rate: ?int, amount: ?int}
+	 * @return array{trip: Trip, read: ?int, distance: ?int, rate: ?int, amount: ?int}
 	 */
-	private function line(?int $kilometres, ?int $rate, ?int $amount, array $row = []): array {
+	private function line(?int $kilometres, ?int $rate, ?int $amount, array $row = [], ?int $read = null): array {
 		$id = $this->nextId++;
 		$trip = Trip::fromRow($row + [
 			'id' => $id,
@@ -40,7 +40,7 @@ class MileageClaimRendererTest extends TestCase {
 			'started_at_off' => 60,
 			'ended_at' => self::MONDAY + 5400,
 			'ended_at_off' => 60,
-			'distance' => $kilometres,
+			'distance' => $read ?? $kilometres,
 			'from_label' => 'Berlin, Büro',
 			'to_label' => 'Hamburg, Hafenstraße 1',
 			'purpose' => 'Abnahme',
@@ -48,16 +48,17 @@ class MileageClaimRendererTest extends TestCase {
 			'category' => Trip::BUSINESS,
 		]);
 
-		return ['trip' => $trip, 'kilometres' => $kilometres, 'rate' => $rate, 'amount' => $amount];
+		return ['trip' => $trip, 'read' => $read ?? $kilometres, 'distance' => $kilometres, 'rate' => $rate, 'amount' => $amount];
 	}
 
 	/**
-	 * @param list<array{trip: Trip, kilometres: ?int, rate: ?int, amount: ?int, missing?: list<string>, reconciled?: bool}> $lines
+	 * @param list<array{trip: Trip, read: ?int, distance: ?int, rate: ?int, amount: ?int, missing?: list<string>, reconciled?: bool}> $lines
 	 * @param array<string, string> $names the vehicle's plate, display name, make and model
+	 * @param list<array{at: int, from: string, to: string, converted: bool, stands: bool}> $unitChanges
 	 */
-	private function render(array $lines, ?int $total, ?int $kilometres, array $names = ['plate' => 'B-XY 123', 'manufacturer' => 'VW', 'model' => 'Caddy']): \DOMXPath {
-		$vehicle = Vehicle::fromRow(['id' => 7, 'jurisdiction' => 'de'] + $names);
-		$html = (new De\MileageClaimRenderer())->render(new MileageClaim($vehicle, 2026, $lines, $total, $kilometres, self::SOURCE));
+	private function render(array $lines, ?int $total, ?int $kilometres, array $names = ['plate' => 'B-XY 123', 'manufacturer' => 'VW', 'model' => 'Caddy'], string $odoUnit = 'km', array $unitChanges = []): \DOMXPath {
+		$vehicle = Vehicle::fromRow(['id' => 7, 'jurisdiction' => 'de', 'odo_unit' => $odoUnit] + $names);
+		$html = (new De\MileageClaimRenderer())->render(new MileageClaim($vehicle, 2026, $lines, $total, $kilometres, self::SOURCE, 'km', $unitChanges, new \DateTimeZone('Europe/Berlin')));
 
 		$document = new \DOMDocument();
 		$this->assertTrue($document->loadHTML($html, LIBXML_NOERROR));
@@ -118,6 +119,64 @@ class MileageClaimRendererTest extends TestCase {
 		$this->assertSame('de', $page->evaluate('string(/html/@lang)'));
 		$this->assertStringContainsString('B-XY 123', self::text($page, '//header'));
 		$this->assertStringContainsString('VW Caddy', self::text($page, '//header'));
+	}
+
+	/**
+	 * A counter in miles: each trip keeps its miles as read, and beside them the kilometres the
+	 * core valued. A note names the factor, so a tax officer can check each line.
+	 */
+	public function testMilesAreReadAsReadAndValuedInKilometres(): void {
+		$miles = ['plate' => 'B-US 1776', 'manufacturer' => 'Ford', 'model' => 'F-150'];
+		$page = $this->render([$this->line(501, 300, 15030, [], 311), $this->line(null, 300, null, [], null)], 15030, 501, $miles, 'mi');
+		$rows = $this->rows($page);
+
+		$this->assertSame('311', $rows[0]['Meilen']);
+		$this->assertSame('501', $rows[0]['Kilometer']);
+		$this->assertSame('0,30 €', $rows[0]['Satz je km']);
+		$this->assertSame('150,30 €', $rows[0]['Betrag']);
+		$this->assertSame('nicht angegeben', $rows[1]['Meilen']);
+		$this->assertSame('nicht angegeben', $rows[1]['Kilometer']);
+		$this->assertSame('Summe 501 150,30 €', self::sum($page));
+		$this->assertStringContainsString(
+			'Der Zähler dieses Fahrzeugs zählt Meilen. Zählerstände und Strecken stehen in Meilen, wie abgelesen. '
+			. 'Die Kilometer einer Fahrt sind ihre Meilen × 1,609344, kaufmännisch auf ganze Kilometer gerundet.',
+			self::text($page, '//body'),
+		);
+	}
+
+	/**
+	 * Miles a conversion made from kilometres were never read: the claim dates the conversion
+	 * and says so. 2027-01-04 23:30 UTC is already 5 January in Berlin, where the reader is.
+	 */
+	public function testMilesAConversionMadeAreDatedAndNotCalledRead(): void {
+		$body = self::text($this->render([$this->line(501, 300, 15030, [], 311)], 15030, 501, odoUnit: 'mi', unitChanges: [
+			['at' => 1799105400, 'from' => 'km', 'to' => 'mi', 'converted' => true, 'stands' => true],
+		]), '//body');
+
+		$this->assertStringContainsString('05.01.2027, 00:30 UTC+01:00: Einheiten geändert von km auf mi. Jeder Zählerstand wurde umgerechnet.', $body);
+		$this->assertStringContainsString(
+			'Der Zähler dieses Fahrzeugs zählt Meilen. Zählerstände und Strecken stehen in Meilen. '
+			. 'Die bis zum 05.01.2027, 00:30 UTC+01:00 erfassten Zählerstände und Strecken wurden dann von Kilometern in Meilen umgerechnet; sie sind nicht abgelesen. '
+			. 'Die Kilometer einer Fahrt sind ihre Meilen × 1,609344',
+			$body,
+		);
+	}
+
+	/** A derived trip on a counter in miles was worked out from what the counter read: miles. */
+	public function testADerivedTripInMilesSaysItCameFromTheMiles(): void {
+		$derived = $this->line(16, 300, 480, [], 10) + ['missing' => [], 'reconciled' => true];
+		$body = self::text($this->render([$derived], null, null, odoUnit: 'mi'), '//body');
+
+		$this->assertStringContainsString('1 Fahrt ist abgeleitet: aus dem Meilenstand erschlossen', $body);
+		$this->assertStringNotContainsString('Kilometerstand', $body);
+	}
+
+	/** A counter in kilometres needs no second column and no note. */
+	public function testKilometresNeedNoNote(): void {
+		$page = $this->render([$this->line(120, 300, 3600)], 3600, 120);
+
+		$this->assertArrayNotHasKey('Meilen', $this->rows($page)[0]);
+		$this->assertStringNotContainsString('Meilen', self::text($page, '//body'));
 	}
 
 	public function testTheSumIsTheTotalOfWhatWasValued(): void {

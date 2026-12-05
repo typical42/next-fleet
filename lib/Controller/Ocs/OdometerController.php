@@ -75,6 +75,7 @@ class OdometerController extends OCSController {
 	 * @param int|null $distance the distance driven since the Reading before
 	 * @param string|null $counter main, or second for the engine hours; main when left out
 	 * @param string|null $client_uuid a uuid of the client's for the new row: a retry under it answers that row
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_CREATED, NextFleetReading, array{}>|DataResponse<Http::STATUS_OK, NextFleetReading, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not log on this vehicle
 	 * @throws OCSNotFoundException no such vehicle
@@ -82,7 +83,7 @@ class OdometerController extends OCSController {
 	 * 201: the Reading
 	 * 200: the Reading an earlier create under the same `client_uuid` wrote
 	 * 400: a field is not what it holds, or both `value` and `distance` are given
-	 * 412: a Reading on the chain changed meanwhile; send it again
+	 * 412: a Reading on the chain changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -94,6 +95,7 @@ class OdometerController extends OCSController {
 		mixed $distance = null,
 		mixed $counter = null,
 		mixed $client_uuid = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => $this->created(
 			fn (): array => $this->service->record($this->userId(), $uuid, $this->request->getParams())->jsonSerialize(),
@@ -114,13 +116,14 @@ class OdometerController extends OCSController {
 	 * @param int|null $read_at_off required: its UTC offset in minutes
 	 * @param int|null $value required: the counter as read
 	 * @param string|null $counter main, or second for the engine hours; main when left out
+	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetReading, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not edit this Reading
 	 * @throws OCSNotFoundException no such vehicle or Odometer Entry
 	 *
 	 * 200: the Reading as corrected, with its new `updated_at`
 	 * 400: a field is not what it holds; the message names it
-	 * 412: the Reading changed since `updated_at`; read it again
+	 * 412: the Reading changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
@@ -132,6 +135,7 @@ class OdometerController extends OCSController {
 		mixed $read_at_off = null,
 		mixed $value = null,
 		mixed $counter = null,
+		mixed $units = null,
 	): DataResponse {
 		return $this->write(fn (): DataResponse => new DataResponse(
 			$this->service->update($this->userId(), $uuid, $reading, $this->token(), $this->request->getParams())->jsonSerialize(),

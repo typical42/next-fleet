@@ -12,7 +12,9 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
+use OCA\NextFleet\Migration\Version000014Date20261204000000;
 use OCP\Files\Folder;
+use OCP\IAppConfig;
 use OCP\IConfig;
 
 /**
@@ -24,12 +26,6 @@ use OCP\IConfig;
  */
 class PreferencesService {
 	/**
-	 * Also read by `VehicleService::jurisdictionOf()` under the same app id whenever a vehicle is
-	 * created, which is what makes the setting take effect.
-	 */
-	private const JURISDICTION = 'jurisdiction';
-
-	/**
 	 * The vehicles whose "complete this vehicle" hint this user has answered (docs/ui.md). A
 	 * preference rather than browser state, so the hint stays gone on the next machine - and per
 	 * vehicle, because the question is about one vehicle's missing fields and not about hints.
@@ -40,6 +36,8 @@ class PreferencesService {
 	 * from the missing details: one says nothing about the other.
 	 */
 	private const DISMISSED_LOGBOOK = 'dismissed_logbook_hints';
+	/** The vehicles whose question about their units this user has answered (docs/ui.md), likewise. */
+	private const DISMISSED_UNITS = 'dismissed_unit_hints';
 	/** One config value holds each list, so it has a bound like any field (docs/security.md). */
 	private const MAX_DISMISSED = 1_000;
 
@@ -71,6 +69,13 @@ class PreferencesService {
 	/** Above the dirtiest lignite plant, so a figure past it is a typo rather than a grid. */
 	private const GRID_MAX = 2000;
 
+	/**
+	 * The units the Statistics and Partners screens show their figures in (FigureUnits), the default
+	 * first: a person reads a fleet in the units they think in.
+	 */
+	private const FIGURE_UNITS = 'figure_units';
+	private const FIGURE_CHOICES = [FigureUnits::MINE, FigureUnits::VEHICLE];
+
 	/** What the header offers, the default first. Mirrors `PERIODS` in src/utils/period.js. */
 	private const PERIODS = ['last-12', 'this-year', 'last-year', 'month'];
 
@@ -79,6 +84,8 @@ class PreferencesService {
 		private Jurisdictions $jurisdictions,
 		private OwnFiles $files,
 		private VehicleService $vehicles,
+		private UnitDefaults $defaults,
+		private IAppConfig $appConfig,
 	) {
 	}
 
@@ -92,19 +99,17 @@ class PreferencesService {
 	public function forUser(string $userId): array {
 		return [
 			'preferences' => [
-				// As it stands, not as the list would correct it: a key the offered countries no
-				// longer hold is still what the next vehicle is written under, and a dropdown
-				// showing nothing selected says that more honestly than a silent default would.
-				self::JURISDICTION => $this->config->getUserValue(
-					$userId,
-					Application::APP_ID,
-					self::JURISDICTION,
-					Jurisdictions::DEFAULT,
-				),
+				// The Country and the units a new vehicle takes, stored or from the locale. A stored
+				// Country the offered ones no longer hold is shown as stored: it is still what the
+				// next vehicle is written under, and a dropdown showing nothing selected says that
+				// more honestly than a silent default would.
+				...$this->defaults->of($userId),
 				self::DISMISSED => $this->dismissed($userId, self::DISMISSED),
 				self::DISMISSED_LOGBOOK => $this->dismissed($userId, self::DISMISSED_LOGBOOK),
+				self::DISMISSED_UNITS => $this->dismissed($userId, self::DISMISSED_UNITS),
 				self::RECLAIM_VAT => $this->config->getUserValue($userId, Application::APP_ID, self::RECLAIM_VAT, '0') === '1',
 				self::KPI_PERIOD => $this->period($userId),
+				self::FIGURE_UNITS => $this->figureUnits($userId),
 				self::GRID_FACTOR => $this->gridFactor($userId),
 				// As stored, even once the folder is gone: GET /api/inbox is what says so.
 				self::INBOX => $this->inboxId($userId),
@@ -115,6 +120,10 @@ class PreferencesService {
 			],
 			// The vehicles the default for bookings is for: the screen offers it only where one is.
 			'owns_shared' => $this->vehicles->ownsShared($userId),
+			// The screen asks about the units of a vehicle created before (docs/ui.md).
+			'units_since' => $this->appConfig->hasKey(Application::APP_ID, Version000014Date20261204000000::UNITS_SINCE)
+				? $this->appConfig->getValueInt(Application::APP_ID, Version000014Date20261204000000::UNITS_SINCE)
+				: null,
 			'jurisdictions' => array_map(
 				// The name is English; the screen translates it (docs/ui.md#languages) and falls
 				// back to this. The export flags let the Reports screen offer each only where its
@@ -148,10 +157,19 @@ class PreferencesService {
 		// Read whole, then stored: one request is one answer, and a payload the second preference
 		// makes a bad request must not leave the first one changed behind a 400.
 		$values = [];
-		if (array_key_exists(self::JURISDICTION, $fields)) {
-			$values[self::JURISDICTION] = $this->registeredKey($fields[self::JURISDICTION]);
+		if (array_key_exists(UnitDefaults::JURISDICTION, $fields)) {
+			$values[UnitDefaults::JURISDICTION] = $this->registeredKey($fields[UnitDefaults::JURISDICTION]);
 		}
-		foreach ([self::DISMISSED, self::DISMISSED_LOGBOOK] as $key) {
+		foreach (UnitDefaults::UNITS as $key => $kind) {
+			if (array_key_exists($key, $fields)) {
+				$unit = $fields[$key];
+				if (!is_string($unit) || !in_array($unit, Units::of($kind), true)) {
+					throw new \InvalidArgumentException($key . ' is one of ' . implode(', ', Units::of($kind)));
+				}
+				$values[$key] = $unit;
+			}
+		}
+		foreach ([self::DISMISSED, self::DISMISSED_LOGBOOK, self::DISMISSED_UNITS] as $key) {
 			if (array_key_exists($key, $fields)) {
 				$values[$key] = json_encode($this->uuids($key, $fields[$key]), JSON_THROW_ON_ERROR);
 			}
@@ -174,6 +192,12 @@ class PreferencesService {
 				throw new \InvalidArgumentException(self::KPI_PERIOD . ' is one of ' . implode(', ', self::PERIODS));
 			}
 			$values[self::KPI_PERIOD] = $fields[self::KPI_PERIOD];
+		}
+		if (array_key_exists(self::FIGURE_UNITS, $fields)) {
+			if (!in_array($fields[self::FIGURE_UNITS], self::FIGURE_CHOICES, true)) {
+				throw new \InvalidArgumentException(self::FIGURE_UNITS . ' is one of ' . implode(', ', self::FIGURE_CHOICES));
+			}
+			$values[self::FIGURE_UNITS] = $fields[self::FIGURE_UNITS];
 		}
 		if (array_key_exists(self::GRID_FACTOR, $fields)) {
 			// Null clears it, and 0 is an answer: a tariff from nothing but wind.
@@ -284,6 +308,17 @@ class PreferencesService {
 	}
 
 	/**
+	 * Anything but each vehicle's own reads as the default, as an unknown period does.
+	 *
+	 * @return 'mine'|'vehicle'
+	 */
+	private function figureUnits(string $userId): string {
+		$stored = $this->config->getUserValue($userId, Application::APP_ID, self::FIGURE_UNITS, FigureUnits::MINE);
+
+		return $stored === FigureUnits::VEHICLE ? FigureUnits::VEHICLE : FigureUnits::MINE;
+	}
+
+	/**
 	 * A period a later release no longer offers reads as the default. Unlike a jurisdiction it
 	 * writes nothing under its name, so there is nothing to be honest about.
 	 */
@@ -307,7 +342,7 @@ class PreferencesService {
 		);
 
 		if (!is_string($value) || !in_array($value, $keys, true)) {
-			throw new \InvalidArgumentException(self::JURISDICTION . ' is one of ' . implode(', ', $keys));
+			throw new \InvalidArgumentException(UnitDefaults::JURISDICTION . ' is one of ' . implode(', ', $keys));
 		}
 
 		return $value;

@@ -38,6 +38,10 @@ It uses these Nextcloud settings:
   With the sharing API off, nobody gets access.
   With group sharing off, no group gets access.
   "Share only with group members" limits vehicles the same way.
+- **`default_locale` and `force_locale`** (`config.php`): a user who did not select units and a country gets them from the region of the locale.
+  For example, `en_US` gives miles, US gallons and US dollars.
+  Without a locale, NextFleet takes the language: `de` counts as Germany, and every other language gives kilometres, litres and no country.
+  Existing vehicles keep their units.
 
 ## Upgrade the app
 

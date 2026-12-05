@@ -131,7 +131,7 @@ async function dismiss(uuid) {
 						{{ nameOf(one.vehicle) }}
 					</NcButton>
 					<span class="hint__missing">
-						{{ t('nextfleet', 'Still missing: {fields}', { fields: fieldWords(one.missing) }) }}
+						{{ t('nextfleet', 'Still missing: {fields}', { fields: fieldWords(one.missing, one.vehicle) }) }}
 					</span>
 					<!-- Every row says "Dismiss": the label names the vehicle for a screen
 					     reader. -->

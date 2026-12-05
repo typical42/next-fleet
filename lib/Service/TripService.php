@@ -162,8 +162,9 @@ class TripService {
 		return $this->atomicRetry(function () use ($userId, $vehicle, $fields, $trip, $booking, $once): Trip {
 			// First: the Reading settles the vehicle's whole chain, so a second writer on it has
 			// to wait and settle on this one's (VehicleMapper::hold()).
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$once->check();
+			ShownUnits::check($vehicle, $fields);
 			$trip->linkPartner($this->partners->of($vehicle, $trip->getPartner()));
 			$this->costCentres->apply($trip, $vehicle, $fields, true);
 			$written = $this->trips->insert($trip);
@@ -309,9 +310,10 @@ class TripService {
 
 		// Looked up inside the transaction for the reason delete() gives.
 		return $this->atomicRetry(function () use ($userId, $vehicle, $tripUuid, $expectedUpdatedAt, $fields): Trip {
-			$this->vehicles->hold((int)$vehicle->getId());
+			$this->vehicles->holdUnits($vehicle);
 			$trip = $this->on($vehicle, $this->trips->findByUuid($tripUuid));
 			$this->fleet->change($userId, VehicleAccess::EDIT, $vehicle, $trip->getCreatedBy());
+			ShownUnits::check($vehicle, $fields);
 			$was = clone $trip;
 			$this->apply($trip, $fields);
 			if ($trip->getPartner() !== $was->getPartner()) {

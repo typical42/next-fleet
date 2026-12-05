@@ -41,13 +41,14 @@ flowchart LR
         notices(["Choose who hears of bookings, and of what<br/>own"])
         gate(["Make bookings wait for Approval<br/>own"])
         block(["Block one driver's Take it now<br/>own"])
+        units(["Change a vehicle's units, and undo it<br/>own"])
     end
     Viewer --- read & print
     Viewer -.-|while the owner shares them| costs
     Driver --- log & book & seen
     Driver -.-|unless the owner blocked it| takeNow
     Manager --- edit & any & import & costs & takeNow & answer & bookFor
-    Owner --- grant & exist & share & notices & gate & block
+    Owner --- grant & exist & share & notices & gate & block & units
 ```
 
 ### Access
@@ -243,7 +244,7 @@ flowchart LR
         find(["Find vehicles, access and audit rows<br/>vehicles, access, audit"])
         check(["Check and repair<br/>check, recompute, mail-test"])
         rounds(["Run a job's round now<br/>reminders --send, pending --finish"])
-        move(["Restore, transfer, import<br/>restore, transfer, import"])
+        move(["Restore, transfer, import, change units<br/>restore, transfer, import, units"])
         seed(["Seed a demo fleet<br/>seed"])
         erase(["Erase a deleted account"])
         finish(["Finish pending work"])

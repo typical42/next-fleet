@@ -23,6 +23,9 @@ use OCA\NextFleet\Migration\Version000010Date20261101000000;
 use OCA\NextFleet\Migration\Version000011Date20261104000000;
 use OCA\NextFleet\Migration\Version000012Date20261106000000;
 use OCA\NextFleet\Migration\Version000013Date20261125000000;
+use OCA\NextFleet\Migration\Version000014Date20261204000000;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Migration\SimpleMigrationStep;
 
@@ -36,11 +39,12 @@ final class MigrationSteps {
 	 * The fourth step writes rows after its schema change, so it is handed what it writes them
 	 * with; a schema test calls only changeSchema() and can pass stand-ins. The ninth asks the
 	 * connection which database it is on; the eleventh writes rows after its schema change too, and
-	 * the thirteenth asks the database and writes rows with what it is handed.
+	 * the thirteenth asks the database and writes rows with what it is handed, and the fourteenth
+	 * stamps the app's config.
 	 *
 	 * @return list<SimpleMigrationStep>
 	 */
-	public static function inOrder(IDBConnection $db, ReminderRecipientMapper $recipients, PartnerBackfill $partners): array {
+	public static function inOrder(IDBConnection $db, ReminderRecipientMapper $recipients, PartnerBackfill $partners, IAppConfig $config, ITimeFactory $time): array {
 		return [
 			new Version000001Date20260101000000(),
 			new Version000002Date20260909000000(),
@@ -55,6 +59,7 @@ final class MigrationSteps {
 			new Version000011Date20261104000000($db),
 			new Version000012Date20261106000000(),
 			new Version000013Date20261125000000($db, $partners),
+			new Version000014Date20261204000000($config, $time),
 		];
 	}
 

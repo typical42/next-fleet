@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service;
 
+use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
@@ -51,6 +52,9 @@ class EmissionService {
 			if ($fill->getEnergy() === 'electric') {
 				$charged = true;
 				$factor = $grid['grams'] ?? null;
+			} elseif ($fill->getEnergy() === Energy::GAS && !Units::hasFactor(Units::GAS, $vehicle->getGasUnit())) {
+				// A volume of gas has no mass without its pressure, so no factor applies to it.
+				$factor = null;
 			} else {
 				$factor = $rates->emissionFactorAt($fill->getEnergy(), Jurisdictions::localTime($fill->getFilledAt(), $fill->getFilledAtOff()));
 			}
@@ -58,8 +62,14 @@ class EmissionService {
 				$unstated = true;
 				continue;
 			}
-			// Millilitres × grams per litre, or watt-hours × grams per kWh: a thousandth either way.
-			$grams = ($grams ?? 0) + intdiv($fill->getAmount() * $factor + 500, 1000);
+			// Thousandths of a litre × grams per litre, thousandths of a kilogram × grams per
+			// kilogram, or watt-hours × grams per kWh: a thousandth each way. A liquid or a gas in
+			// another unit is worked out in litres or kilograms first.
+			$grams = ($grams ?? 0) + match (true) {
+				in_array($fill->getEnergy(), Energy::LIQUIDS, true) => (int)round(Units::convert($fill->getAmount(), Units::VOLUME, $vehicle->getVolumeUnit(), 'l') * $factor / 1000),
+				$fill->getEnergy() === Energy::GAS => (int)round(Units::convert($fill->getAmount(), Units::GAS, $vehicle->getGasUnit(), 'kg') * $factor / 1000),
+				default => intdiv($fill->getAmount() * $factor + 500, 1000),
+			};
 		}
 
 		return [

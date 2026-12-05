@@ -133,12 +133,14 @@ class BookingNoticesTest extends TestCase {
 	public function testOnlyTickedEventsAreTold(): void {
 		$this->listed = [$this->user('bea')];
 		$vehicle = $this->vehicle(['returned']);
+		$vehicle->setOdoUnit('mi');
 
 		$this->notices()->tell($vehicle, $this->booking('ann'), Vehicle::NOTICE_BOOKED, 'ann');
 		$this->notices()->tell($vehicle, $this->returned('ann'), Vehicle::NOTICE_RETURNED, 'ann');
 
 		$this->assertSame([Vehicle::NOTICE_RETURNED], array_column($this->sent, 'subject'));
-		$this->assertSame(['vehicle' => 'v-1', 'odo' => 12345, 'level' => 40], $this->sent[0]['parameters']);
+		// The unit too: a conversion since changes the booking's counter, not the notice.
+		$this->assertSame(['vehicle' => 'v-1', 'odo' => 12345, 'level' => 40, 'odo_unit' => 'mi'], $this->sent[0]['parameters']);
 	}
 
 	/** The booker hears of a cancel by the notice of their own (tellCancelled()), never twice. */

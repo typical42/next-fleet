@@ -24,7 +24,8 @@ import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { may } from '../utils/access.js'
 import { centreOptions } from '../utils/costCentres.js'
-import { decimalComplaint, energyWord, formatCount, formatDay, formatDecimal, jurisdictionWord, lifecycleWord, parseDay, parseDecimal, parseWhole } from '../utils/format.js'
+import { consumptionUnitWord, counterUnitWord, decimalComplaint, energyWord, formatCount, formatDay, formatDecimal, gasUnitWord, jurisdictionWord, lifecycleWord, moneyComplaint, moneySaved, parseDay, parseDecimal, parseMoney, parseWhole, unitNoun, volumeUnitWord, volumeWord } from '../utils/format.js'
+import { CONSUMPTION, DISTANCE, GAS, VOLUME, unitsOf } from '../utils/units.js'
 import { OFF_ROAD, REGISTRATION_HELP, addOnOptions, bodyOptions, categoryOptions, filterOptions, joinBody, joinCategory, splitBody, splitCategory, takesAddOn, typeOfCategory } from '../utils/registration.js'
 import { INSPECTION, inspectionOf, rewrite } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
@@ -40,7 +41,7 @@ const props = defineProps({
 	vehicle: { type: Object, default: null },
 })
 
-const emit = defineEmits(['close', 'created', 'import', 'saved'])
+const emit = defineEmits(['close', 'created', 'import', 'saved', 'units'])
 
 const store = useVehiclesStore()
 const preferences = usePreferencesStore()
@@ -119,12 +120,15 @@ const engines = computed(() => ['petrol', 'diesel', 'lpg', 'cng', 'electric', 'h
 // hybrid is not one of them - a plug-in hybrid is `hybrid` / `[petrol, electric]` (CONTEXT.md).
 const energies = computed(() => engines.value.filter((one) => one.id !== 'hybrid'))
 
-// Kilometres or engine hours: a tractor counts neither in km nor in miles, and miles are a
-// rendering of kilometres rather than a unit a vehicle is kept in (docs/contributing.md).
-const units = computed(() => [
-	{ id: 'km', label: t('nextfleet', 'Kilometres') },
-	{ id: 'h', label: t('nextfleet', 'Engine hours') },
-])
+// A distance, or engine hours for a tractor, which counts no distance. The vehicle keeps its
+// values in the unit chosen here (docs/adr/0014-a-measured-value-keeps-its-unit.md).
+const units = computed(() => ['km', 'mi', 'h'].map((id) => ({ id, label: counterUnitWord(id) })))
+// What a liquid is filled in, and the tank is measured in.
+const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitWord(id) })))
+// Offered only to a vehicle that takes CNG: nothing else counts in it.
+const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitWord(id) })))
+// How a liquid's consumption is shown. It holds no value, so it changes at any time.
+const consumptions = computed(() => unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitWord(id) })))
 
 const lifecycles = computed(() => ['active', 'laid_up', 'disposed']
 	.map((id) => ({ id, label: lifecycleWord(id) })))
@@ -137,12 +141,45 @@ const engine = ref(chosen(engines.value, props.vehicle?.engine))
 const energyTypes = ref((props.vehicle?.energy_types ?? [])
 	.map((/** @type {string} */ id) => chosen(energies.value, id))
 	.filter(Boolean))
-const odoUnit = ref(chosen(units.value, props.vehicle?.odo_unit ?? 'km'))
+// A new vehicle starts from the owner's defaults (docs/ui.md), read when the app opens.
+const startUnits = props.vehicle ?? preferences.unitDefaults ?? {}
+const odoUnit = ref(chosen(units.value, startUnits.odo_unit ?? 'km'))
+const volumeUnit = ref(chosen(volumes.value, startUnits.volume_unit ?? 'l'))
+const gasUnit = ref(chosen(gases.value, startUnits.gas_unit ?? 'kg'))
+const consumptionUnit = ref(chosen(consumptions.value, startUnits.consumption_unit ?? 'l_100km'))
+/** Each unit field by its column, with what it is picked from. */
+const UNIT_FIELDS = {
+	odo_unit: [odoUnit, units],
+	volume_unit: [volumeUnit, volumes],
+	gas_unit: [gasUnit, gases],
+	consumption_unit: [consumptionUnit, consumptions],
+}
+/**
+ * What each unit showed before the owner's defaults were known. A create leaves out a unit still
+ * showing it, so the server applies the defaults the sheet could not read.
+ *
+ * @type {Record<string, string|undefined>|null}
+ */
+let guessed = editing.value || preferences.unitDefaults !== null
+	? null
+	: Object.fromEntries(Object.entries(UNIT_FIELDS).map(([field, [held]]) => [field, held.value?.id]))
+// A unit touched is picked, even when it lands back on the guess: it freezes with the first value.
+for (const [field, [held]] of Object.entries(UNIT_FIELDS)) {
+	watch(held, () => {
+		if (guessed !== null) {
+			delete guessed[field]
+		}
+	})
+}
 const lifecycle = ref(chosen(lifecycles.value, props.vehicle?.lifecycle ?? 'active'))
 const jurisdiction = ref(text(props.vehicle?.jurisdiction))
-// Engine hours as a second counter beside the kilometres (docs/architecture.md#odometer-rules).
+// Engine hours as a second counter beside the distance (docs/architecture.md#odometer-rules).
 const countsHours = ref(props.vehicle?.second_unit === 'h')
-const offersHours = computed(() => odoUnit.value?.id === 'km')
+const offersHours = computed(() => unitsOf(DISTANCE).includes(odoUnit.value?.id ?? ''))
+// The gas unit is for CNG alone. A new vehicle takes its energies from the engine, as the server derives them.
+const takesCng = computed(() => editing.value
+	? energyTypes.value.some((one) => one.id === 'cng')
+	: engine.value?.id === 'cng')
 // Field J, its off-road suffix a switch of its own: nobody looks for `N3G` in a list.
 const storedCategory = splitCategory(props.vehicle?.eu_category)
 const categories = computed(() => categoryOptions(vehicleType.value?.id))
@@ -239,19 +276,46 @@ watch(logbookMode, (on) => {
 })
 
 /**
+ * The units the edit refuses (docs/api.md, `units_frozen`): shown read-only. Only the server knows
+ * the deleted rows that hold them.
+ */
+const frozen = computed(() => held.value?.units_frozen ?? { odo_unit: false, volume_unit: false, gas_unit: false })
+// The gas field hides without CNG, and the line would point at nothing.
+const showsFrozen = computed(() => frozen.value.odo_unit || frozen.value.volume_unit || (takesCng.value && frozen.value.gas_unit))
+/** Whether the type last chosen suggested a counter unit that a frozen counter kept from it. */
+const keptCounter = ref(false)
+
+// A frozen unit goes back as the vehicle now held has it: its field is read-only, and a value from
+// before a re-read would be refused again. Sync, so the save right after the re-read sends it.
+watch(held, (fresh) => {
+	for (const [field, [select, options]] of Object.entries(UNIT_FIELDS)) {
+		if (fresh?.units_frozen?.[/** @type {'odo_unit'|'volume_unit'|'gas_unit'} */ (field)] === true) {
+			select.value = chosen(options.value, /** @type {any} */ (fresh)[field]) ?? select.value
+		}
+	}
+}, { flush: 'sync' })
+
+/**
  * The type, and the unit it suggests: hours for a tractor or a generator, kilometres otherwise.
- * Only while nothing is counted - a Reading's number means what its unit meant when it was read.
+ * Never on a frozen counter, nor beside an hour counter that holds values.
  *
  * @param {{ id: string, label: string }|null} option - the type chosen
  */
 function chooseType(option) {
 	vehicleType.value = option
-	const counted = (held.value?.odo_value ?? null) !== null || (held.value?.second_value ?? null) !== null
-	if (option === null || counted) {
+	keptCounter.value = false
+	if (option === null) {
 		return
 	}
 
-	odoUnit.value = chosen(units.value, ['tractor', 'generator'].includes(option.id) ? 'h' : 'km')
+	// A car in miles stays in miles as a van; only hours give way, to the owner's distance.
+	const distance = odoUnit.value?.id === 'h' ? preferences.unitDefaults?.odo_unit ?? 'km' : odoUnit.value?.id
+	const suggested = ['tractor', 'generator'].includes(option.id) ? 'h' : distance
+	if (frozen.value.odo_unit || (held.value?.second_value ?? null) !== null) {
+		keptCounter.value = suggested !== odoUnit.value?.id
+		return
+	}
+	odoUnit.value = chosen(units.value, suggested)
 }
 
 /**
@@ -285,7 +349,7 @@ function typed() {
 		purchasePrice.value, residualEst.value, currency.value, color.value, notes.value,
 		formatDay(firstReg.value), formatDay(disposedAt.value), reminderMail.value,
 		vehicleType.value?.id, engine.value?.id, energyTypes.value.map((/** @type {{ id: string }} */ one) => one.id),
-		odoUnit.value?.id, lifecycle.value?.id, jurisdiction.value, countsHours.value, logbookMode.value,
+		odoUnit.value?.id, volumeUnit.value?.id, gasUnit.value?.id, consumptionUnit.value?.id, lifecycle.value?.id, jurisdiction.value, countsHours.value, logbookMode.value,
 		category.value?.id, offRoad.value, body.value?.id, addOn.value?.id, costsShared.value, bookingNotices.value,
 		approvalRule.value, costCentre.value,
 	])
@@ -374,6 +438,7 @@ const note = computed(() => {
  */
 onMounted(async () => {
 	if (!editing.value) {
+		await startFromDefaults()
 		return
 	}
 
@@ -394,6 +459,35 @@ onMounted(async () => {
 		countries.value = [...countries.value, { key: own, name: own }]
 	}
 })
+
+/**
+ * Only a sheet opened before the app read the preferences waits for them. Unread, the server
+ * applies them (unitsToSend()).
+ */
+async function startFromDefaults() {
+	if (guessed === null) {
+		return
+	}
+	try {
+		await preferences.load()
+	} catch {
+		return
+	}
+	// A unit the owner picked meanwhile stays.
+	for (const [field, [held, options]] of Object.entries(UNIT_FIELDS)) {
+		if (held.value?.id === guessed[field]) {
+			held.value = chosen(options.value, preferences.unitDefaults?.[field]) ?? held.value
+		}
+	}
+	guessed = null
+}
+
+/** @return {Record<string, string>} the units a create sends: each one picked or known */
+function unitsToSend() {
+	return Object.fromEntries(Object.entries(UNIT_FIELDS)
+		.filter(([field, [held]]) => guessed === null || held.value?.id !== guessed[field])
+		.map(([field, [held]]) => [field, held.value?.id ?? '']))
+}
 
 /**
  * Reads whether the vehicle needs an HU/AU and which reminder carries it. It answers for the
@@ -485,9 +579,12 @@ function fields(read) {
 		disposed_at: disposing.value ? formatDay(disposedAt.value) : '',
 		vin: vin.value,
 		odo_unit: odoUnit.value?.id ?? '',
+		volume_unit: volumeUnit.value?.id ?? '',
+		gas_unit: gasUnit.value?.id ?? '',
+		consumption_unit: consumptionUnit.value?.id ?? '',
 		second_unit: offersHours.value && countsHours.value ? 'h' : '',
-		purchase_price: decimal(purchasePrice, 2, t('nextfleet', 'That is not a purchase price.')),
-		residual_est: decimal(residualEst, 2, t('nextfleet', 'That is not a residual value.')),
+		purchase_price: money(purchasePrice, t('nextfleet', 'That is not a purchase price.'), props.vehicle?.purchase_price),
+		residual_est: money(residualEst, t('nextfleet', 'That is not a residual value.'), props.vehicle?.residual_est),
 		currency: currencyCode(currency.value),
 		jurisdiction: jurisdiction.value,
 		logbook_mode: logbookMode.value,
@@ -508,6 +605,17 @@ function fields(read) {
  */
 function tooLong(field, max) {
 	return t('nextfleet', 'The field {field} takes {max} characters at most.', { field, max: formatCount(max) })
+}
+
+/**
+ * Why a unit stays, by the column a `unit_in_use` refusal names.
+ *
+ * @type {Record<string, () => string>}
+ */
+const UNITS_KEPT = {
+	odo_unit: () => t('nextfleet', 'The counter unit cannot change any more: readings, trips, reminders or handovers are already recorded in it for this vehicle.'),
+	volume_unit: () => t('nextfleet', 'The volume unit cannot change any more: fill-ups or a tank size are already recorded in it for this vehicle.'),
+	gas_unit: () => t('nextfleet', 'The gas unit cannot change any more: CNG fill-ups are already recorded in it for this vehicle.'),
 }
 
 /**
@@ -542,6 +650,17 @@ async function attempt(work, kind) {
 			refused.value = kind
 		} else if (error instanceof RefusedError && error.reason === 'currency_in_use') {
 			failure.value = t('nextfleet', 'The currency cannot change any more: costs or a budget are already recorded in it for this vehicle. If only a budget holds it, the owner can delete the budget.')
+		} else if (error instanceof RefusedError && error.reason === 'unit_in_use') {
+			// The server's words start with the column it kept (VehicleService::update()).
+			const kept = error.message.split(' ')[0]
+			// The vehicle the sheet opened with did not know yet; the field locks at what is held.
+			if (held.value !== null && kept in UNITS_KEPT) {
+				held.value = { ...held.value, units_frozen: { ...frozen.value, [kept]: true } }
+			}
+			failure.value = [
+				UNITS_KEPT[kept]?.() ?? UNITS_KEPT.odo_unit(),
+				props.vehicle && may(props.vehicle, 'own') ? t('nextfleet', 'Cancel, then use "Change units…" instead.') : '',
+			].filter(Boolean).join(' ')
 		} else {
 			failure.value = REFUSALS[error.message]?.() ?? error.message
 		}
@@ -630,7 +749,7 @@ async function add() {
 			model: model.value,
 			engine: engine.value?.id ?? '',
 			vehicle_type: vehicleType.value?.id ?? '',
-			odo_unit: odoUnit.value?.id ?? '',
+			...unitsToSend(),
 			client_uuid: clientUuids.vehicle,
 		})
 	}
@@ -670,9 +789,9 @@ function text(value) {
 }
 
 /**
- * @param {number|null|undefined} value - the column's integer: millilitres, watt-hours, cents
+ * @param {number|null|undefined} value - the column's integer: thousandths of a volume, watt-hours, cents
  * @param {number} places - how many of its digits are decimals
- * @return {string} the field's text, in litres, kWh or euros
+ * @return {string} the field's text, in the volume unit, kWh or the currency
  */
 function decimalText(value, places) {
 	return value === null || value === undefined ? '' : formatDecimal(value, places)
@@ -680,7 +799,7 @@ function decimalText(value, places) {
 
 /**
  * A decimal as typed, as the integer its column keeps. Checked here: the server would refuse `55,5`
- * in words about millilitres the field does not show.
+ * in words about thousandths the field does not show.
  *
  * @param {import('vue').Ref<string>} input - the field
  * @param {number} places - how many decimals the column keeps
@@ -689,13 +808,39 @@ function decimalText(value, places) {
  * @throws {Error} when the field says something that is not a number
  */
 function decimal(input, places, complaint) {
+	return readField(input, (text) => parseDecimal(text, places), (text) => decimalComplaint(text, complaint))
+}
+
+/**
+ * Money as typed, in the decimals of the currency field as it stands, so an amount typed beside a
+ * new code takes that code's decimals. A field still showing what the vehicle was opened with
+ * saves that (parseMoney()).
+ *
+ * @param {import('vue').Ref<string>} input - the field
+ * @param {string} complaint - what to say when it cannot be read
+ * @param {number|null|undefined} stored - the column as the sheet opened on it
+ * @return {number|string} the hundredths, or the empty field that clears the column
+ * @throws {Error} when the field says something that is not a number
+ */
+function money(input, complaint, stored) {
+	return readField(input, (text) => parseMoney(text, currency.value, stored ?? null), (text) => moneyComplaint(text, currency.value, complaint))
+}
+
+/**
+ * @param {import('vue').Ref<string>} input - the field
+ * @param {(text: string) => number|null} parse - what reads it
+ * @param {(text: string) => string} complain - what to say when it cannot be read
+ * @return {number|string} the number, or the empty field that clears the column
+ * @throws {Error} when the field says something that is not a number
+ */
+function readField(input, parse, complain) {
 	if (input.value.trim() === '') {
 		return ''
 	}
 
-	const number = parseDecimal(input.value, places)
+	const number = parse(input.value)
 	if (number === null) {
-		throw new Error(decimalComplaint(input.value, complaint))
+		throw new Error(complain(input.value))
 	}
 
 	return number
@@ -785,6 +930,9 @@ function chosen(options, id) {
 					:searchable="false"
 					:calculate-position="placeDropdown"
 					@update:model-value="chooseType" />
+				<p v-if="keptCounter" class="sheet__wide sheet__hint">
+					{{ t('nextfleet', 'The counter stays in {unit}: values are already recorded in it.', { unit: unitNoun(odoUnit?.id ?? '') }) }}
+				</p>
 				<!-- The registration codes are data beside the type, which drives the rules; choosing one
 				     may pre-fill the type. Edited only: nobody has the certificate at hand on a create. -->
 				<fieldset v-if="editing" class="sheet__wide sheet__registration">
@@ -849,7 +997,7 @@ function chosen(options, id) {
 				<NcSelect v-model="odoUnit"
 					:options="units"
 					:input-label="t('nextfleet', 'Counter unit')"
-					:disabled="saving || !!created"
+					:disabled="saving || !!created || frozen.odo_unit"
 					:clearable="false"
 					:searchable="false"
 					:calculate-position="placeDropdown"
@@ -860,14 +1008,49 @@ function chosen(options, id) {
 					:disabled="saving"
 					inputmode="numeric" />
 
+				<!-- Switching off hides the hour field and keeps the hour Readings. Beside the unit,
+				     whose second counter it is. -->
+				<NcFormBoxSwitch v-if="editing && offersHours"
+					v-model="countsHours"
+					:label="t('nextfleet', 'Also counts engine hours')"
+					:description="t('nextfleet', 'Energy, maintenance and odometer entries also ask for the engine hours. If you switch this off, the recorded hours stay.')"
+					:disabled="saving" />
+				<!-- The other units beside the counter's, in the create sheet too. Each one freezes with
+				     its first value; the server says so (UNITS_KEPT). -->
+				<NcSelect v-model="volumeUnit"
+					:options="volumes"
+					:input-label="t('nextfleet', 'Volume unit')"
+					:disabled="saving || !!created || frozen.volume_unit"
+					:clearable="false"
+					:searchable="false"
+					:calculate-position="placeDropdown"
+					label="label" />
+				<NcSelect v-if="takesCng"
+					v-model="gasUnit"
+					:options="gases"
+					:input-label="t('nextfleet', 'Gas unit')"
+					:disabled="saving || !!created || frozen.gas_unit"
+					:clearable="false"
+					:searchable="false"
+					:calculate-position="placeDropdown"
+					label="label" />
+				<!-- A counter of hours has no consumption unit: its figure is per hour. -->
+				<NcSelect v-if="odoUnit?.id !== 'h'"
+					v-model="consumptionUnit"
+					:options="consumptions"
+					:input-label="t('nextfleet', 'Consumption unit')"
+					:disabled="saving || !!created"
+					:clearable="false"
+					:searchable="false"
+					:calculate-position="placeDropdown"
+					label="label" />
+				<p v-if="showsFrozen" class="sheet__wide sheet__hint">
+					{{ may(props.vehicle, 'own')
+						? t('nextfleet', 'A unit that already holds values is read-only here. To change it, use "Change units…".')
+						: t('nextfleet', 'A unit that already holds values is read-only here. The owner can change it with "Change units…".') }}
+				</p>
+
 				<template v-if="editing">
-					<!-- Switching off hides the hour field and keeps the hour Readings. Beside the unit,
-					     whose second counter it is. -->
-					<NcFormBoxSwitch v-if="offersHours"
-						v-model="countsHours"
-						:label="t('nextfleet', 'Also counts engine hours')"
-						:description="t('nextfleet', 'Energy, maintenance and odometer entries also ask for the engine hours. If you switch this off, the recorded hours stay.')"
-						:disabled="saving" />
 					<NcSelect v-model="energyTypes"
 						:options="energies"
 						:input-label="t('nextfleet', 'Energy types')"
@@ -912,10 +1095,10 @@ function chosen(options, id) {
 						class="sheet__wide"
 						:vehicle="props.vehicle.uuid"
 						:disabled="saving" />
-					<!-- Asked in litres, kWh and the vehicle's currency, kept as millilitres, watt-hours
-					     and cents (docs/contributing.md) - decimal() converts. -->
+					<!-- Asked in the volume unit, kWh and the vehicle's currency, kept as thousandths,
+					     watt-hours and cents (docs/contributing.md) - decimal() converts. -->
 					<NcTextField v-model="tank"
-						:label="t('nextfleet', 'Tank size (l)')"
+						:label="t('nextfleet', 'Tank size ({unit})', { unit: volumeWord(volumeUnit?.id ?? 'l') })"
 						:disabled="saving"
 						inputmode="decimal" />
 					<NcTextField v-model="battery"
@@ -983,10 +1166,12 @@ function chosen(options, id) {
 					</h3>
 					<NcTextField v-model="purchasePrice"
 						:label="t('nextfleet', 'Purchase price')"
+						:helper-text="moneySaved(purchasePrice, currency)"
 						:disabled="saving"
 						inputmode="decimal" />
 					<NcTextField v-model="residualEst"
 						:label="t('nextfleet', 'Residual value')"
+						:helper-text="moneySaved(residualEst, currency)"
 						:disabled="saving"
 						inputmode="decimal" />
 					<NcTextField v-model="currency"
@@ -1066,6 +1251,16 @@ function chosen(options, id) {
 				<div v-if="may(props.vehicle, 'edit') && props.vehicle.lifecycle !== 'disposed'" class="sheet__wide sheet__import">
 					<NcButton :disabled="saving || !pristine" @click="emit('import')">
 						{{ t('nextfleet', 'Import from a file…') }}
+					</NcButton>
+					<span v-if="!pristine" class="sheet__hint">
+						{{ t('nextfleet', 'Save or cancel your changes first.') }}
+					</span>
+				</div>
+				<!-- Changing a unit that holds values is the owner's, in a sheet of its own
+				     (docs/architecture.md#the-unit-change). The screen swaps this sheet for it. -->
+				<div v-if="may(props.vehicle, 'own')" class="sheet__wide sheet__import">
+					<NcButton :disabled="saving || !pristine" @click="emit('units')">
+						{{ t('nextfleet', 'Change units…') }}
 					</NcButton>
 					<span v-if="!pristine" class="sheet__hint">
 						{{ t('nextfleet', 'Save or cancel your changes first.') }}

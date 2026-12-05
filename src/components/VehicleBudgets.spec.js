@@ -117,6 +117,26 @@ describe('VehicleBudgets', () => {
 		expect(field(wrapper.find('.budgets__add'), 'Amount').props('modelValue')).toBe('')
 	})
 
+	it('takes the amount in the decimals of the vehicle\'s currency', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		vi.mocked(createBudget).mockResolvedValue({ ...THIS_YEAR, amount: 123457 })
+		const wrapper = await budgets({ ...OWNED, currency: 'KWD' })
+
+		await fill(wrapper, { year: '2031', amount: '1.234,567' })
+		expect(field(wrapper.find('.budgets__add'), 'Amount').props('helperText')).toBe('Saved as KWD 1,234.570')
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(createBudget).toHaveBeenCalledWith('v-1', { year: 2031, amount: 123457, net: false })
+	})
+
+	it('shows a budget in yen without decimals', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([{ ...THIS_YEAR, amount: 50000000 }])
+		const wrapper = await budgets({ ...OWNED, currency: 'JPY' })
+
+		expect(wrapper.findAll('.budgets__amount').map((one) => one.text())).toEqual(['JP¥500,000 net'])
+	})
+
 	it('starts on the current year', async () => {
 		vi.mocked(listBudgets).mockResolvedValue([])
 		const wrapper = await budgets()
@@ -162,6 +182,21 @@ describe('VehicleBudgets', () => {
 
 		expect(updateBudget).toHaveBeenCalledWith('v-1', THIS_YEAR, { amount: 550000, net: false })
 		expect(wrapper.findAll('.budgets__amount').map((one) => one.text())).toEqual(['€5,500.00 gross', '€6,000.00 gross'])
+	})
+
+	it('keeps a stored fraction of a yen when only net or gross changes', async () => {
+		const odd = { ...THIS_YEAR, amount: 500050 }
+		vi.mocked(listBudgets).mockResolvedValue([odd])
+		vi.mocked(updateBudget).mockResolvedValue({ ...odd, net: false })
+		const wrapper = await budgets({ ...OWNED, currency: 'JPY' })
+
+		await button(wrapper, 'Change').vm.$emit('click')
+		const row = wrapper.find('.budgets__edit')
+		await row.findComponent(NcCheckboxRadioSwitch).vm.$emit('update:modelValue', false)
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+
+		expect(updateBudget).toHaveBeenCalledWith('v-1', odd, { amount: 500050, net: false })
 	})
 
 	it('reads the list again when the budget changed somewhere else', async () => {

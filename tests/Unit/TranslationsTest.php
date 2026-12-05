@@ -136,6 +136,20 @@ class TranslationsTest extends TestCase {
 	}
 
 	/**
+	 * A source that names no unit shows for a counter in miles too, so its German says
+	 * "Zählerstand", never "Kilometerstand" (docs/ui.md#languages).
+	 */
+	public function testAnOdometerThatNamesNoUnitIsNoKilometreCounterInGerman(): void {
+		foreach (['de', 'de_DE'] as $language) {
+			foreach (self::catalogue($language) as $source => $translation) {
+				if (preg_match('/kilomet|\bkm\b/i', $source) !== 1) {
+					$this->assertStringNotContainsStringIgnoringCase('kilometerstand', $translation, $language . ' names kilometres in: ' . $source);
+				}
+			}
+		}
+	}
+
+	/**
 	 * Every string the Vue sources hand to `t()`, and every one the PHP sources hand to an
 	 * IL10N's `->t()` - the notifier's, which translate late (docs/architecture.md#reminder-engine).
 	 * The app id is spelled out in the Vue pattern because a call naming another app would be
@@ -158,7 +172,8 @@ class TranslationsTest extends TestCase {
 			);
 			foreach ($sources as $source) {
 				preg_match_all($pattern, (string)file_get_contents((string)$source), $matches);
-				$strings = array_merge($strings, $matches[1]);
+				// As JavaScript and PHP read a single-quoted literal: `Each vehicle\'s units` is the key `Each vehicle's units`.
+				$strings = array_merge($strings, array_map(static fn (string $literal): string => strtr($literal, ['\\\'' => '\'', '\\\\' => '\\']), $matches[1]));
 			}
 		}
 

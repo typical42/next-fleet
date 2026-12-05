@@ -13,17 +13,18 @@ import NcRadioGroupButton from '@nextcloud/vue/components/NcRadioGroupButton'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 
-import { BookingConflictError, ConflictError, RefusedError, energyPrefill, expensePrefill, listCostCentres, listReminders, maintenancePrefill, readEntry, tripPrefill } from '../services/api.js'
+import { BookingConflictError, ConflictError, RefusedError, UnitsChangedError, energyPrefill, expensePrefill, listBookings, listCostCentres, listReminders, maintenancePrefill, readEntry, tripPrefill } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
 import { centreOptions } from '../utils/costCentres.js'
-import { CATEGORIES, EXPENSE_CATEGORIES, MAINTENANCE_TYPES, categoryWord, decimalComplaint, energyWord, expenseWord, formatCount, formatDecimal, maintenanceWord, parseDecimal, parseWhole, tripCounterWords } from '../utils/format.js'
+import { CATEGORIES, EXPENSE_CATEGORIES, MAINTENANCE_TYPES, amountWord, categoryWord, counterUnitWord, decimalComplaint, energyWord, expenseWord, formatCount, formatDecimal, maintenanceWord, moneyComplaint, moneySaved, parseDecimal, parseMoney, parseWhole, tripCounterWords, unitPriceWord } from '../utils/format.js'
 import { closedByDefault, openByUrgency, reminderTitle, workOf } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { newUuid } from '../utils/uuid.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { shownUnits } from '../utils/units.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
@@ -72,6 +73,14 @@ const editing = props.entry !== null
 
 /** Which write the server last refused because the Entry moved on, if one was. */
 const refused = ref(/** @type {'save'|'delete'|null} */ (null))
+
+/**
+ * The vehicle as the sheet opened on it, whose units go with the write: the store may swap the
+ * prop meanwhile. Replaced only by the read after the server said the units changed.
+ */
+const shown = shallowRef(props.vehicle)
+/** The server refused the numbers because the vehicle's units changed since they were shown. */
+const unitsMoved = ref(false)
 
 // A fill-up is only of the vehicle's `energy_types` (docs/architecture.md#data-model).
 const energies = computed(() => (props.vehicle.energy_types ?? [])
@@ -145,6 +154,11 @@ const prefilledVat = ref('')
 const prefilledPrice = ref('')
 
 const electric = computed(() => energy.value?.id === 'electric')
+// What the amount and the price count in, by the energy and the vehicle's units.
+const amountLabel = computed(() => (electric.value
+	? t('nextfleet', 'Amount (kWh)')
+	: t('nextfleet', 'Amount ({unit})', { unit: amountWord(energy.value?.id ?? '', props.vehicle) })))
+const priceLabel = computed(() => unitPriceWord(energy.value?.id ?? '', props.vehicle))
 const stationList = useId()
 const stations = computed(() => [...new Set(prefilled.value.stations.map((one) => one.station))])
 
@@ -250,7 +264,7 @@ function follow(answer) {
 
 /** Takes the counter the last trip ended at as this one's start: the hint's *Use it*. */
 function startWhereLastEnded() {
-	startOdo.value = String(last.value?.end_odo)
+	startOdo.value = filled.startOdo = String(last.value?.end_odo)
 }
 
 watch([reminders, workType], ([listed, type]) => {
@@ -366,6 +380,9 @@ const note = computed(() => {
 	if (refused.value === 'delete') {
 		return { type: 'warning', text: t('nextfleet', 'This entry was changed somewhere else while you had it open. Deleting again removes it as it now stands.') }
 	}
+	if (unitsMoved.value) {
+		return { type: 'warning', text: t('nextfleet', 'The units of this vehicle changed while you had this open. Check the numbers before you save again.') }
+	}
 
 	return null
 })
@@ -382,15 +399,19 @@ const clientUuid = newUuid()
  */
 function save() {
 	return attempt(async () => {
-		const fields = fieldsOfKind()
+		const typed = fieldsOfKind()
+		const measured = measuredIn(typed)
+		const fields = { ...typed, ...shownUnits(shown.value, measured) }
 		if (editing) {
 			const written = await store.revise(props.vehicle.uuid, kind.value, await current(), fields)
-			store.wrote(props.vehicle.uuid, kind.value, written, before)
+			// The way back counts in the units it was read in, so a unit change since refuses it.
+			store.wrote(props.vehicle.uuid, kind.value, written, before && { ...before, ...shownUnits(shown.value, measuredIn(before)) })
 			return undefined
 		}
 
 		const created = await CREATES[kind.value](props.vehicle.uuid, { ...fields, client_uuid: clientUuid })
-		store.wrote(props.vehicle.uuid, kind.value, created)
+		// Closing a reminder moves its due, though no counter was typed.
+		store.wrote(props.vehicle.uuid, kind.value, created, null, measured.length > 0 || typed.closes !== undefined)
 		return created
 	}, 'save')
 }
@@ -401,6 +422,26 @@ function save() {
  */
 function fieldsOfKind() {
 	return ({ trip, energy: fillUp, maintenance: work, odometer: reading, expense: spending })[kind.value]()
+}
+
+/**
+ * The unit columns a write's numbers count in: the counter's, where one is stated on the main
+ * chain, and a fill-up's amount by its energy. Engine hours and kilowatt-hours have no other unit.
+ *
+ * @param {Record<string, unknown>} fields - the write, as fieldsOfKind() made it
+ * @return {('odo_unit'|'volume_unit'|'gas_unit')[]} the columns, for shownUnits()
+ */
+function measuredIn(fields) {
+	/** @type {('odo_unit'|'volume_unit'|'gas_unit')[]} */
+	const columns = []
+	if (kind.value === 'trip' || (kind.value === 'odometer' && fields.counter !== 'second') || fields.odo !== undefined) {
+		columns.push('odo_unit')
+	}
+	if (kind.value === 'energy' && fields.energy !== 'electric') {
+		columns.push(fields.energy === 'cng' ? 'gas_unit' : 'volume_unit')
+	}
+
+	return columns
 }
 
 /** Nothing asks "are you sure?": the way back is the undo toast (docs/ui.md). */
@@ -426,6 +467,7 @@ const REFUSALS = {
 async function attempt(work, which) {
 	saving.value = true
 	failure.value = ''
+	unitsMoved.value = false
 	try {
 		// A new Entry goes with `saved`: the Inbox screen files the receipt on it. The kind tells the
 		// vehicle screen what the write can have changed.
@@ -434,6 +476,9 @@ async function attempt(work, which) {
 	} catch (error) {
 		if (error instanceof ConflictError) {
 			refused.value = which
+		} else if (error instanceof UnitsChangedError) {
+			unitsMoved.value = true
+			await reread()
 		} else if (error instanceof BookingConflictError && error.booking.state === 'returned') {
 			// The row offered the trip, so it was logged meanwhile, in another tab or by a manager.
 			failure.value = t('nextfleet', 'This booking was logged as a trip already.')
@@ -444,6 +489,40 @@ async function attempt(work, which) {
 		}
 	} finally {
 		saving.value = false
+	}
+}
+
+/**
+ * Everything the sheet read in the units the vehicle no longer has, read again. The values typed
+ * stay for the driver to check; a number the sheet filled in and nobody changed is taken from the
+ * server again (refill()). The labels follow the vehicle read. A conversion moved the Entry's
+ * token too. What the edit opened on is in the old units, so it is no way back any more.
+ * A read that fails leaves the old copy, and the next save is refused for it again.
+ */
+async function reread() {
+	before = null
+	await store.refresh(props.vehicle.uuid)
+	shown.value = store.byUuid.get(props.vehicle.uuid) ?? shown.value
+	await prefill()
+	try {
+		if (editing) {
+			held.value = (await readEntry(props.vehicle.uuid, kind.value, held.value.uuid))[kind.value]
+			refill(measuresOf(held.value))
+		} else if (draft) {
+			const booking = (await listBookings(props.vehicle.uuid, { from: draft.started_at }))
+				.find((one) => one.uuid === props.booking.uuid)
+			refill({ startOdo: text(booking?.trip_draft?.start_odo), endOdo: text(booking?.trip_draft?.end_odo) })
+		} else {
+			refill({ counter: standing(reads.value, shown.value) })
+			if (kind.value === 'trip' && ownNewTrip) {
+				last.value = (await tripPrefill(props.vehicle.uuid)).last ?? null
+				if (filled.startOdo !== '') {
+					refill({ startOdo: text(last.value?.end_odo) })
+				}
+			}
+		}
+	} catch {
+		// See above.
 	}
 }
 
@@ -494,13 +573,13 @@ function reading() {
  */
 function fillUp() {
 	const complaint = t('nextfleet', 'That is not an amount.')
-	const litres = decimal(amount, 3, complaint)
-	if (litres === null) {
+	const thousandths = decimal(amount, 3, complaint)
+	if (thousandths === null) {
 		throw new Error(complaint)
 	}
 	const moment = stated(costAt.value, t('nextfleet', 'A fill-up needs a date.'))
 	const price = t('nextfleet', 'That is not a price.')
-	const paid = decimal(total, 2, price)
+	const paid = money(total, price, 'total')
 
 	return {
 		filled_at: seconds(moment),
@@ -509,7 +588,7 @@ function fillUp() {
 		full_tank: fullTank.value,
 		missed_previous: missedPrevious.value,
 		...omitted({
-			amount: litres,
+			amount: thousandths,
 			total: paid,
 			// A price the station last charged is a guess the total answers better, so it is sent
 			// only when the driver typed it or there is no total to derive it from.
@@ -550,7 +629,7 @@ function work() {
 			closes: closing.value,
 		}),
 		...omitted({
-			cost: decimal(cost, 2, t('nextfleet', 'That is not a price.')),
+			cost: money(cost, t('nextfleet', 'That is not a price.'), 'cost'),
 			...stateCosts(),
 		}),
 		...centred(),
@@ -564,7 +643,7 @@ function work() {
  */
 function spending() {
 	const complaint = t('nextfleet', 'That is not an amount.')
-	const cents = decimal(spent, 2, complaint)
+	const cents = money(spent, complaint, 'amount')
 	if (cents === null) {
 		throw new Error(complaint)
 	}
@@ -675,13 +754,42 @@ watch([station, energy, prefilled], reprice)
  * @throws {Error} when the field says something that is not a number
  */
 function decimal(input, places, complaint) {
+	return readField(input, (text) => parseDecimal(text, places), (text) => decimalComplaint(text, complaint))
+}
+
+/**
+ * Money as somebody typed it, in the decimals of the vehicle's currency, as the hundredths its
+ * column holds. A field still showing what the Entry was opened with saves that, whatever the
+ * currency's decimals make of it (parseMoney()).
+ *
+ * @param {import('vue').Ref<string>} input - the field
+ * @param {string} complaint - what to say when it cannot be read
+ * @param {string} column - the column the field edits
+ * @return {number|null} the hundredths, or null for an empty field
+ * @throws {Error} when the field says something that is not a number
+ */
+function money(input, complaint, column) {
+	const currency = props.vehicle.currency
+	const stored = props.entry === null ? null : /** @type {any} */ (props.entry)[props.entry.type][column] ?? null
+
+	return readField(input, (text) => parseMoney(text, currency, stored), (text) => moneyComplaint(text, currency, complaint))
+}
+
+/**
+ * @param {import('vue').Ref<string>} input - the field
+ * @param {(text: string) => number|null} parse - what reads it
+ * @param {(text: string) => string} complain - what to say when it cannot be read
+ * @return {number|null} the number, or null for an empty field
+ * @throws {Error} when the field says something that is not a number
+ */
+function readField(input, parse, complain) {
 	if (input.value.trim() === '') {
 		return null
 	}
 
-	const number = parseDecimal(input.value, places)
+	const number = parse(input.value)
 	if (number === null) {
-		throw new Error(decimalComplaint(input.value, complaint))
+		throw new Error(complain(input.value))
 	}
 
 	return number
@@ -817,10 +925,11 @@ function offset(moment) {
 
 /**
  * @param {'main'|'second'} chain - the kilometres, or the engine hours beside them
+ * @param {Record<string, any>} [vehicle] - the vehicle as read; the prop unless one was read since
  * @return {string} that counter as a field holds it, or nothing when it was never read
  */
-function standing(chain) {
-	const value = chain === 'second' ? props.vehicle.second_value : props.vehicle.odo_value
+function standing(chain, vehicle = props.vehicle) {
+	const value = chain === 'second' ? vehicle.second_value : vehicle.odo_value
 
 	return value === null || value === undefined ? '' : String(value)
 }
@@ -834,7 +943,7 @@ function standing(chain) {
 function readOther(chain) {
 	reads.value = chain
 	if (!editing) {
-		counter.value = standing(chain)
+		counter.value = filled.counter = standing(chain)
 	}
 }
 
@@ -922,7 +1031,7 @@ function asOpened() {
 		return null
 	}
 }
-const before = editing ? asOpened() : null
+let before = editing ? asOpened() : null
 
 // The handover's counters are the claim gap detection measures, made by the driver at the car, so
 // a booking's trip is the one new trip that opens with them filled in.
@@ -933,6 +1042,45 @@ if (draft) {
 	startOdo.value = text(draft.start_odo)
 	endOdo.value = text(draft.end_odo)
 	purpose.value = text(draft.purpose)
+}
+
+/** The fields that hold a number in one of the vehicle's units. */
+const MEASURES = { startOdo, endOdo, distance, counter, entryOdo, amount, unitPrice }
+/**
+ * What each of MEASURES holds as the sheet filled it in. A field that still holds it is no number
+ * anyone typed, so after a unit change refill() puts the server's new number in its place.
+ *
+ * @type {Record<string, string>}
+ */
+const filled = Object.fromEntries(Object.entries(MEASURES).map(([name, input]) => [name, input.value]))
+
+/**
+ * @param {Record<string, string>} now - the fields, as the server now states them
+ */
+function refill(now) {
+	for (const [name, value] of Object.entries(now)) {
+		if (MEASURES[name].value === filled[name]) {
+			MEASURES[name].value = value
+			if (name === 'unitPrice') {
+				prefilledPrice.value = value
+			}
+		}
+		filled[name] = value
+	}
+}
+
+/**
+ * @param {Record<string, any>} row - the Entry, as the server now holds it
+ * @return {Record<string, string>} its numbers in a unit, as seed() puts them in the fields
+ */
+function measuresOf(row) {
+	return {
+		trip: () => ({ startOdo: text(row.start_odo), endOdo: text(row.end_odo), distance: text(row.distance) }),
+		odometer: () => ({ counter: String(row.value) }),
+		energy: () => ({ entryOdo: text(row.odo), amount: decimalText(row.amount, 3), unitPrice: decimalText(row.unit_price, 3) }),
+		maintenance: () => ({ entryOdo: text(row.odo) }),
+		expense: () => ({}),
+	}[kind.value]()
 }
 
 /**
@@ -1117,12 +1265,13 @@ function requestClose() {
 				<!-- A comma or a point is the decimal mark here, unlike in a counter field
 				     (src/utils/format.js). -->
 				<NcTextField v-model="amount"
-					:label="electric ? t('nextfleet', 'Amount (kWh)') : t('nextfleet', 'Amount (l)')"
+					:label="amountLabel"
 					:disabled="saving"
 					inputmode="decimal"
 					autofocus />
 				<NcTextField v-model="total"
 					:label="t('nextfleet', 'Total price')"
+					:helper-text="moneySaved(total, vehicle.currency)"
 					:disabled="saving"
 					inputmode="decimal" />
 				<!-- After the money: pump and receipt are read first, the dashboard last. -->
@@ -1144,7 +1293,7 @@ function requestClose() {
 					<option v-for="name in stations" :key="name" :value="name" />
 				</datalist>
 				<NcTextField v-model="unitPrice"
-					:label="electric ? t('nextfleet', 'Price per kWh') : t('nextfleet', 'Price per litre')"
+					:label="priceLabel"
 					:disabled="saving"
 					inputmode="decimal" />
 				<!-- Clearable to "not stated", which is not zero (docs/architecture.md#data-model). -->
@@ -1190,6 +1339,7 @@ function requestClose() {
 					autofocus />
 				<NcTextField v-model="cost"
 					:label="t('nextfleet', 'Cost')"
+					:helper-text="moneySaved(cost, vehicle.currency)"
 					:disabled="saving"
 					inputmode="decimal" />
 				<NcSelect v-model="workType"
@@ -1248,6 +1398,7 @@ function requestClose() {
 			<template v-else-if="kind === 'expense'">
 				<NcTextField v-model="spent"
 					:label="t('nextfleet', 'Amount')"
+					:helper-text="moneySaved(spent, vehicle.currency)"
 					:disabled="saving"
 					inputmode="decimal"
 					autofocus />
@@ -1280,7 +1431,7 @@ function requestClose() {
 					:label="t('nextfleet', 'Which counter')"
 					@update:model-value="readOther">
 					<NcRadioGroupButton value="main"
-						:label="t('nextfleet', 'Kilometres')"
+						:label="counterUnitWord(vehicle.odo_unit)"
 						:disabled="saving" />
 					<NcRadioGroupButton value="second"
 						:label="t('nextfleet', 'Engine hours')"

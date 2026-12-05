@@ -11,7 +11,7 @@ import { computed, ref } from 'vue'
 import { documentUrl } from '../services/api.js'
 import { may } from '../utils/access.js'
 import { savePaper } from '../utils/papers.js'
-import { categoryWord, entryName, fieldWords, formatConsumption, formatCount, formatEnergyAmount, formatMoney, isoInstant, maintenanceWord, shortDate } from '../utils/format.js'
+import { categoryWord, entryName, fieldWords, formatConsumption, formatCounter, formatEnergyAmount, formatMoney, isoInstant, maintenanceWord, shortDate } from '../utils/format.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
@@ -53,7 +53,7 @@ async function save(paper) {
 	unsaved.value = await savePaper(props.vehicle.uuid, paper)
 }
 
-const unaccounted = computed(() => (props.gap === null ? '' : `${formatCount(props.gap.distance)} ${props.vehicle.odo_unit}`))
+const unaccounted = computed(() => (props.gap === null ? '' : formatCounter(props.gap.distance, props.vehicle.odo_unit)))
 
 const trip = computed(() => props.entry.trip)
 const odometer = computed(() => props.entry.odometer)
@@ -89,7 +89,7 @@ const name = computed(() => entryName(props.entry))
  */
 const figure = computed(() => {
 	if (energy.value !== undefined) {
-		return formatEnergyAmount(energy.value.amount, energy.value.energy)
+		return formatEnergyAmount(energy.value.amount, energy.value.energy, props.vehicle)
 	}
 	if (maintenance.value !== undefined) {
 		return maintenance.value.cost === null ? '' : formatMoney(maintenance.value.cost, props.vehicle.currency)
@@ -108,7 +108,7 @@ const figure = computed(() => {
 
 	return value === null || value === undefined
 		? ''
-		: `${formatCount(value)} ${unit}`
+		: formatCounter(value, unit)
 })
 
 /**
@@ -121,8 +121,8 @@ const tail = computed(() => {
 	}
 	if (energy.value !== undefined) {
 		return [
-			props.entry.consumption ? formatConsumption(props.entry.consumption, energy.value.energy) : '',
-			props.entry.consumption_per_hour ? formatConsumption(props.entry.consumption_per_hour, energy.value.energy) : '',
+			props.entry.consumption ? formatConsumption(props.entry.consumption, energy.value.energy, props.vehicle) : '',
+			props.entry.consumption_per_hour ? formatConsumption(props.entry.consumption_per_hour, energy.value.energy, props.vehicle) : '',
 			energy.value.station,
 			// Not flags but what the driver said; they are why a fill-up closes no consumption
 			// segment, so the row says them.
@@ -160,7 +160,7 @@ const questioned = computed(() => (may(props.entry, 'edit')
 	: null))
 
 /** Said only under Logbook Mode (docs/architecture.md#logbook-mode). */
-const missingWords = computed(() => (props.vehicle.logbook_mode === true ? fieldWords(props.entry.missing ?? [], props.vehicle.odo_unit) : ''))
+const missingWords = computed(() => (props.vehicle.logbook_mode === true ? fieldWords(props.entry.missing ?? [], props.vehicle) : ''))
 </script>
 
 <template>

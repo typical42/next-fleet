@@ -69,6 +69,24 @@ class ReminderReceiptMapper extends BaseMapper {
 		return $this->insert($receipt);
 	}
 
+	/**
+	 * Carries the mail receipts of a due that a unit change rewrote: the due did not move, and a
+	 * mail cannot be taken back, so it stays sent (Service\UnitChange). An app receipt stays at the
+	 * old due: the notifier drops the notice sent for it (Notifier::reminded()), so the sweep sends
+	 * it again in the new unit. A receipt for any other due stays as it is.
+	 *
+	 * @throws \OCP\DB\Exception
+	 */
+	public function moveDue(int $reminderId, int $from, int $to): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->tableName)
+			->set('due_odo', $qb->createNamedParameter($to, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('reminder_id', $qb->createNamedParameter($reminderId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('channel', $qb->createNamedParameter(ReminderReceipt::MAIL)))
+			->andWhere($qb->expr()->eq('due_odo', $qb->createNamedParameter($from, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
 	/** Whether the receipt was sent for the due the reminder holds on the point's axis, or kept none. */
 	private static function sentFor(ReminderReceipt $receipt, Reminder $reminder, string $point): bool {
 		if (ReminderEngine::byKm($point)) {

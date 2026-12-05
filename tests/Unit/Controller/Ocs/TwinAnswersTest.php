@@ -20,6 +20,8 @@ use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UndoEndedException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Service\BookingService;
 use OCA\NextFleet\Service\BudgetService;
 use OCA\NextFleet\Service\CostCentreService;
@@ -33,6 +35,7 @@ use OCA\NextFleet\Service\RecipientService;
 use OCA\NextFleet\Service\ReminderService;
 use OCA\NextFleet\Service\TimelineService;
 use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\UnitChange;
 use OCA\NextFleet\Service\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -135,6 +138,50 @@ class TwinAnswersTest extends TestCase {
 		yield 'lost a race' => [new StaleUpdateException('stale'), Http::STATUS_PRECONDITION_FAILED];
 		yield 'a bad field' => [new \InvalidArgumentException('plate is too long'), Http::STATUS_BAD_REQUEST];
 		yield 'a currency in use' => [new CurrencyInUseException('currency stays'), Http::STATUS_BAD_REQUEST];
+	}
+
+	/**
+	 * A sheet left open across a unit change hears why, so it can say so above its fields
+	 * (docs/api.md#units-the-sheet-showed).
+	 *
+	 * @dataProvider unitsChanged
+	 * @param class-string $internal
+	 * @param class-string $service
+	 * @param \Closure(object): DataResponse $call
+	 */
+	public function testAWriteInUnitsThatChangedIsA412WithItsReasonThroughEitherDoor(string $internal, string $service, string $method, \Closure $call): void {
+		[$internalAnswer, $ocs] = $this->bothDoors(
+			$internal,
+			$service,
+			['updated_at' => 1750000000, 'units' => ['odo_unit' => 'km']],
+			$call,
+			static fn (object $mock) => $mock->method($method)->willThrowException(new UnitsChangedException('odo_unit is mi now, not km')),
+		);
+
+		$this->assertSame([Http::STATUS_PRECONDITION_FAILED, ['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => 'units_changed']], $internalAnswer);
+		$this->assertSame($internalAnswer, $ocs);
+	}
+
+	/** An undo refused names what ended it, so the toast can say so (docs/api.md#the-unit-change). */
+	public function testAnUndoNoLongerOfferedNamesWhatEndedItThroughEitherDoor(): void {
+		[$internal, $ocs] = $this->bothDoors(
+			Controller\UnitController::class,
+			UnitChange::class,
+			['updated_at' => 1750000000],
+			static fn (object $c): DataResponse => $c->undo(self::UUID),
+			static fn (object $mock) => $mock->method('undo')->willThrowException(new UndoEndedException('a new fill-up', UndoEndedException::ENTRY)),
+		);
+
+		$this->assertSame([Http::STATUS_BAD_REQUEST, ['message' => 'a new fill-up', 'reason' => 'not_undoable', 'ended' => 'entry']], $internal);
+		$this->assertSame($internal, $ocs);
+	}
+
+	/** @return iterable<string, array{class-string, class-string, string, \Closure(object): DataResponse}> */
+	public static function unitsChanged(): iterable {
+		yield 'a new trip' => [Controller\TripController::class, TripService::class, 'record', static fn (object $c): DataResponse => $c->create(self::UUID)];
+		yield 'a reading corrected' => [Controller\OdometerController::class, OdometerService::class, 'update', static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW)];
+		yield 'a reminder edited' => [Controller\ReminderController::class, ReminderService::class, 'update', static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW)];
+		yield 'a check-in' => [Controller\BookingController::class, BookingService::class, 'checkIn', static fn (object $c): DataResponse => $c->checkIn(self::UUID, self::ROW)];
 	}
 
 	/**

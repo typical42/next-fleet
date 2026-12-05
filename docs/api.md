@@ -44,12 +44,12 @@ Its HTTP status is the envelope's `statuscode`.
 | Status | Means | The reason is in |
 | --- | --- | --- |
 | 200, 201 | Done; 201 for a new row | `data` is the row |
-| 400 | The request is wrong | `data.message`; `data.reason` where a client may word it: `code_taken`, `currency_in_use`, `end_below_start`, `ends_in_future`, `in_use`, `name_taken`, `not_in_question`, `no_currency`, `no_energy`, `target_gone`, `year_taken` |
+| 400 | The request is wrong | `data.message`; `data.reason` where a client may word it: `code_taken`, `currency_in_use`, `end_below_start`, `ends_in_future`, `in_use`, `logbook_kept`, `name_taken`, `not_in_question`, `not_undoable`, `no_currency`, `no_energy`, `target_gone`, `unit_in_use`, `year_taken` |
 | 401 | No login, or a bad app password. Nextcloud answers it, before the app runs. | `meta.message` |
 | 403 | The role does not cover this | `meta.message` |
 | 404 | No such vehicle or row, or not on this vehicle | `meta.message`: `No such partner`, `No such cost centre` or `No such vehicle or budget` on their routes, else `No such vehicle` |
 | 409 | A booking in the way, an import file changed since its preview, or an undo that names a foreign entry | `data.message`, `data.booking` |
-| 412 | Changed since the client read it | `data.conflict` is `true` |
+| 412 | Changed since the client read it | `data.conflict` is `true`; `data.reason` is `units_changed` when the vehicle's units moved ([units the sheet showed](#units-the-sheet-showed)) |
 | 422 | An import file that will not be read | `data.reason`, such as `too_large`; `data.row` |
 | 423 | Somebody is writing the import file; send again | `data.message` |
 | 429 | Too many calls ([rate limits](#rate-limits)) | — |
@@ -63,6 +63,7 @@ Each answers with the new `updated_at`, which the next write carries ([concurren
 
 Recipients, grants, documents and a booking's handover take no token.
 They answer the whole list, or depend on the state at the moment the car changes hands.
+A handover still takes the [units its form showed](#units-the-sheet-showed).
 
 ## Retried creates
 
@@ -78,6 +79,25 @@ The row gets it as its `uuid`.
 - An import sent again within an hour, same request and same file, answers the first import's answer.
   This needs a memory cache on the server; without one the retry imports again.
 
+## Units the sheet showed
+
+A [unit change](#the-unit-change) gives every number typed before it another meaning.
+A form left open across one would store 12 gallons as 12 litres.
+So each write that carries a counter, volume or gas value takes an optional `units`: the vehicle's units as the form showed them.
+
+- It is an object with `odo_unit`, `volume_unit` or `gas_unit`, each as the vehicle answered it.
+  Send the keys your values need; a key left out is not compared.
+- The server compares them with the vehicle's units under the vehicle's hold.
+  A unit that is no longer the vehicle's refuses the write with 412, `conflict` `true` and `reason` `units_changed`.
+  Nothing is written.
+  Read the vehicle again, and have the numbers checked before you send them again.
+- A retry under the same `client_uuid` is compared too, unless the first try landed: then it answers that row, as it now stands.
+- Without `units` the write is checked as before.
+- These writes take it: a Reading, a trip, a fill-up, a maintenance record and a reminder, each created or edited, and a booking's check-out and check-in.
+- A `units` that is not such an object is a 400.
+- An import takes no `units`: it converts the file into the units the vehicle has when the import reads it, not those of its preview.
+  A unit change that commits while it runs gets the same 412; a retry whose first try landed gets that answer.
+
 ## Time and units
 
 The wire carries what the database stores ([data model](architecture.md#data-model)):
@@ -85,8 +105,25 @@ The wire carries what the database stores ([data model](architecture.md#data-mod
 - **An instant** is a unix second with `<name>_off` beside it, the offset in minutes where it happened ([ADR 0007](adr/0007-time-is-an-instant-plus-an-offset.md)).
   Show the local time the offset gives, not your own.
 - **A calendar day**, such as `first_reg`, is a `YYYY-MM-DD` string.
-- **Amounts are integers** in their stored unit: cents with the vehicle's `currency`, kilometres or hours by `odo_unit`, millilitres, watt-hours.
+- **Amounts are integers in the vehicle's units** ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)): cents with its `currency`, whole kilometres, miles or hours by `odo_unit`, thousandths of a litre, US gallon or imperial gallon by `volume_unit` for a liquid, thousandths of a kilogram, cubic metre or gasoline gallon equivalent by `gas_unit` for `cng`, watt-hours.
+  `tank_ml` and a liquid's `unit_price`, in tenths of a cent per one, count in `volume_unit` too, and a CNG fill-up's `unit_price` in `gas_unit`.
+  A vehicle names its units, and no amount is converted between them.
+  A unit that holds a value stays: a change answers 400 `unit_in_use`, and only the [unit change](#the-unit-change) changes it.
+  `units_frozen` on every vehicle, read-only, says beforehand which: `{odo_unit, volume_unit, gas_unit}` as booleans, deleted rows and the tank included.
   Only the figures of `…/kpis`, `…/costs/{year}` and `…/statistics` are worked out, and some of them are floats.
+- **A consumption figure names its unit.**
+  A liquid on a counter of distance has its `value` in `unit`, the vehicle's `consumption_unit`: `l_100km`, `km_l`, `mpg_us` or `mpg_uk`.
+  Where `unit` is null, as for electricity, CNG or per engine hour, `value` is the amount's unit per 100 of `per`, or per hour.
+  `amount` and `distance` stay in the vehicle's units, and `consumption_unit` changes at any time.
+- **`units=mine` shows figures in the caller's units**, the defaults `/api/v1/preferences` shows, on `…/statistics` and on a partner's trips and CSV.
+  Without it, or with `vehicle`, each figure is in its vehicle's units, as before.
+  Each trip's distance converts alone, half up to a whole unit, and a sum adds those; a consumption figure is worked out from its amount and distance unconverted, which come rounded.
+  A counter of hours stays hours, and cubic metres of gas stay cubic metres: they have no factor.
+  `figure_units` in `/api/v1/preferences` stores the screen's choice; the routes do not read it.
+- **A new vehicle that names no unit takes its owner's defaults**, as `/api/v1/preferences` shows them: `jurisdiction`, `odo_unit`, `volume_unit`, `gas_unit` and `consumption_unit`.
+  Each is what the owner stored there, else what the region of their Nextcloud locale gives ([architecture](architecture.md#values)).
+  A `PUT` stores one; `odo_unit` takes `km` or `mi`, because hours come with a machine.
+  The currency is the Jurisdiction's, else the region's, else none.
 - A Reading names the Entry that wrote it as `source_uuid`.
   `source_id` is a server row id and means nothing to a client.
 - A trip names its partner record as `partner_uuid`; `partner` stays the text as entered ([ADR 0013](adr/0013-a-partner-is-a-record-the-trip-keeps-its-text.md)).
@@ -128,14 +165,17 @@ Of everything else:
 - `costs` holds one series per currency, never a sum across them: each bucket's cost and the range's, as `…/costs/{year}` itemises them.
   A sum is null where nothing was recorded.
   A vehicle without a currency adds nothing.
-- `per_distance` rates the same costs per 100 km, or per hour on a counter of hours: one series per currency and unit, each bucket's and the range's `total`, `distance` and `value` (cents).
+- `per_distance` rates the same costs per 100 of `per`, or per hour on a counter of hours: one series per currency and unit, each bucket's and the range's `total`, `distance` and `value` (cents).
   The sums count every vehicle; `value` only those with a distance.
   A bucket with a distance has a `value`, 0 when nothing was recorded in it; one without has none, whatever it cost.
   `vehicles` holds each vehicle's range.
   A vehicle's range `value` is the costs of its buckets with a distance over those distances, so it lies between its lowest and highest bucket.
   The fleet's range adds those up over the vehicles.
   `…/costs/{year}` rates its year the same way over its months, per distance and per engine hour, `tco` included, so its `value` is the range's of that year read by month.
+- With `units=mine` every distance, rate and consumption is in the caller's units ([Time and units](#time-and-units)), and the series of `per_distance`, `distance`, `by_driver` and `by_cost_centre` fall together under one `per`, hours beside it.
 - `consumption` holds each vehicle's per energy, over the full-to-full segments that close in the range: the amount over the distance, so a long segment weighs more.
+  `amount_unit` names what its `amount`, and its segments', count thousandths of; null for watt-hours.
+  With `units=mine` the line and each segment round their `amount` and `distance` on their own, so the segments can add up to one more or one less than the line.
   One vehicle's carries its `segments`; all vehicles' carry null.
   It needs no cost right.
 - `distance` holds one series per unit: each bucket's and the range's `trips` and the distance of each category, `business`, `private` and `commute`.
@@ -237,7 +277,7 @@ The routes name no vehicle.
 | `PUT /partners/{record}` | Sets `name`, `address` and `note`, the whole record | The owner |
 | `POST /partners/{record}/merge` | Merges it into `into`, another record of the list, and answers that record | The owner |
 | `DELETE /partners/{record}` | Deletes it, with no undo | The owner |
-| `GET /partners/{record}/trips?from=&to=` | Its live trips on the owner's vehicles, each with its `distance`, and their sum per unit | The owner |
+| `GET /partners/{record}/trips?from=&to=&units=` | Its live trips on the owner's vehicles, each with its `distance` in `per`, and their sum per unit | The owner |
 
 - **A name is unique in its list**, compared after trimming and Unicode NFC, case kept.
   A rename onto a taken name is a 400 with `reason` `name_taken`: merge instead.
@@ -300,6 +340,34 @@ A budget is the amount the owner plans for one vehicle in one calendar year: `ye
   Costs that pass both shares at once are told the 100 % share only.
   An edit that leaves the costs below a share it told arms that share again.
 
+## The unit change
+
+The owner alone changes `odo_unit`, `volume_unit` or `gas_unit` once values are stored in them ([architecture](architecture.md#the-unit-change)).
+
+| Route | Does |
+| --- | --- |
+| `GET /api/v1/vehicles/{uuid}/units/preview?odo_unit=&volume_unit=&gas_unit=&convert=` | What the change would do, written nowhere |
+| `POST /api/v1/vehicles/{uuid}/units` | The change, with the vehicle's `updated_at` |
+| `POST /api/v1/vehicles/{uuid}/units/undo` | Takes back the newest change, with the vehicle's `updated_at` |
+
+- A unit left out or unchanged stays.
+  `convert` names the unit columns whose values convert, a list or comma-separated; every other changed unit is relabelled and keeps its numbers.
+  Hours and `m3` have no factor and only relabel.
+- A conversion changes each stored value once, half up to its column's whole unit or thousandth, in every row of the vehicle, deleted ones too.
+  A trip with both counters takes its distance from them.
+  Each changed row gets a new `updated_at`, so [sync](#sync) hands it on.
+- The preview answers `units`, the newest `reading`, `fill_up` and `tank_ml` before and after, `values`, how many change, and `unfit`: each trip with a distance and not both counters whose converted distance no longer matches its converted Reading.
+- 400 `logbook_kept`: a conversion on a vehicle under Logbook Mode, or of the counter of a trip in a logbook period. A relabel passes.
+  The undo of a conversion is a conversion, so it is refused the same way.
+- 400 `not_undoable`: no change to undo, or a value in one of the vehicle's units changed after it.
+  `ended` says which: `entry`, a new row holds one; `edit`, one changed on a row that was there; `vehicle`, the units or the tank were edited.
+  A write that changes no such value, such as a trip's purpose, a reminder's state or a delete, leaves the undo open.
+  The undo writes back only the values the change converted.
+- 412: the vehicle, or one of the rows a conversion writes, changed since it was read.
+- `dismissed_unit_hints` in `/api/v1/preferences` lists the vehicles whose unit question the caller answered, like `dismissed_hints`.
+  It is a list of its own because an entry of `dismissed_hints` is a bare vehicle uuid: in that list, **Keep** on the unit question would also hide the hint to complete the vehicle.
+  `units_since`, read-only, is when vehicles began to name their units: one created earlier took kilometres and litres.
+
 ## Sync
 
 `GET /api/v1/sync?cursor=&limit=` hands a client what changed since its last call.
@@ -342,7 +410,7 @@ A refusal is JSON with `message`.
 | `/vehicles/{uuid}/documents/{document}` | A paper's file, always as an attachment |
 | `/vehicles/{uuid}/csv/{year}/{table}` | One table of one year as CSV |
 | `/vehicles/{uuid}/logbook/{year}`, `/vehicles/{uuid}/mileage/{year}` | The printable logbook and mileage claim, as HTML |
-| `/partners/{record}/csv?from=&to=` | A partner's trips as CSV, as `…/partners/{record}/trips` reads them |
+| `/partners/{record}/csv?from=&to=&units=` | A partner's trips as CSV, as `…/partners/{record}/trips` reads them: `distance` and `odo_unit` as read, `shown_distance` and `shown_unit` as `units` shows them |
 
 ## Rate limits
 
@@ -352,6 +420,7 @@ Nextcloud counts calls per user and minute, and answers 429 past the limit:
 | --- | --- |
 | Every write, sync, a paper's file | 60 |
 | Import preview, import, undo | 30 |
+| Unit change, its undo | 20 |
 | CSV, logbook, mileage claim | 20 |
 
 Other reads have no limit.

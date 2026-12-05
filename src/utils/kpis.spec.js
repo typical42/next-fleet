@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { tilesOf } from './kpis.js'
 
-const CAR = { uuid: 'v-1', updated_at: 1700000000, odo_value: 48210, odo_unit: 'km', second_unit: null, currency: 'EUR', energy_types: ['diesel'], may: ['view', 'costs'] }
+const CAR = { uuid: 'v-1', updated_at: 1700000000, odo_value: 48210, odo_unit: 'km', volume_unit: 'l', second_unit: null, currency: 'EUR', energy_types: ['diesel'], may: ['view', 'costs'] }
 
 /**
  * @param {object} [cost] - what differs from a plain euro period with a distance
@@ -25,7 +25,7 @@ function kpis(kpis = {}) {
 	return { consumption: [], consumption_per_hour: null, measured: ['diesel'], measured_per_hour: null, wall_side: null, cost: cost(), hours: null, ...kpis }
 }
 
-const DIESEL = { energy: 'diesel', amount: 61000, distance: 1000, per: 'km', value: 6.1 }
+const DIESEL = { energy: 'diesel', amount: 61000, distance: 1000, per: 'km', value: 6.1, unit: 'l_100km' }
 
 /**
  * @param {ReturnType<typeof tilesOf>} tiles - the header
@@ -59,6 +59,22 @@ describe('the header tiles', () => {
 		])
 	})
 
+	it('states a car in miles in its consumption unit, and its cost per 100 miles', () => {
+		const car = { ...CAR, odo_value: 92013, odo_unit: 'mi', volume_unit: 'us_gal', currency: 'USD' }
+		const tiles = tilesOf(car, kpis({ consumption: [{ ...DIESEL, per: 'mi', value: 30, unit: 'mpg_us' }], cost: cost({ currency: 'USD', per: 'mi' }) }), null, 'en-US')
+
+		expect(tiles.map((one) => one.figure)).toEqual(['92,013 mi', '30.0 mpg', '$20.00/100 mi', '$12.00/100 mi'])
+	})
+
+	it('compares miles per gallon in miles per gallon', () => {
+		const car = { ...CAR, odo_unit: 'mi', volume_unit: 'us_gal', currency: 'USD' }
+		const mpg = { ...DIESEL, per: 'mi', unit: 'mpg_us' }
+
+		const tiles = tilesOf(car, kpis({ consumption: [{ ...mpg, value: 30 }] }), kpis({ consumption: [{ ...mpg, value: 28 }] }), 'en-US')
+
+		expect(tile(tiles, 'Diesel consumption')?.change).toBe('+2.0 mpg vs. the period before')
+	})
+
 	it('states no cost to a reader the owner keeps the costs from, and still states consumption', () => {
 		const tiles = tilesOf({ ...CAR, may: ['view', 'log'] }, kpis({ consumption: [DIESEL] }), null, 'en')
 
@@ -84,7 +100,7 @@ describe('the header tiles', () => {
 	})
 
 	it('never compares a figure per hour with one per 100 km', () => {
-		const before = kpis({ consumption: [{ ...DIESEL, per: 'h', value: 4.5 }], cost: cost({ per: 'h' }) })
+		const before = kpis({ consumption: [{ ...DIESEL, per: 'h', value: 4.5, unit: null }], cost: cost({ per: 'h' }) })
 
 		const tiles = tilesOf(CAR, kpis({ consumption: [DIESEL] }), before, 'en')
 
@@ -96,8 +112,8 @@ describe('the header tiles', () => {
 		const hybrid = { ...CAR, energy_types: ['petrol', 'electric'] }
 		const answer = kpis({
 			consumption: [
-				{ energy: 'petrol', amount: 30000, distance: 500, per: 'km', value: 6 },
-				{ energy: 'electric', amount: 90000, distance: 500, per: 'km', value: 18 },
+				{ energy: 'petrol', amount: 30000, distance: 500, per: 'km', value: 6, unit: 'l_100km' },
+				{ energy: 'electric', amount: 90000, distance: 500, per: 'km', value: 18, unit: null },
 			],
 			wall_side: { amount: 100000, distance: 500, per: 'km', value: 20 },
 		})
@@ -129,7 +145,7 @@ describe('the header tiles', () => {
 
 	it('states an hour vehicle per hour', () => {
 		const tractor = { ...CAR, odo_value: 1200, odo_unit: 'h' }
-		const answer = kpis({ consumption: [{ ...DIESEL, per: 'h', value: 4.5 }], cost: cost({ per: 'h', value: 1500, energy_value: 900 }) })
+		const answer = kpis({ consumption: [{ ...DIESEL, per: 'h', value: 4.5, unit: null }], cost: cost({ per: 'h', value: 1500, energy_value: 900 }) })
 
 		const tiles = tilesOf(tractor, answer, null, 'en')
 
@@ -216,14 +232,14 @@ describe('the header tiles', () => {
 
 	it('states each energy per engine hour right after its per-100 km tile, compared per hour', () => {
 		const truck = { ...CAR, second_unit: 'h', energy_types: ['diesel', 'electric'] }
-		const ELECTRIC = { energy: 'electric', amount: 20000, distance: 100, per: 'km', value: 20 }
+		const ELECTRIC = { energy: 'electric', amount: 20000, distance: 100, per: 'km', value: 20, unit: null }
 		const now = kpis({
 			consumption: [DIESEL, ELECTRIC],
-			consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1 }],
+			consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1, unit: null }],
 		})
 		const before = kpis({
 			consumption: [{ ...DIESEL, value: 4.5 }],
-			consumption_per_hour: [{ energy: 'diesel', amount: 45000, distance: 10, per: 'h', value: 4.5 }],
+			consumption_per_hour: [{ energy: 'diesel', amount: 45000, distance: 10, per: 'h', value: 4.5, unit: null }],
 		})
 
 		const tiles = periodTiles(truck, now, before, 'en')
@@ -280,7 +296,7 @@ describe('the header tiles', () => {
 	})
 
 	it('states no per-hour consumption on a vehicle that counts no engine hours, whatever an older answer says', () => {
-		const stale = kpis({ consumption: [DIESEL], consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1 }] })
+		const stale = kpis({ consumption: [DIESEL], consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1, unit: null }] })
 
 		const tiles = periodTiles(CAR, stale, null, 'en')
 
@@ -348,7 +364,7 @@ describe('the header tiles', () => {
 
 	it('asks for no full fill-ups where an energy is measured per engine hour alone', () => {
 		const truck = { ...CAR, second_unit: 'h' }
-		const answer = kpis({ consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1 }], measured: [], measured_per_hour: ['diesel'] })
+		const answer = kpis({ consumption_per_hour: [{ energy: 'diesel', amount: 61000, distance: 10, per: 'h', value: 6.1, unit: null }], measured: [], measured_per_hour: ['diesel'] })
 
 		const tiles = periodTiles(truck, answer, null, 'en')
 
