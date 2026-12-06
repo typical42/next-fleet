@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Db\Trip;
-use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\Entries\TripService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;

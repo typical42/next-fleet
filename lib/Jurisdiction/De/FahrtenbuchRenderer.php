@@ -13,7 +13,7 @@ use OCA\NextFleet\Jurisdiction\IReportRenderer;
 use OCA\NextFleet\Jurisdiction\LogbookReport;
 use OCA\NextFleet\Jurisdiction\PrintedPage;
 use OCA\NextFleet\Notification\VehicleWords;
-use OCA\NextFleet\Service\Units;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * A Fahrtenbuch as the browser prints it: one line per trip, voided ones included, the periods

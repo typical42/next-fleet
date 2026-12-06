@@ -7,44 +7,44 @@ Mappers are drawn as the database.
 
 ## The access check
 
-`VehicleService::reach()` is the gate on a vehicle.
-`VehicleService::change()` is the second gate, on the Entry the route names.
+`VehicleGate::reach()` is the gate on a vehicle.
+`VehicleGate::change()` is the second gate, on the Entry the route names.
 Here, editing a fill-up ([access](../architecture.md#access), [authorization](../security.md#authorization)).
 
 ```mermaid
 sequenceDiagram
     participant Controller as EnergyController
     participant Energy as EnergyService
-    participant Fleet as VehicleService
+    participant Gate as VehicleGate
     participant Access as VehicleAccess
     participant Groups as IGroupManager
     participant db as database
     Controller->>Energy: update(userId, uuid, fillUp, updated_at, fields)
-    Energy->>Fleet: reach(userId, LOG, uuid)
-    Fleet->>db: VehicleMapper::findByUuid(uuid)
+    Energy->>Gate: reach(userId, LOG, uuid)
+    Gate->>db: VehicleMapper::findByUuid(uuid)
     break no live vehicle has this uuid
-        Fleet-->>Controller: DoesNotExistException → 404
+        Gate-->>Controller: DoesNotExistException → 404
     end
-    Fleet->>Access: operations(userId, vehicle)
+    Gate->>Access: operations(userId, vehicle)
     alt the caller is an erased account's pseudonym
-        Access-->>Fleet: nothing
+        Access-->>Gate: nothing
     else the caller is the vehicle's user_id
-        Access-->>Fleet: view, log, edit, delete, own, costs, take_now
+        Access-->>Gate: view, log, edit, delete, own, costs, take_now
     else anybody else
         Access->>Groups: getUserGroupIds(user)
         Access->>db: AccessMapper::findGrants(vehicle_id, userId, groupIds)
-        Access-->>Fleet: what the grants' roles cover together, take_now where a driver's grant allows it, costs too while costs_shared
+        Access-->>Gate: what the grants' roles cover together, take_now where a driver's grant allows it, costs too while costs_shared
     end
     break log is not among them
-        Fleet-->>Controller: AccessDeniedException → 403
+        Gate-->>Controller: AccessDeniedException → 403
     end
-    Fleet-->>Energy: the Vehicle, carrying may
+    Gate-->>Energy: the Vehicle, carrying may
     Energy->>db: VehicleMapper::hold, EnergyMapper::findOnVehicle(vehicle_id, fillUp)
-    Energy->>Fleet: change(userId, EDIT, vehicle, created_by)
-    Fleet->>Access: mayChange(userId, EDIT, vehicle, created_by)
+    Energy->>Gate: change(userId, EDIT, vehicle, created_by)
+    Gate->>Access: mayChange(userId, EDIT, vehicle, created_by)
     Note over Access: reads may off the vehicle, no query
     break neither edit, nor log on a fill-up the caller entered
-        Fleet-->>Controller: AccessDeniedException → 403
+        Gate-->>Controller: AccessDeniedException → 403
     end
     Energy->>db: EnergyMapper::updateChecked(fill-up, updated_at)
     Note over Energy: OdometerService::followEntry moves its Readings, in the same atomicRetry
@@ -127,7 +127,7 @@ sequenceDiagram
     participant Odometer as OdometerService
     participant db as database
     User->>Sheet: save
-    Sheet->>Store: fill(uuid, entry with client_uuid)
+    Sheet->>Store: createEnergy(uuid, entry with client_uuid)
     Store->>api: recordEnergy(uuid, fill)
     api->>Controller: POST /apps/nextfleet/api/vehicles/{uuid}/energy
     Controller->>Energy: record(userId, uuid, params)
@@ -571,7 +571,7 @@ sequenceDiagram
     participant Entries as EnergyService, MaintenanceService, ExpenseService
     participant db as database
     User->>Sheet: import
-    Sheet->>Store: bring(uuid, the preview's body and etag)
+    Sheet->>Store: runImport(uuid, the preview's body and etag)
     Store->>Controller: POST …/import, through api.js
     Controller->>Import: import(userId, uuid, fields)
     break the etag moved
@@ -638,7 +638,7 @@ sequenceDiagram
     Sheet->>Controller: GET …/units/preview
     Controller-->>Sheet: the last Reading, fill-up and tank before and after, values, unfit trips
     Owner->>Sheet: Change units
-    Sheet->>Store: reunit(vehicle, asked)
+    Sheet->>Store: changeUnits(vehicle, asked)
     Store->>Controller: POST …/units, updated_at
     Controller->>Change: change(userId, uuid, updated_at, fields)
     Note over Change: reach(userId, OWN, uuid), ask(): h and m3 relabel only

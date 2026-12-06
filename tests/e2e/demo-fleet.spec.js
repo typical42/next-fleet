@@ -53,7 +53,7 @@ test('the demo fleet is on screen with the rows that are awkward on purpose', as
 	await expect(row(trailer.plate)).not.toContainText('km')
 
 	// Sold, kept for the retention period: off the fleet list, and in the Disposed of list below
-	// it, where it still opens (docs/ui.md).
+	// it, where it still opens (docs/ui.md#screens).
 	await expect(row(disposed)).toHaveCount(0)
 	await expect(page.locator('#nextfleet').getByRole('main').locator('.overview__disposed')).toContainText(disposed)
 })

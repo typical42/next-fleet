@@ -15,7 +15,7 @@ import { isProxy } from 'vue'
 
 import { closeGap, ConflictError, deleteEntry, getVehicle, readGaps, readTimeline, RefusedError, resetReading } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { fullMoment } from '../utils/format.js'
+import { fullMoment } from '../utils/dates.js'
 import Timeline from './Timeline.vue'
 import TimelineRow from './TimelineRow.vue'
 
@@ -306,7 +306,7 @@ describe('voiding an overtaken reconciliation', () => {
 		await voidFirst(wrapper)
 
 		expect(deleteEntry).toHaveBeenCalledWith('v-1', 'trip', SEPTEMBER[0].trip)
-		expect(useVehiclesStore().struck?.entry).toEqual({ uuid: 't-1', updated_at: 1788400000 })
+		expect(useVehiclesStore().offer).toEqual(expect.objectContaining({ kind: 'entry', entry: { uuid: 't-1', updated_at: 1788400000 } }))
 		expect(readTimeline).toHaveBeenCalledTimes(2)
 	})
 
@@ -420,7 +420,10 @@ describe('the timeline', () => {
 			.toEqual(['expense', 'energy', 'maintenance'])
 	})
 
-	/** Fifty rows, then more on scroll (docs/ui.md), newest first throughout. */
+	/**
+	 * Fifty rows, then more on scroll (docs/ui.md#one-timeline-not-a-tab-per-table), newest first
+	 * throughout.
+	 */
 	it('continues under the cursor the last page answered with', async () => {
 		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: '1788217200:odometer:7' }))
 		const wrapper = await timeline()
@@ -454,7 +457,7 @@ describe('the timeline', () => {
 		expect(more(wrapper).text()).toBe('Try again')
 	})
 
-	/** Empty states do the teaching (docs/ui.md). */
+	/** Empty states do the teaching (docs/ui.md#details-that-decide-whether-it-feels-easy). */
 	it('teaches rather than saying nothing', async () => {
 		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: [], next: null }))
 		const wrapper = await timeline()

@@ -9,11 +9,11 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Controller\Ocs;
 
 use OCA\NextFleet\Controller\Ocs;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

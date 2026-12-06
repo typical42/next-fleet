@@ -76,13 +76,14 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	const inboxFolder = ref(null)
 
 	/**
-	 * The units a new vehicle takes (docs/ui.md, the create sheet), or null until they are read.
+	 * The units a new vehicle takes (docs/ui.md#details-that-decide-whether-it-feels-easy), or null
+	 * until they are read.
 	 *
 	 * @type {import('vue').Ref<{ odo_unit: string, volume_unit: string, gas_unit: string, consumption_unit: string }|null>}
 	 */
 	const unitDefaults = ref(null)
 
-	/** @param {import('../services/api.js').Settings} settings - the server's answer */
+	/** @param {import('../services/api.types.js').Settings} settings - the server's answer */
 	function hold(settings) {
 		const { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption } = settings.preferences
 		unitDefaults.value = { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption }
@@ -154,7 +155,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
 
 	/**
 	 * What is stored is read first: the route replaces the whole list
-	 * (lib/Service/PreferencesService.php), so a write off an unread list would drop every earlier
+	 * (lib/Service/Account/PreferencesService.php), so a write off an unread list would drop every earlier
 	 * dismissal.
 	 *
 	 * @param {string} key - the preference holding the list
@@ -191,7 +192,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
-	 * Show figures in other units, and keep the choice, as choosePeriod() keeps a period.
+	 * Show figures in other units, and keep the choice for the next session. Held before the write
+	 * answers, and queued behind any other write, so the one stored last is the one picked last.
 	 *
 	 * @param {'mine'|'vehicle'} chosen - the reader's default units, or each vehicle's own
 	 * @return {Promise<void>} when it is stored

@@ -22,7 +22,7 @@ import { useVehiclesStore } from '../store/index.js'
 import EntrySheet from './EntrySheet.vue'
 
 // The network is the api client's own seam (api.spec.js), and the store is left real: this sheet
-// is the only caller store.log() has, so the wiring through it is part of what is under test.
+// is the only caller store.createTrip() has, so the wiring through it is part of what is under test.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	changeUnits: vi.fn(),
@@ -400,7 +400,7 @@ describe('the entry sheet', () => {
 		expect(wrapper.emitted('saved')?.length).toBe(1)
 		// "Saved.", with no way back: the new row is on the timeline to delete (UndoToast.vue).
 		// The answer goes along, so a new record that closes a reminder can tell which (store.wrote()).
-		expect(useVehiclesStore().saved).toEqual({ vehicle: 'v-1', type: 'trip', entry: { uuid: 't-1', reconciled: false }, before: null })
+		expect(useVehiclesStore().offer).toEqual({ kind: 'save', vehicle: 'v-1', type: 'trip', entry: { uuid: 't-1', reconciled: false }, before: null })
 	})
 
 	it('records a plain counter reading under the odometer', async () => {
@@ -610,7 +610,7 @@ describe('the entry sheet', () => {
 		expect(wrapper.emitted('close')).toBeUndefined()
 	})
 
-	/** `7,2` is not a whole number (src/utils/format.js), and the sheet asks rather than rounds. */
+	/** `7,2` is not a whole number (src/utils/numbers.js), and the sheet asks rather than rounds. */
 	it('writes nothing when the kilometres are not kilometres', async () => {
 		const wrapper = sheet()
 
@@ -1053,7 +1053,7 @@ describe('the entry sheet', () => {
 
 		/** Closing a reminder moves its due, a value in the counter unit, with no counter typed. */
 		it('ends the undo of a unit change with a record that closes a reminder', async () => {
-			useVehiclesStore().reunited = { vehicle: 'v-1' }
+			useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1' }
 			const wrapper = sheet()
 			await choose(wrapper, 'Entry type', 'maintenance')
 			await flushPromises()
@@ -1064,7 +1064,7 @@ describe('the entry sheet', () => {
 			await flushPromises()
 
 			expect(vi.mocked(recordMaintenance).mock.calls[0][1]).toMatchObject({ closes: 'rem-oil' })
-			expect(useVehiclesStore().reunited).toBeNull()
+			expect(useVehiclesStore().offer?.kind).toBe('save')
 		})
 
 		/** A chip somebody tapped is their word, and the type no longer moves it. */
@@ -1164,7 +1164,7 @@ describe('the entry sheet', () => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
 		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000900 })
-		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
 		const wrapper = sheet()
 
 		await choose(wrapper, 'Entry type', 'expense')
@@ -1174,7 +1174,7 @@ describe('the entry sheet', () => {
 		await flushPromises()
 
 		expect(recordExpense).toHaveBeenCalled()
-		expect(store.reunited).toEqual({ vehicle: 'v-1' })
+		expect(store.offer).toEqual({ kind: 'units', vehicle: 'v-1' })
 	})
 
 	/** A VAT-free category opens the rate at 0, another restores the day's; a typed rate stays. */
@@ -1549,7 +1549,8 @@ describe('the entry sheet on an Entry from the timeline', () => {
 		await saveButton(wrapper).vm.$emit('click')
 		await flushPromises()
 
-		expect(useVehiclesStore().saved).toEqual({
+		expect(useVehiclesStore().offer).toEqual({
+			kind: 'save',
 			vehicle: 'v-1',
 			type: 'energy',
 			entry: expect.objectContaining({ uuid: 'e-1', updated_at: 1750000001 }),
@@ -1612,7 +1613,7 @@ describe('the entry sheet on an Entry from the timeline', () => {
 		await flushPromises()
 
 		expect(updateEntry).toHaveBeenLastCalledWith('v-1', 'energy', expect.objectContaining({ updated_at: 1750000900 }), expect.objectContaining({ amount: 12733, units: { odo_unit: 'km', volume_unit: 'us_gal' } }))
-		expect(useVehiclesStore().saved).toEqual(expect.objectContaining({ type: 'energy', before: null }))
+		expect(useVehiclesStore().offer).toEqual(expect.objectContaining({ kind: 'save', type: 'energy', before: null }))
 	})
 
 	/**
@@ -1645,7 +1646,7 @@ describe('the entry sheet on an Entry from the timeline', () => {
 		await flushPromises()
 
 		expect(deleteEntry).toHaveBeenCalledWith('v-1', 'energy', FILL)
-		expect(useVehiclesStore().struck).toEqual({ vehicle: 'v-1', type: 'energy', entry: { ...FILL, updated_at: 1750000001 } })
+		expect(useVehiclesStore().offer).toEqual({ kind: 'entry', vehicle: 'v-1', type: 'energy', entry: { ...FILL, updated_at: 1750000001 } })
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 		expect(wrapper.emitted('close')).toHaveLength(1)
 	})

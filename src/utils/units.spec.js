@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { CONSUMPTION, convert, DISTANCE, GAS, hasFactor, shownUnits, unitsInQuestion, unitsOf, VOLUME } from './units.js'
 
 describe('convert', () => {
-	// Worked by hand from each unit's definition, as lib/Service/Units.php is tested.
+	// Worked by hand from each unit's definition, as lib/Service/Units/Units.php is tested.
 	it.each([
 		[1, DISTANCE, 'mi', 'km', 1.609344],
 		[10000, DISTANCE, 'mi', 'km', 16093.44],

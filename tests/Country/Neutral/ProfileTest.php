@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Country\Neutral;
 
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Tests\Country\JurisdictionTestCase;
 
 /**

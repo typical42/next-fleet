@@ -48,9 +48,9 @@ trait SharingRules {
 	}
 
 	/**
-	 * Written to the row, as RecipientTest::writeInstalledVersion() does and for its reason: the
-	 * typed setters retype a key core keeps untyped, and IConfig's untyped ones are deprecated. A
-	 * row that exists keeps its type; a new one is untyped, as core writes it.
+	 * Written to the row: the typed setters retype a key core keeps untyped, and IConfig's untyped
+	 * ones are deprecated. A row that exists keeps its type; a new one is untyped, as core writes
+	 * it.
 	 */
 	private function writeCoreValue(string $key, ?string $value): void {
 		$db = \OCP\Server::get(IDBConnection::class);

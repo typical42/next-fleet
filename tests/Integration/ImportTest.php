@@ -18,11 +18,11 @@ use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\UnitsChangedException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\Folder;
@@ -62,7 +62,10 @@ class ImportTest extends TestCase {
 		$this->odometer = \OCP\Server::get(OdometerService::class);
 	}
 
-	/** The accounts live for the whole class, for the reason DocumentTest gives. */
+	/**
+	 * The accounts live for the whole class: the server caches a user folder per uid, and an
+	 * account deleted and made again under the same uid cannot write to it.
+	 */
 	public static function setUpBeforeClass(): void {
 		self::forgetAccounts();
 		$users = \OCP\Server::get(IUserManager::class);

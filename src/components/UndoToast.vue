@@ -8,7 +8,8 @@ import { computed, ref, watch } from 'vue'
 
 import { ChangedError, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { formatCount, nameOf } from '../utils/format.js'
+import { formatCount } from '../utils/numbers.js'
+import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 
 const store = useVehiclesStore()
@@ -23,43 +24,44 @@ const undoing = ref(false)
 
 // A refusal is about its own row. The next delete is another row and token, so it gets a fresh
 // offer: one arriving already refused would strand a restorable row.
-watch([() => store.deleted, () => store.struck, () => store.imported, () => store.detached, () => store.saved, () => store.reunited], () => {
+watch(() => store.offer, () => {
 	failure.value = ''
 })
 
 /** How long a "Saved." with nothing to take back stays: long enough to read on the move. */
 const BRIEF = 4000
 
-watch(() => store.saved, (now) => {
-	if (now !== null && now.before === null) {
+watch(() => store.offer, (now) => {
+	if (now?.kind === 'save' && now.before === null) {
 		setTimeout(() => {
-			if (store.saved === now) {
+			if (store.offer === now) {
 				store.forget()
 			}
 		}, BRIEF)
 	}
 }, { immediate: true })
 
-const offered = computed(() => store.deleted !== null || store.struck !== null || store.imported !== null || store.detached !== null || store.saved !== null || store.reunited !== null)
+const offered = computed(() => store.offer !== null)
 
 // An import that created nothing, and a new Entry, have nothing to take back.
-const undoable = computed(() => !(store.imported !== null && store.imported.created.length === 0)
-	&& !(store.saved !== null && store.saved.before === null))
+const undoable = computed(() => !(store.offer?.kind === 'import' && store.offer.created.length === 0)
+	&& !(store.offer?.kind === 'save' && store.offer.before === null))
 
 const message = computed(() => {
-	if (store.saved !== null) {
+	const offer = store.offer
+	switch (offer?.kind) {
+	case 'save':
 		return failure.value
 			? t('nextfleet', 'The change could not be undone: {reason}', { reason: failure.value })
 			: t('nextfleet', 'Saved.')
-	}
 
-	// The import's result is this toast (docs/ui.md, "Importing"). Counts as "label: number",
+	// The import's result is this toast (docs/ui.md#importing). Counts as "label: number",
 	// because the catalogue has no plurals.
-	if (store.imported !== null) {
+	case 'import': {
 		if (failure.value) {
 			return failure.value
 		}
-		const { new: fresh, creates, duplicate, unreadable } = store.imported.counts
+		const { new: fresh, creates, duplicate, unreadable } = offer.counts
 		// Duplicates the request included were created, not skipped.
 		const skipped = fresh + duplicate - creates
 		return [
@@ -69,29 +71,41 @@ const message = computed(() => {
 		].filter(Boolean).join(' ')
 	}
 
-	if (store.reunited !== null) {
-		const name = nameOf(store.byUuid.get(store.reunited.vehicle) ?? { uuid: store.reunited.vehicle })
+	case 'units': {
+		const name = nameOf(store.byUuid.get(offer.vehicle) ?? { uuid: offer.vehicle })
 
 		return failure.value || t('nextfleet', 'The units of {name} were changed.', { name })
 	}
 
-	if (store.deleted !== null) {
-		const name = nameOf(store.deleted)
+	case 'vehicle': {
+		const name = nameOf(offer.deleted)
 
 		return failure.value
 			? t('nextfleet', '{name} could not be brought back: {reason}', { name, reason: failure.value })
 			: t('nextfleet', '{name} was deleted.', { name })
 	}
 
-	if (store.detached !== null) {
+	case 'paper':
 		return failure.value
 			? t('nextfleet', 'The document could not be brought back: {reason}', { reason: failure.value })
 			: t('nextfleet', 'The document was removed.')
-	}
 
-	// An Entry has no name of its own the way a vehicle has, and its row is gone with it.
-	const struck = store.struck
-	if (struck?.type === 'reminder') {
+	case 'entry':
+		return entryMessage(offer)
+
+	default:
+		return ''
+	}
+})
+
+/**
+ * An Entry has no name of its own the way a vehicle has, and its row is gone with it.
+ *
+ * @param {{vehicle: string, type: import('../services/api.types.js').Written}} offer - the deleted Entry's offer
+ * @return {string} the toast's words
+ */
+function entryMessage(offer) {
+	if (offer.type === 'reminder') {
 		return failure.value
 			? t('nextfleet', 'The reminder could not be brought back: {reason}', { reason: failure.value })
 			: t('nextfleet', 'The reminder was deleted.')
@@ -100,10 +114,10 @@ const message = computed(() => {
 		return t('nextfleet', 'The entry could not be brought back: {reason}', { reason: failure.value })
 	}
 	// Under Logbook Mode a trip is voided rather than deleted (docs/architecture.md#logbook-mode).
-	return struck?.type === 'trip' && store.byUuid.get(struck.vehicle)?.logbook_mode === true
+	return offer.type === 'trip' && store.byUuid.get(offer.vehicle)?.logbook_mode === true
 		? t('nextfleet', 'The trip was voided.')
 		: t('nextfleet', 'The entry was deleted.')
-})
+}
 
 /**
  * The way back. A restored vehicle is still the selected one, so its screen returns with it; an
@@ -117,19 +131,19 @@ async function undo() {
 	undoing.value = true
 	failure.value = ''
 	try {
-		await store.restore()
+		await store.undo()
 	} catch (error) {
 		// The row moved on since the delete, so the token matches nothing and the row is still
 		// deleted. Closing here would claim an undo that did not happen.
 		failure.value = error instanceof UnitsChangedError
 			? t('nextfleet', 'the units of this vehicle changed since.')
 			: error.message
-		if (store.reunited !== null) {
+		if (store.offer?.kind === 'units') {
 			failure.value = error instanceof RefusedError && error.reason === 'not_undoable'
 				? unitUndoEnded(error.ended)
 				: t('nextfleet', 'The unit change could not be undone: {reason}', { reason: error.message })
 		}
-		if (store.imported !== null) {
+		if (store.offer?.kind === 'import') {
 			failure.value = error instanceof ChangedError
 				? t('nextfleet', 'This import can no longer be undone as a whole, because some of its entries were deleted since. Delete the rest one by one instead.')
 				: t('nextfleet', 'The import could not be undone: {reason}', { reason: error.message })

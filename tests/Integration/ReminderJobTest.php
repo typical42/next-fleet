@@ -18,15 +18,15 @@ use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderEngine;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
@@ -718,7 +718,7 @@ class ReminderJobTest extends TestCase {
 			\OCP\Server::get(IUserManager::class),
 		);
 		// The digest is ReminderMailTest's; a real one here would mail the whole instance.
-		(new ReminderJob($clock, $service, $mail, $this->createMock(\OCA\NextFleet\Service\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
+		(new ReminderJob($clock, $service, $mail, $this->createMock(\OCA\NextFleet\Service\Reminders\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
 	}
 
 	/** Mid-morning on that day. */

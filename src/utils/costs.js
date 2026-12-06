@@ -5,7 +5,8 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { expenseWord, formatMoney } from './format.js'
+import { formatMoney } from './numbers.js'
+import { expenseWord } from './words.js'
 import { t } from './l10n.js'
 
 /**
@@ -29,7 +30,7 @@ export const BANDS = ['energy', 'maintenance', 'expenses']
 /**
  * One stacked bar per bucket, scaled to the dearest bucket.
  *
- * @param {import('../services/api.js').CostSeries} series - one currency's, as the route answers it
+ * @param {import('../services/api.types.js').CostSeries} series - one currency's, as the route answers it
  * @return {Bar[]} one per bucket, in order
  */
 export function barsOf(series) {
@@ -69,7 +70,7 @@ export function stacksOf(heights, bands) {
  * What each bucket is called: a year by its number, a month by its short name, with the year beside
  * it once the range runs over more than one. Read in the zone the server cut them in.
  *
- * @param {import('../services/api.js').Statistics} answer - the range as the route answers it
+ * @param {import('../services/api.types.js').Statistics} answer - the range as the route answers it
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @param {string} [timeZone] - the zone the range was asked in; defaults to the reader's
  * @return {string[]} one per bucket
@@ -97,7 +98,7 @@ export function labelsOf(answer, locale = getCanonicalLocale(), timeZone = undef
  * The table beneath the bars: buckets across, the bands down with the expenses broken out beneath
  * theirs, and a total. The whole range's column is the server's sum, not one of the buckets'.
  *
- * @param {import('../services/api.js').CostSeries} series - one currency's, as the route answers it
+ * @param {import('../services/api.types.js').CostSeries} series - one currency's, as the route answers it
  * @param {string[]} labels - one per bucket (labelsOf())
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {{columns: string[], rows: Row[]}} the column heads and the rows
@@ -114,7 +115,7 @@ export function tableOf(series, labels, locale = getCanonicalLocale()) {
 	const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 })
 
 	/**
-	 * @param {(cost: import('../services/api.js').CostSum) => number|null} read - the row's figure in a period
+	 * @param {(cost: import('../services/api.types.js').CostSum) => number|null} read - the row's figure in a period
 	 * @param {string} none - what a period with no rows says instead
 	 * @return {string[]} the cells
 	 */
@@ -164,7 +165,7 @@ export function tableOf(series, labels, locale = getCanonicalLocale()) {
  * A range's CO₂ as Statistics states it: always an estimate, with each factor's year and
  * source. Null from the server is "unavailable", which is not a zero.
  *
- * @param {import('../services/api.js').Co2|null} co2 - the range's, as the route answers it
+ * @param {import('../services/api.types.js').Co2|null} co2 - the range's, as the route answers it
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {Co2Text} what the screen says
  */
@@ -218,7 +219,7 @@ export function bandWord(band) {
 }
 
 /**
- * @param {import('../services/api.js').CostSum} cost - a period's
+ * @param {import('../services/api.types.js').CostSum} cost - a period's
  * @param {Band} band - which share of it
  * @return {number|null} the band's cents, null when the period has no sums
  */

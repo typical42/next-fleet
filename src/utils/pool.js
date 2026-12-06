@@ -5,14 +5,16 @@
 
 import { getCurrentUser } from '@nextcloud/auth'
 
-import { formatCount, formatSpan, formatWhen } from './format.js'
+import { formatSpan, formatWhen } from './dates.js'
+import { formatCount } from './numbers.js'
 import { t } from './l10n.js'
 
 /**
- * Who has the car, as the overview row and the vehicle header say it (docs/ui.md), or null while
- * it is not out. Past its end it is overdue: nobody has given it back.
+ * Who has the car, as the overview row and the vehicle header say it
+ * (docs/ui.md#the-bookings-section), or null while it is not out. Past its end it is overdue:
+ * nobody has given it back.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - as listed, with `out_with`
+ * @param {import('../services/api.types.js').Vehicle} vehicle - as listed, with `out_with`
  * @return {{words: string, overdue: boolean}|null} the line, and whether it is a warning
  */
 export function holderWords(vehicle) {
@@ -41,7 +43,7 @@ export function holderWords(vehicle) {
 /**
  * The reader's own next booking of the car within a week, or null.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - as listed, with `my_next_booking`
+ * @param {import('../services/api.types.js').Vehicle} vehicle - as listed, with `my_next_booking`
  * @return {string|null} the line
  */
 export function nextBookingWords(vehicle) {

@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\DocumentService;
+use OCA\NextFleet\Service\Entries\DocumentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;

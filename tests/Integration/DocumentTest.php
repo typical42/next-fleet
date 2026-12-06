@@ -21,16 +21,17 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\CostsShown;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OwnFiles;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\CostsShown;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OwnFiles;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
@@ -687,7 +688,7 @@ class DocumentTest extends TestCase {
 		$files->method('mine')->willThrowException(new \OCP\DB\Exception('connection lost'));
 		$documents = new DocumentService(
 			\OCP\Server::get(DocumentMapper::class),
-			\OCP\Server::get(VehicleService::class),
+			\OCP\Server::get(VehicleGate::class),
 			\OCP\Server::get(VehicleMapper::class),
 			\OCP\Server::get(EnergyMapper::class),
 			\OCP\Server::get(MaintenanceMapper::class),

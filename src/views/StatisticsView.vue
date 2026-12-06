@@ -21,7 +21,9 @@ import StatisticsTable from '../components/StatisticsTable.vue'
 import { csvUrl, readStatistics } from '../services/api.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { BANDS, bandWord, barsOf, co2Of, labelsOf, tableOf } from '../utils/costs.js'
-import { categoryWord, energyWord, formatConsumption, formatMoney, hundredOf, nameOf, unitWord } from '../utils/format.js'
+import { formatMoney } from '../utils/numbers.js'
+import { counterUnitSymbol, formatConsumption, hundredOf } from '../utils/unitWords.js'
+import { categoryWord, energyWord, nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { centresTableOf } from '../utils/costCentres.js'
 import { blank, daysOf, RANGES, rangeWord } from '../utils/statistics.js'
@@ -33,7 +35,7 @@ const props = defineProps({
 	/**
 	 * The whole fleet, sold vehicles included: the server counts them for the time they were held.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 	/** The vehicle the screen opens on; empty for every vehicle. */
@@ -119,7 +121,7 @@ function save(table) {
 	link.click()
 }
 
-/** @type {import('vue').Ref<import('../services/api.js').Statistics|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Statistics|null>} */
 const answer = ref(null)
 const failure = ref('')
 
@@ -140,7 +142,7 @@ function byBucket(title) {
  * The range's flags cover every bucket in it. The answer was read with the preference on screen:
  * a change rereads it.
  *
- * @param {import('../services/api.js').CostSum|undefined} range - a currency's range of costs
+ * @param {import('../services/api.types.js').CostSum|undefined} range - a currency's range of costs
  * @return {string[]} what its sums leave out or how they count
  */
 function notesOf(range) {
@@ -151,7 +153,7 @@ function notesOf(range) {
 	]
 }
 // Depreciation is not in the bars: it is an estimate spread over the holding period, not a
-// month's spending (docs/ui.md).
+// month's spending (docs/ui.md#the-statistics-screen).
 const charts = computed(() => (answer.value?.costs ?? []).map((series) => {
 	const table = tableOf(series, labels.value)
 
@@ -204,8 +206,8 @@ const averages = computed(() => averagesTableOf(answer.value?.consumption ?? [],
 const costBands = BANDS.map((band) => ({ key: band, label: bandWord(band) }))
 const tripBands = TRIP_BANDS.map((band) => ({ key: band, label: categoryWord(band) }))
 const trips = computed(() => (answer.value?.distance ?? []).map((series) => {
-	// Named, as each vehicle's units give a section per unit (docs/ui.md).
-	const title = series.per === 'h' ? t('nextfleet', 'Hours by trip category') : t('nextfleet', 'Distance by trip category ({unit})', { unit: unitWord(series.per) })
+	// Named, as each vehicle's units give a section per unit (docs/ui.md#the-statistics-screen).
+	const title = series.per === 'h' ? t('nextfleet', 'Hours by trip category') : t('nextfleet', 'Distance by trip category ({unit})', { unit: counterUnitSymbol(series.per) })
 
 	return {
 		series,
@@ -222,7 +224,7 @@ const trips = computed(() => (answer.value?.distance ?? []).map((series) => {
 }))
 const drivers = computed(() => (answer.value?.by_driver ?? []).map((series) => ({
 	per: series.per,
-	title: series.per === 'h' ? t('nextfleet', 'Hours by driver') : t('nextfleet', 'Distance by driver ({unit})', { unit: unitWord(series.per) }),
+	title: series.per === 'h' ? t('nextfleet', 'Hours by driver') : t('nextfleet', 'Distance by driver ({unit})', { unit: counterUnitSymbol(series.per) }),
 	table: driversTableOf(series),
 })))
 // Only "No cost centre" says nothing to a reader whose entries name none.
@@ -253,7 +255,7 @@ const budget = computed(() => {
 		figure: t('nextfleet', '{spent} of {amount} spent, {share}', {
 			spent: formatMoney(use.spent, use.currency),
 			amount: formatMoney(use.amount, use.currency),
-			// Down, as BudgetWarnings::share() counts: 100 % only once it is used up.
+			// Down, as the budget warnings count: 100 % only once it is used up.
 			share: percent.format(Math.floor(use.spent * 100 / use.amount) / 100),
 		}),
 		note: use.net ? t('nextfleet', 'The budget counts net, without VAT.') : t('nextfleet', 'The budget counts gross, with VAT.'),

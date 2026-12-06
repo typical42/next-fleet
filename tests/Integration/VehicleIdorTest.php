@@ -45,31 +45,31 @@ use OCA\NextFleet\Db\Partner;
 use OCA\NextFleet\Db\PartnerMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetService;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\ExportService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\InboxService;
-use OCA\NextFleet\Service\KpiService;
-use OCA\NextFleet\Service\LogbookExport;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\MileageClaimExport;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\PreferencesService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\StatisticsService;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\UnitChange;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\PreferencesService;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Entries\InboxService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\ExportService;
+use OCA\NextFleet\Service\Figures\KpiService;
+use OCA\NextFleet\Service\Figures\LogbookExport;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
+use OCA\NextFleet\Service\Figures\StatisticsService;
+use OCA\NextFleet\Service\Figures\TimelineService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Units\UnitChange;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
@@ -528,7 +528,8 @@ class VehicleIdorTest extends TestCase {
 			'unit#undo' => $this->unitRoute(self::STRANGER, $params)->undo($uuid),
 			'odometer#index' => $this->odometer(self::STRANGER, $params)->index($uuid),
 			'odometer#create' => $this->odometer(self::STRANGER, $params)->create($uuid),
-			// Walked against Readings that are not there, for the reason the trip's are below.
+			// Walked against Readings that are not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'odometer#update' => $this->odometer(self::STRANGER, $params)->update($uuid, self::NO_SUCH_ENTRY),
 			'odometer#delete' => $this->odometer(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
 			'odometer#restore' => $this->odometer(self::STRANGER, $params)->restore($uuid, self::NO_SUCH_ENTRY),
@@ -552,7 +553,8 @@ class VehicleIdorTest extends TestCase {
 			'expense#create' => $this->expense(self::STRANGER, $params + ['spent_at' => 1750000000, 'spent_at_off' => 120, 'amount' => 64000])
 				->create($uuid),
 			'expense#prefill' => $this->expense(self::STRANGER, $params + ['at' => 1750000000, 'off' => 120])->prefill($uuid),
-			// Walked against rows that are not there, for the reason the trip's are.
+			// Walked against rows that are not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'energy#update' => $this->energy(self::STRANGER, $params + ['filled_at' => 1750000000, 'filled_at_off' => 120, 'energy' => 'diesel', 'amount' => 42000, 'odo' => 999999])
 				->update($uuid, self::NO_SUCH_ENTRY),
 			'energy#delete' => $this->energy(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
@@ -570,7 +572,8 @@ class VehicleIdorTest extends TestCase {
 			'reminder#templates' => $this->reminder(self::STRANGER, $params)->templates($uuid),
 			'reminder#create' => $this->reminder(self::STRANGER, $params + ['template_key' => 'oil_change', 'due_date' => '2027-03-31', 'due_odo' => 999999])
 				->create($uuid),
-			// Walked against a reminder that is not there, for the reason the trip's are.
+			// Walked against a reminder that is not there: the gate is the vehicle's, so a 404
+			// would tell a stranger it exists.
 			'reminder#update' => $this->reminder(self::STRANGER, $params + ['mode' => 'date', 'due_date' => '2027-03-31'])
 				->update($uuid, self::NO_SUCH_ENTRY),
 			'reminder#delete' => $this->reminder(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
@@ -585,7 +588,8 @@ class VehicleIdorTest extends TestCase {
 			'bookingRecipient#delete' => $this->bookingRecipient(self::STRANGER, $params)->delete($uuid, 'user', self::OWNER),
 			'grant#index' => $this->grantRoute(self::STRANGER, $params)->index($uuid),
 			'grant#create' => $this->grantRoute(self::STRANGER, $params + ['grantee' => self::ACCOUNT, 'grantee_type' => 'user', 'role' => 'manager'])->create($uuid),
-			// Walked against a grant that is not there, for the reason the trip's are.
+			// Walked against a grant that is not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'grant#update' => $this->grantRoute(self::STRANGER, $params + ['role' => 'manager'])->update($uuid, self::NO_SUCH_ENTRY),
 			'grant#delete' => $this->grantRoute(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
 			'grant#held' => $this->grantRoute(self::STRANGER, $params)->held($uuid),
@@ -593,7 +597,8 @@ class VehicleIdorTest extends TestCase {
 			'document#index' => $this->document(self::STRANGER, $params)->index($uuid),
 			// The access check runs before the file is looked up, so this is the 403 whatever file 1 is.
 			'document#create' => $this->document(self::STRANGER, $params + ['file_id' => 1, 'kind' => 'receipt'])->create($uuid),
-			// Walked against a document that is not there, for the reason the trip's are.
+			// Walked against a document that is not there: the gate is the vehicle's, so a 404
+			// would tell a stranger it exists.
 			'document#delete' => $this->document(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
 			'document#restore' => $this->document(self::STRANGER, $params)->restore($uuid, self::NO_SUCH_ENTRY),
 			// The same; DocumentTest walks a stranger against a real paper.
@@ -603,11 +608,13 @@ class VehicleIdorTest extends TestCase {
 			// The access check runs before the file is looked up, as a paper's does.
 			'import#preview' => $this->importRoute(self::STRANGER, $params + self::IMPORT_BODY)->preview($uuid),
 			'import#import' => $this->importRoute(self::STRANGER, $params + self::IMPORT_BODY)->import($uuid),
-			// Walked against an entry that is not there, for the reason the trip's are.
+			// Walked against an entry that is not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'import#undo' => $this->importRoute(self::STRANGER, $params + self::UNDO_BODY)->undo($uuid),
 			'booking#index' => $this->booking(self::STRANGER, $params)->index($uuid),
 			'booking#create' => $this->booking(self::STRANGER, self::tomorrow() + $params)->create($uuid),
-			// Walked against a booking that is not there, for the reason the trip's are.
+			// Walked against a booking that is not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'booking#update' => $this->booking(self::STRANGER, self::tomorrow() + $params)->update($uuid, self::NO_SUCH_ENTRY),
 			'booking#delete' => $this->booking(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
 			'booking#check_out' => $this->booking(self::STRANGER, $params + ['odo' => 999999, 'at_off' => 120])->checkOut($uuid, self::NO_SUCH_ENTRY),
@@ -652,7 +659,8 @@ class VehicleIdorTest extends TestCase {
 			'costCentre#delete' => $this->costCentreRoute(self::STRANGER, $params)->delete($this->centre['uuid']),
 			'budget#index' => $this->budgetRoute(self::STRANGER, $params)->index($uuid),
 			'budget#create' => $this->budgetRoute(self::STRANGER, $params + ['year' => 2031, 'amount' => 100000, 'net' => false])->create($uuid),
-			// Walked against a budget that is not there, for the reason the trip's are.
+			// Walked against a budget that is not there: the gate is the vehicle's, so a 404 would
+			// tell a stranger it exists.
 			'budget#update' => $this->budgetRoute(self::STRANGER, $params + ['amount' => 100000, 'net' => false])->update($uuid, self::NO_SUCH_ENTRY),
 			'budget#delete' => $this->budgetRoute(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
 			default => $this->fail($route . ' is a route the IDOR sweep has never been through'),

@@ -12,13 +12,13 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 
 import { addGrant, changeGrant, listGrants, revokeGrant, searchGrantees } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { ROLES, roleWord } from '../utils/format.js'
+import { ROLES, roleWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { latestSearch } from '../utils/search.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/** Whether the sheet around it is mid-save. */
 	disabled: { type: Boolean, default: false },
@@ -41,7 +41,7 @@ const owns = computed(() => may(props.vehicle, 'own'))
 /**
  * The list as the server last answered, or null while it is unread or could not be read.
  *
- * @type {import('vue').Ref<import('../services/api.js').Grant[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Grant[]|null>}
  */
 const grants = ref(null)
 const { found, search } = latestSearch(searchGrantees)
@@ -103,7 +103,7 @@ const REFUSALS = {
 /**
  * One write; the list shown is the one the server answered with, and a refusal leaves it as it was.
  *
- * @param {() => Promise<import('../services/api.js').Grant[]>} work - the write
+ * @param {() => Promise<import('../services/api.types.js').Grant[]>} work - the write
  * @return {Promise<boolean>} whether it went through
  */
 async function write(work) {
@@ -130,7 +130,7 @@ async function give() {
 }
 
 /**
- * @param {import('../services/api.js').Grant} grant - the row
+ * @param {import('../services/api.types.js').Grant} grant - the row
  * @param {{ id: string }|null} chosen - the role picked for it
  */
 function recast(grant, chosen) {
@@ -140,7 +140,7 @@ function recast(grant, chosen) {
 }
 
 /**
- * @param {import('../services/api.js').Grant} grant - the row
+ * @param {import('../services/api.types.js').Grant} grant - the row
  * @param {boolean} allowed - whether its Take it now skips approval
  */
 function allow(grant, allowed) {
@@ -161,7 +161,7 @@ async function ask(uuid) {
 	row?.querySelector(uuid ? '.grants__answers button' : '.grants__remove')?.focus()
 }
 
-/** @param {import('../services/api.js').Grant} grant - the row */
+/** @param {import('../services/api.types.js').Grant} grant - the row */
 async function revoke(grant) {
 	if (await write(() => revokeGrant(props.vehicle.uuid, grant.uuid))) {
 		asking.value = null

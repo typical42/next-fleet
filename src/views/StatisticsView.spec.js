@@ -29,7 +29,7 @@ const OTHER = { uuid: 'v-2', updated_at: 1700000000, plate: 'B-XY 456', currency
 
 /**
  * @param {object} [sum] - what differs from a priced period with nothing in it
- * @return {import('../services/api.js').CostSum} a period's cost
+ * @return {import('../services/api.types.js').CostSum} a period's cost
  */
 function sum(sum = {}) {
 	return { total: 0, energy: 0, maintenance: 0, expenses: [], incomplete: false, unstated: false, ...sum }
@@ -42,7 +42,7 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => ({ from: new Date(2026, i, 1
 
 /**
  * @param {string} currency - the series'
- * @return {import('../services/api.js').CostSeries} a year whose March cost 120
+ * @return {import('../services/api.types.js').CostSeries} a year whose March cost 120
  */
 function series(currency = 'EUR') {
 	const march = sum({ total: 12000, energy: 9000, maintenance: 3000 })
@@ -52,7 +52,7 @@ function series(currency = 'EUR') {
 
 /**
  * @param {object} [differs] - what differs from one vehicle's priced year
- * @return {import('../services/api.js').Statistics} the range as the route answers it
+ * @return {import('../services/api.types.js').Statistics} the range as the route answers it
  */
 function answer(differs = {}) {
 	return {
@@ -97,7 +97,7 @@ function region(meter) {
 	return value >= low && value <= high ? 'green' : 'yellow'
 }
 
-/** @type {import('../services/api.js').PerDistance} a year whose March cost €15 per 100 km */
+/** @type {import('../services/api.types.js').PerDistance} a year whose March cost €15 per 100 km */
 const RATE = {
 	currency: 'EUR',
 	per: 'km',
@@ -106,7 +106,7 @@ const RATE = {
 	vehicles: [{ uuid: 'v-1', range: { total: 12000, distance: 800, value: 1500 } }],
 }
 
-/** @type {import('../services/api.js').ConsumptionLine} */
+/** @type {import('../services/api.types.js').ConsumptionLine} */
 const DIESEL = {
 	uuid: 'v-1',
 	energy: 'diesel',
@@ -122,14 +122,14 @@ const DIESEL = {
 	],
 }
 
-/** @type {import('../services/api.js').DistanceSeries} a year driven in March */
+/** @type {import('../services/api.types.js').DistanceSeries} a year driven in March */
 const TRIPS = {
 	per: 'km',
 	buckets: MONTHS.map((_, i) => i === 2 ? { trips: 3, business: 120, private: 30, commute: 0 } : { trips: 0, business: 0, private: 0, commute: 0 }),
 	range: { trips: 3, business: 120, private: 30, commute: 0 },
 }
 
-/** @type {import('../services/api.js').DriverSeries} */
+/** @type {import('../services/api.types.js').DriverSeries} */
 const DRIVERS = {
 	per: 'km',
 	drivers: [
@@ -743,7 +743,7 @@ describe('the Statistics screen', () => {
 	})
 
 	it('turns a spinner while the range is read', async () => {
-		/** @type {(read: import('../services/api.js').Statistics) => void} */
+		/** @type {(read: import('../services/api.types.js').Statistics) => void} */
 		let answered = () => {}
 		vi.mocked(readStatistics).mockReturnValue(new Promise((resolve) => {
 			answered = resolve

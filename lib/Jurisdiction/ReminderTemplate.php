@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Jurisdiction;
 
-use OCA\NextFleet\Service\Units;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * What a Reminder made from a template starts with (CONTEXT.md, Reminder Template). The due date

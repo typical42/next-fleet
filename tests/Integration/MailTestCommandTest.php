@@ -14,9 +14,9 @@ use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
@@ -63,7 +63,7 @@ class MailTestCommandTest extends TestCase {
 		$user?->setSystemEMailAddress(self::USER . '@example.org');
 	}
 
-	/** And the day's digest still goes: its mark is untouched. */
+	/** The test mail leaves the day's digest to go: its mark is untouched. */
 	public function testItMailsTheDigestsAddress(): void {
 		$this->assertSame(0, $this->command->execute(['uid' => self::USER]), $this->command->getDisplay());
 

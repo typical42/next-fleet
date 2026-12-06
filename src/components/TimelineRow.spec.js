@@ -75,7 +75,10 @@ function cost(type, fields, extra = {}) {
 describe('a cost row', () => {
 	const CAR = { ...VEHICLE, currency: 'EUR' }
 
-	/** One figure the person gave (docs/ui.md): the amount, in its energy's unit. */
+	/**
+	 * One figure the person gave (docs/ui.md#one-timeline-not-a-tab-per-table): the amount, in its
+	 * energy's unit.
+	 */
 	it('names a fill-up by its energy and states the amount', () => {
 		const wrapper = row(cost('energy', { energy: 'diesel', amount: 48200, total: 8210, full_tank: true, station: 'Aral Nord' }, { flags: [], readings: [] }), CAR)
 
@@ -109,7 +112,10 @@ describe('a cost row', () => {
 		expect(text).toContain('Previous fill-up not recorded')
 	})
 
-	/** A fill-up closing a segment also shows its consumption (docs/ui.md); one that closes none, nothing. */
+	/**
+	 * A fill-up closing a segment also shows its consumption
+	 * (docs/ui.md#one-timeline-not-a-tab-per-table); one that closes none, nothing.
+	 */
 	it('states the consumption of the segment a fill-up closes', () => {
 		const closing = row(cost('energy', { energy: 'diesel', amount: 30000, full_tank: true }, {
 			flags: [], readings: [], consumption: { value: 6.04, per: 'km' },
@@ -145,7 +151,10 @@ describe('a cost row', () => {
 		expect(kmOnly).not.toContain('l/h')
 	})
 
-	/** Flags are computed on read and said as words, never as a colour alone (docs/ui.md). */
+	/**
+	 * Flags are computed on read and said as words, never as a colour alone
+	 * (docs/ui.md#one-timeline-not-a-tab-per-table).
+	 */
 	it('says what a fill-up is flagged for, in words', () => {
 		const text = row(cost('energy', { energy: 'diesel', amount: 90000, full_tank: true }, {
 			flags: ['foreign_energy', 'no_price', 'overfilled'],
@@ -213,7 +222,10 @@ describe('a timeline row', () => {
 		expect(row(journey({ distance: 82 })).text()).toContain('Trip')
 	})
 
-	/** The escape hatch is one number at one moment (docs/ui.md), and reads as one. */
+	/**
+	 * The escape hatch is one number at one moment (docs/ui.md#the-entry-sheet-in-detail), and
+	 * reads as one.
+	 */
 	it('says what the counter was read at', () => {
 		const wrapper = row(counter({ value: 148320 }))
 
@@ -418,8 +430,8 @@ describe('a timeline row', () => {
 	})
 
 	/**
-	 * The unit is the vehicle's own, never a global switch (docs/ui.md): a generator is counted in
-	 * hours, and the kilometres a car covered are hours on it.
+	 * The unit is the vehicle's own, never a global switch (docs/ui.md#languages): a generator is
+	 * counted in hours, and the kilometres a car covered are hours on it.
 	 */
 	it('counts in the vehicle it happened to', () => {
 		const wrapper = row(journey({ distance: 12 }), { uuid: 'v-2', odo_unit: 'h' })

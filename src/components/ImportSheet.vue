@@ -13,7 +13,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import { ChangedError, ImportRefusedError, NotFoundError, previewImport, RefusedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { counterUnitWord, energyWord, EXPENSE_CATEGORIES, expenseWord, formatCount, gasUnitWord, MAINTENANCE_TYPES, maintenanceWord, volumeUnitWord } from '../utils/format.js'
+import { formatCount } from '../utils/numbers.js'
+import { counterUnitName, gasUnitName, volumeUnitName } from '../utils/unitWords.js'
+import { energyWord, EXPENSE_CATEGORIES, expenseWord, MAINTENANCE_TYPES, maintenanceWord } from '../utils/words.js'
 import { FORMATS, formatWord, placedWord, reasonWord, refusalWord, unitsAsked } from '../utils/imports.js'
 import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
@@ -21,7 +23,7 @@ import { DISTANCE, GAS, unitsOf, VOLUME } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -45,9 +47,9 @@ const format = ref(null)
 // Spritmonitor row naming its own fuel may need a volume the vehicle's energies did not suggest.
 // A counter of hours converts to no other unit, so its file counts hours (unitsAsked()).
 const distances = computed(() => (props.vehicle.odo_unit === 'h' ? ['h'] : unitsOf(DISTANCE))
-	.map((id) => ({ id, label: counterUnitWord(id) })))
-const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitWord(id) })))
-const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitWord(id) })))
+	.map((id) => ({ id, label: counterUnitName(id) })))
+const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitName(id) })))
+const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitName(id) })))
 
 /**
  * Preset to the vehicle's: a file is most likely in them, and any other converts as it is imported.
@@ -75,7 +77,7 @@ const includeDuplicates = ref(false)
 /**
  * What the server answered for the current answers, or null while none is in.
  *
- * @type {import('vue').Ref<import('../services/api.js').ImportPreview|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').ImportPreview|null>}
  */
 const preview = ref(null)
 const busy = ref(false)
@@ -129,7 +131,7 @@ const importable = computed(() => preview.value !== null && preview.value.questi
 /**
  * The body of both the preview and the import, so the import writes what the preview counted.
  *
- * @return {import('../services/api.js').ImportAsked} the body
+ * @return {import('../services/api.types.js').ImportAsked} the body
  */
 function asked() {
 	const chosen = /** @type {{format: import('../utils/imports.js').Format}} */ (format.value).format
@@ -239,11 +241,11 @@ function mean(text, meaning) {
  * @return {Promise<void>} when it is done, or the refusal is on screen
  */
 async function run() {
-	const etag = /** @type {import('../services/api.js').ImportPreview} */ (preview.value).etag
+	const etag = /** @type {import('../services/api.types.js').ImportPreview} */ (preview.value).etag
 	busy.value = true
 	failure.value = ''
 	try {
-		await store.bring(props.vehicle.uuid, { ...asked(), etag })
+		await store.runImport(props.vehicle.uuid, { ...asked(), etag })
 		emit('imported')
 	} catch (error) {
 		busy.value = false
@@ -350,7 +352,7 @@ function requestClose() {
 						{{ counts }}
 					</p>
 
-					<!-- Only what the file does not say is asked (docs/ui.md, "Importing"); this says
+					<!-- Only what the file does not say is asked (docs/ui.md#importing); this says
 					     why Import is grey. -->
 					<p v-if="preview.questions.length > 0" class="import__ask">
 						{{ t('nextfleet', 'The file does not say this. Answer it to import.') }}

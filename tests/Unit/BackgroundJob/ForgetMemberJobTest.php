@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\BackgroundJob;
 
 use OCA\NextFleet\BackgroundJob\ForgetMemberJob;
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\GrantService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use PHPUnit\Framework\TestCase;

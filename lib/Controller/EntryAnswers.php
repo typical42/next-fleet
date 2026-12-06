@@ -36,7 +36,7 @@ trait EntryAnswers {
 		try {
 			return $call();
 		} catch (AlreadyCreatedException $e) {
-			// A retried create: what the first one wrote, as it stands (Service\Once).
+			// A retried create: what the first one wrote, as it stands (Service\Entries\Once).
 			return new DataResponse($e->answer);
 		} catch (DoesNotExistException) {
 			return new DataResponse(['message' => $this->missing()], Http::STATUS_NOT_FOUND);

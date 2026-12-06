@@ -24,7 +24,6 @@ class BookingMapper extends BaseMapper {
 		parent::__construct($db, $time, $random, 'fleet_bookings', Booking::class);
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function hasCounted(int $vehicleId): bool {
 		return $this->anySet($vehicleId, self::COUNTED);
 	}
@@ -34,7 +33,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, true>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function countedAmong(array $vehicleIds): array {
 		return $this->anySetAmong($vehicleIds, self::COUNTED);
@@ -55,7 +53,6 @@ class BookingMapper extends BaseMapper {
 	 * logged, however long ago it ended.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findSpanning(int $vehicleId, int $from, ?int $to): array {
 		$qb = $this->db->getQueryBuilder();
@@ -85,8 +82,6 @@ class BookingMapper extends BaseMapper {
 	/**
 	 * The booking the vehicle is out under, if any. Check-out refuses a second, so there is one at
 	 * most; the caller holds the vehicle for the same reason findLiveOverlapping()'s does.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOut(int $vehicleId): ?Booking {
 		$qb = $this->db->getQueryBuilder();
@@ -114,7 +109,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param list<Booking> $bookings
 	 * @return array<int, int> by booking id; one not taken, or with neither to go by, is left out
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findCountersAtOut(array $bookings): array {
 		$ids = [];
@@ -150,7 +144,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param non-empty-list<int> $ids
 	 * @return list<array{id: int, vehicle_id: int, read_at: ?int, in_at: ?int}>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function instantsAtOut(array $ids): array {
 		$qb = $this->db->getQueryBuilder();
@@ -200,7 +193,6 @@ class BookingMapper extends BaseMapper {
 	 * @param 'read_at'|'in_at' $instant
 	 * @param list<array{id: int, vehicle_id: int, read_at: ?int, in_at: ?int}> $bookings
 	 * @return array<int, list<int>> every booking id, its list empty when nothing stood there
-	 * @throws \OCP\DB\Exception
 	 */
 	private function atInstants(string $table, string $instant, array $bookings): array {
 		$found = array_fill_keys(array_column($bookings, 'id'), []);
@@ -251,7 +243,6 @@ class BookingMapper extends BaseMapper {
 	 * by start: the ones still to be answered.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findWaiting(int $vehicleId, int $now): array {
 		$qb = $this->waiting();
@@ -265,7 +256,6 @@ class BookingMapper extends BaseMapper {
 	 * Every vehicle's bookings that waited for an answer until their end came, by start.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findWaitingEnded(int $now): array {
 		$qb = $this->waiting();
@@ -294,7 +284,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findPooled(array $vehicleIds, string $userId, int $now, int $until): array {
 		if ($vehicleIds === []) {
@@ -329,7 +318,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param int|null $exceptId the booking being changed, which cannot collide with itself
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLiveOverlapping(int $vehicleId, int $from, int $to, int $now, ?int $exceptId = null): array {
 		$qb = $this->db->getQueryBuilder();

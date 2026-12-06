@@ -35,7 +35,7 @@ const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
  * A preview as the server answers one, with only what a test cares about spelled out.
  *
  * @param {object} [more] - what this one differs in
- * @return {import('../services/api.js').ImportPreview} the preview
+ * @return {import('../services/api.types.js').ImportPreview} the preview
  */
 function preview(more = {}) {
 	return {
@@ -281,7 +281,7 @@ describe('the import sheet', () => {
 		await flushPromises()
 
 		expect(runImport).toHaveBeenCalledWith('v-1', expect.objectContaining({ file_id: 42, etag: 'etag-1' }))
-		expect(useVehiclesStore().imported?.created).toEqual(created)
+		expect(useVehiclesStore().offer).toEqual(expect.objectContaining({ kind: 'import', created }))
 		expect(wrapper.emitted('imported')).toHaveLength(1)
 	})
 

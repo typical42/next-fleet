@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Notification;
 
-use OCA\NextFleet\Service\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
 use OCP\IL10N;
 
 /**

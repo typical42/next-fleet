@@ -18,12 +18,12 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceipt;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\AfterCommit;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\ReminderEngine;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\AfterCommit;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
 

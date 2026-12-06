@@ -24,7 +24,10 @@ import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { may } from '../utils/access.js'
 import { centreOptions } from '../utils/costCentres.js'
-import { consumptionUnitWord, counterUnitWord, decimalComplaint, energyWord, formatCount, formatDay, formatDecimal, gasUnitWord, jurisdictionWord, lifecycleWord, moneyComplaint, moneySaved, parseDay, parseDecimal, parseMoney, parseWhole, unitNoun, volumeUnitWord, volumeWord } from '../utils/format.js'
+import { formatDay, parseDay } from '../utils/dates.js'
+import { decimalComplaint, formatCount, formatDecimal, moneyComplaint, moneySaved, parseDecimal, parseMoney, parseWhole } from '../utils/numbers.js'
+import { consumptionUnitName, counterUnitName, gasUnitName, unitInSentence, volumeUnitName, volumeUnitSymbol } from '../utils/unitWords.js'
+import { energyWord, jurisdictionWord, lifecycleWord } from '../utils/words.js'
 import { CONSUMPTION, DISTANCE, GAS, VOLUME, unitsOf } from '../utils/units.js'
 import { OFF_ROAD, REGISTRATION_HELP, addOnOptions, bodyOptions, categoryOptions, filterOptions, joinBody, joinCategory, splitBody, splitCategory, takesAddOn, typeOfCategory } from '../utils/registration.js'
 import { INSPECTION, inspectionOf, rewrite } from '../utils/reminders.js'
@@ -36,7 +39,7 @@ const props = defineProps({
 	/**
 	 * The vehicle to edit; without one the sheet creates a vehicle.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle|null>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle|null>}
 	 */
 	vehicle: { type: Object, default: null },
 })
@@ -48,7 +51,7 @@ const preferences = usePreferencesStore()
 
 const editing = computed(() => props.vehicle !== null)
 
-// One ref per writable column (lib/Service/VehicleService.php WRITABLE). Numbers stay strings for
+// One ref per writable column (lib/Service/Entries/VehicleService.php WRITABLE). Numbers stay strings for
 // the server to judge, so the sheet never blocks on validation - except the four decimals, which
 // go out as the integer their column keeps.
 const plate = ref(text(props.vehicle?.plate))
@@ -76,7 +79,7 @@ const failure = ref('')
  * The vehicle this sheet writes against: the prop until a refused write reads a newer one. The
  * prop never moves, so a retry sending its token would be refused forever.
  *
- * @type {import('vue').Ref<import('../services/api.js').Vehicle|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Vehicle|null>}
  */
 const held = ref(props.vehicle)
 /**
@@ -91,7 +94,7 @@ const refused = ref(null)
  * The vehicle, once it exists. A create sheet asks for two writes - the vehicle and its first
  * Reading - and only the second one may fail on its own, so the first is never repeated.
  *
- * @type {import('vue').Ref<import('../services/api.js').Vehicle|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Vehicle|null>}
  */
 const created = ref(null)
 
@@ -122,13 +125,13 @@ const energies = computed(() => engines.value.filter((one) => one.id !== 'hybrid
 
 // A distance, or engine hours for a tractor, which counts no distance. The vehicle keeps its
 // values in the unit chosen here (docs/adr/0014-a-measured-value-keeps-its-unit.md).
-const units = computed(() => ['km', 'mi', 'h'].map((id) => ({ id, label: counterUnitWord(id) })))
+const units = computed(() => ['km', 'mi', 'h'].map((id) => ({ id, label: counterUnitName(id) })))
 // What a liquid is filled in, and the tank is measured in.
-const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitWord(id) })))
+const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitName(id) })))
 // Offered only to a vehicle that takes CNG: nothing else counts in it.
-const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitWord(id) })))
+const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitName(id) })))
 // How a liquid's consumption is shown. It holds no value, so it changes at any time.
-const consumptions = computed(() => unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitWord(id) })))
+const consumptions = computed(() => unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitName(id) })))
 
 const lifecycles = computed(() => ['active', 'laid_up', 'disposed']
 	.map((id) => ({ id, label: lifecycleWord(id) })))
@@ -141,7 +144,8 @@ const engine = ref(chosen(engines.value, props.vehicle?.engine))
 const energyTypes = ref((props.vehicle?.energy_types ?? [])
 	.map((/** @type {string} */ id) => chosen(energies.value, id))
 	.filter(Boolean))
-// A new vehicle starts from the owner's defaults (docs/ui.md), read when the app opens.
+// A new vehicle starts from the owner's defaults
+// (docs/ui.md#details-that-decide-whether-it-feels-easy), read when the app opens.
 const startUnits = props.vehicle ?? preferences.unitDefaults ?? {}
 const odoUnit = ref(chosen(units.value, startUnits.odo_unit ?? 'km'))
 const volumeUnit = ref(chosen(volumes.value, startUnits.volume_unit ?? 'l'))
@@ -251,7 +255,7 @@ const everShared = computed(() => props.vehicle?.ever_granted === true)
 // owner uses cost centres; hidden, it saves as it was read.
 const offersCentres = computed(() => props.vehicle?.uses_cost_centres === true)
 const costCentre = ref(props.vehicle?.cost_centre_uuid ?? null)
-/** Every cost-centre list the session reads; empty until read. @type {import('vue').Ref<import('../services/api.js').CostCentre[]>} */
+/** Every cost-centre list the session reads; empty until read. @type {import('vue').Ref<import('../services/api.types.js').CostCentre[]>} */
 const centres = ref([])
 const centreChoices = computed(() => centreOptions(centres.value, props.vehicle?.user_id, props.vehicle?.cost_centre_uuid ?? null))
 const centreChoice = computed(() => centreChoices.value.find((one) => one.id === costCentre.value) ?? null)
@@ -365,14 +369,14 @@ const country = computed(() => jurisdictions.value.find((one) => one.id === juri
 /**
  * The inspection template the vehicle's jurisdiction offers, or null where it requires none.
  *
- * @type {import('vue').Ref<import('../services/api.js').ReminderTemplate|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').ReminderTemplate|null>}
  */
 const inspection = ref(null)
 /**
  * The open HU/AU reminder, at the token the interval is written against. Moves on when that
  * write lands, so a retry of the vehicle does not write it twice.
  *
- * @type {import('vue').Ref<import('../services/api.js').Reminder|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Reminder|null>}
  */
 const inspected = ref(null)
 /** Whether the sticker question is open in the sheet. */
@@ -557,7 +561,7 @@ async function writeInterval() {
  * what the payload names, so an emptied field travels empty to be cleared. `retention_months` is
  * not asked, since nothing purges yet (docs/legal.md); it travels as it was read.
  *
- * @param {import('../services/api.js').Vehicle} read - the vehicle as current() read it
+ * @param {import('../services/api.types.js').Vehicle} read - the vehicle as current() read it
  * @return {Record<string, unknown>} the vehicle's new state
  */
 function fields(read) {
@@ -635,7 +639,7 @@ const REFUSALS = {
 
 /**
  * One attempt at a write this sheet asks for. A failure leaves the sheet open with every value
- * intact and offers the retry - the open sheet is the queue (docs/ui.md).
+ * intact and offers the retry - the open sheet is the queue (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @param {() => Promise<void>} work - the write to try
  * @param {'save'|'delete'} kind - which write it is, for the message a refusal gets
@@ -680,7 +684,10 @@ function save() {
 	return attempt(editing.value ? write : add, 'save')
 }
 
-/** Nothing asks "are you sure?": the way back is the undo toast the screen shows (docs/ui.md). */
+/**
+ * Nothing asks "are you sure?": the way back is the undo toast the screen shows
+ * (docs/ui.md#the-entry-sheet-in-detail).
+ */
 function remove() {
 	return attempt(erase, 'delete')
 }
@@ -689,7 +696,7 @@ function remove() {
  * The vehicle the next write is checked against. After a refused one it is read back first, so
  * the attempt goes out under the token that is actually current.
  *
- * @return {Promise<import('../services/api.js').Vehicle>} the vehicle as the server now holds it
+ * @return {Promise<import('../services/api.types.js').Vehicle>} the vehicle as the server now holds it
  */
 async function current() {
 	if (refused.value !== null) {
@@ -755,7 +762,7 @@ async function add() {
 	}
 
 	if (number !== null) {
-		await store.record(created.value.uuid, {
+		await store.createReading(created.value.uuid, {
 			value: number,
 			read_at: Math.floor(Date.now() / 1000),
 			read_at_off: -new Date().getTimezoneOffset(),
@@ -847,7 +854,7 @@ function readField(input, parse, complain) {
 }
 
 /**
- * The currency as the server keeps it (lib/Service/VehicleService.php), asked about here so a sign
+ * The currency as the server keeps it (lib/Service/Entries/VehicleService.php), asked about here so a sign
  * gets words rather than the server's English. One stored before that check goes back untouched.
  *
  * @param {string} typed - the field
@@ -893,8 +900,9 @@ function chosen(options, id) {
 				:text="note.text" />
 
 			<!-- Creating asks for five fields, not twelve: the rest arrives through the vehicle's
-			     own edit sheet and the hint that points at it (docs/ui.md). Only the edit has
-			     sections to tell apart. -->
+			     own edit sheet and the hint that points at it
+			     (docs/ui.md#details-that-decide-whether-it-feels-easy). Only the edit has sections
+			     to tell apart. -->
 			<section class="sheet__section">
 				<h3 v-if="editing" class="sheet__wide sheet__heading">
 					{{ t('nextfleet', 'Vehicle') }}
@@ -919,8 +927,9 @@ function chosen(options, id) {
 					:searchable="false"
 					:calculate-position="placeDropdown"
 					label="label" />
-				<!-- Type and unit sit with the counter on a create, because the number means nothing
-				     without them. Both come prefilled, so they cost no field (docs/ui.md). -->
+				<!-- Type and unit sit with the counter on a create, because the number means
+				     nothing without them. Both come prefilled, so they cost no field
+				     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 				<NcSelect :model-value="vehicleType"
 					:options="types"
 					:input-label="t('nextfleet', 'Vehicle type')"
@@ -931,7 +940,7 @@ function chosen(options, id) {
 					:calculate-position="placeDropdown"
 					@update:model-value="chooseType" />
 				<p v-if="keptCounter" class="sheet__wide sheet__hint">
-					{{ t('nextfleet', 'The counter stays in {unit}: values are already recorded in it.', { unit: unitNoun(odoUnit?.id ?? '') }) }}
+					{{ t('nextfleet', 'The counter stays in {unit}: values are already recorded in it.', { unit: unitInSentence(odoUnit?.id ?? '') }) }}
 				</p>
 				<!-- The registration codes are data beside the type, which drives the rules; choosing one
 				     may pre-fill the type. Edited only: nobody has the certificate at hand on a create. -->
@@ -1067,8 +1076,9 @@ function chosen(options, id) {
 						:label="t('nextfleet', 'First registration')"
 						:disabled="saving"
 						@keydown.esc.stop="keepPicker" />
-					<!-- The interval is stored on the HU/AU reminder, so without one there is nothing to
-					     set it on yet (docs/ui.md, the due banner). -->
+					<!-- The interval is stored on the HU/AU reminder, so without one there is
+					     nothing to set it on yet (docs/ui.md#one-timeline-not-a-tab-per-table, the
+					     due banner). -->
 					<NcSelect v-if="inspection !== null && showsInterval"
 						v-model="interval"
 						:options="intervals"
@@ -1087,8 +1097,8 @@ function chosen(options, id) {
 							{{ t('nextfleet', 'Add HU/AU reminder') }}
 						</NcButton>
 					</div>
-					<!-- The list takes `edit` (docs/ui.md). Re-keyed on a revoke, which prunes it server
-					     side. -->
+					<!-- The list takes `edit` (docs/ui.md#screens-follow-the-role). Re-keyed on a
+					     revoke, which prunes it server side. -->
 					<ReminderRecipients v-if="may(props.vehicle, 'edit')"
 						:key="recipientsRead"
 						v-model:cadence="reminderMail"
@@ -1098,7 +1108,7 @@ function chosen(options, id) {
 					<!-- Asked in the volume unit, kWh and the vehicle's currency, kept as thousandths,
 					     watt-hours and cents (docs/contributing.md) - decimal() converts. -->
 					<NcTextField v-model="tank"
-						:label="t('nextfleet', 'Tank size ({unit})', { unit: volumeWord(volumeUnit?.id ?? 'l') })"
+						:label="t('nextfleet', 'Tank size ({unit})', { unit: volumeUnitSymbol(volumeUnit?.id ?? 'l') })"
 						:disabled="saving"
 						inputmode="decimal" />
 					<NcTextField v-model="battery"
@@ -1106,7 +1116,8 @@ function chosen(options, id) {
 						:disabled="saving"
 						inputmode="decimal" />
 					<!-- The jurisdiction is not a create field: it defaults from the personal
-					     setting and is changed here (docs/ui.md). -->
+					     setting and is changed here
+					     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 					<NcSelect :model-value="country"
 						:options="jurisdictions"
 						:input-label="t('nextfleet', 'Country')"
@@ -1266,8 +1277,9 @@ function chosen(options, id) {
 						{{ t('nextfleet', 'Save or cancel your changes first.') }}
 					</span>
 				</div>
-				<!-- Last in the body and away from *Cancel*, so a thumb aiming at one does not land on
-				     the other; it has a way back all the same (docs/ui.md). The owner's alone. -->
+				<!-- Last in the body and away from *Cancel*, so a thumb aiming at one does not land
+				     on the other; it has a way back all the same
+				     (docs/ui.md#the-edit-sheets-sections). The owner's alone. -->
 				<div v-if="may(props.vehicle, 'own')" class="sheet__wide">
 					<NcButton variant="error"
 						:disabled="saving"

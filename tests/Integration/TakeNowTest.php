@@ -10,9 +10,9 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IGroupManager;

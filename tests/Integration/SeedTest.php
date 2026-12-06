@@ -11,12 +11,13 @@ namespace OCA\NextFleet\Tests\Integration;
 use OCA\NextFleet\Command\SeedCommand;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\KpiService;
-use OCA\NextFleet\Service\MileageClaimExport;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\KpiService;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
@@ -154,7 +155,7 @@ class SeedTest extends TestCase {
 		$this->assertSame(248, self::$kpis['NF-LK 700']['hours']);
 	}
 
-	/** And what it burns and costs per engine hour, which the per-hour tiles show. */
+	/** What the truck burns and costs per engine hour, which the per-hour tiles show. */
 	public function testTheTruckStatesItsFiguresPerEngineHour(): void {
 		$perHour = self::$kpis['NF-LK 700']['consumption_per_hour'];
 
@@ -238,7 +239,7 @@ class SeedTest extends TestCase {
 	 */
 	public function testTheMileageClaimValuesTheBusinessTrip(): void {
 		$trips = \OCP\Server::get(TripMapper::class)->findAnyStartedBetween(
-			(int)\OCP\Server::get(VehicleService::class)->reach(self::USER, 'view', $this->uuid('NF-DE 100'))->getId(),
+			(int)\OCP\Server::get(VehicleGate::class)->reach(self::USER, 'view', $this->uuid('NF-DE 100'))->getId(),
 			0,
 			PHP_INT_MAX,
 		);

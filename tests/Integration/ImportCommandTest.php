@@ -12,8 +12,8 @@ use OCA\NextFleet\Command\ImportCommand;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\Files\IRootFolder;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -41,7 +41,10 @@ class ImportCommandTest extends TestCase {
 		$this->command = new CommandTester(\OCP\Server::get(ImportCommand::class));
 	}
 
-	/** The accounts live for the whole class, for the reason DocumentTest gives. */
+	/**
+	 * The accounts live for the whole class: the server caches a user folder per uid, and an
+	 * account deleted and made again under the same uid cannot write to it.
+	 */
 	public static function setUpBeforeClass(): void {
 		self::forgetAccounts();
 		$users = \OCP\Server::get(IUserManager::class);

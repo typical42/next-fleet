@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Search;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Notification\VehicleWords;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUser;
@@ -72,7 +72,7 @@ class VehicleSearchProvider implements IProvider {
 	}
 
 	/**
-	 * Named as the screen names it (src/utils/format.js `nameOf`). The line under it is the
+	 * Named as the screen names it (src/utils/words.js `nameOf`). The line under it is the
 	 * screen's second label (`secondLabelOf`) without the body type: its words live in the
 	 * frontend (Registration).
 	 */

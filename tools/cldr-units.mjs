@@ -4,7 +4,7 @@
  */
 
 /**
- * Writes lib/Service/RegionUnits.php, the units a new vehicle takes in each region, from CLDR's
+ * Writes lib/Service/Units/RegionUnits.php, the units a new vehicle takes in each region, from CLDR's
  * unit preferences (docs/adr/0014-a-measured-value-keeps-its-unit.md). Run by hand on a units.xml
  * of a CLDR release, never in CI: a new release may change a default, and that change is a diff
  * to review.
@@ -43,7 +43,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 		if (!file || !/^\d+(\.\d+)*$/.test(version ?? '')) {
 			throw new Error('usage: node tools/cldr-units.mjs <units.xml> <cldr version>')
 		}
-		const target = fileURLToPath(new URL('../lib/Service/RegionUnits.php', import.meta.url))
+		const target = fileURLToPath(new URL('../lib/Service/Units/RegionUnits.php', import.meta.url))
 		writeFileSync(target, phpClass(regionTable(readFileSync(file, 'utf8')), version))
 	} catch (error) {
 		process.stderr.write(`cldr-units: ${error instanceof Error ? error.message : error}\n`)
@@ -148,7 +148,7 @@ export function phpClass(table, version) {
  */
 declare(strict_types=1);
 
-namespace OCA\\NextFleet\\Service;
+namespace OCA\\NextFleet\\Service\\Units;
 
 /**
  * The units a new vehicle takes in each region, from the unit preferences of CLDR ${version}

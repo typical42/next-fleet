@@ -6,16 +6,40 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { changeUnits, createReminder, createVehicle, deleteEntry, deleteVehicle, detachDocument, getVehicle, leaveVehicle, listVehicles, OfflineError, recordEnergy, recordExpense, recordMaintenance, recordReading, recordTrip, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, undoUnits, updateEntry, updateVehicle } from '../services/api.js'
+// A namespace, because the store's verbs are the api's: `deleteEntry` here calls `api.deleteEntry`.
+import * as api from '../services/api.js'
 import { useInboxStore } from './inbox.js'
 
-/** @typedef {import('../services/api.js').Vehicle} Vehicle */
-/** @typedef {import('../services/api.js').Reading} Reading */
+/** @typedef {import('../services/api.types.js').Vehicle} Vehicle */
+/** @typedef {import('../services/api.types.js').Reading} Reading */
+/** @typedef {import('../services/api.types.js').Written} Written */
+/** @typedef {{uuid: string, updated_at: number, closes?: string|null}} Answered */
 
 /**
- * A sold vehicle leaves the overview and a laid-up one sinks below the driven ones (docs/ui.md).
- * Array#sort is stable, so the navigation keeps the server's order within a rank; the overview
- * reorders by urgency (`fleetByUrgency`, src/utils/reminders.js).
+ * The way back the toast offers, by what it takes back:
+ * - `vehicle`: a deleted vehicle. `deleted` is the delete's answer, the only holder of the token the
+ *   undo takes.
+ * - `entry`: a deleted Entry or Reminder, and the delete's answer.
+ * - `import`: what an import created, which is all its undo names (docs/architecture.md#import).
+ * - `paper`: a paper taken off. No token: nothing edits a document (docs/architecture.md#documents).
+ * - `units`: a unit change, whose newest change the undo takes back
+ *   (docs/architecture.md#the-unit-change).
+ * - `save`: the entry sheet's last save, for the toast's "Saved.". An edit carries its new token and
+ *   the fields it replaced. A new Entry carries its answer and no fields, so it offers nothing
+ *   back; the timeline deletes it.
+ *
+ * @typedef {{kind: 'vehicle', vehicle: string, deleted: Vehicle}
+ *   | {kind: 'entry', vehicle: string, type: Written, entry: Answered}
+ *   | {kind: 'import', vehicle: string, counts: import('../services/api.types.js').ImportCounts, created: {type: string, uuid: string}[]}
+ *   | {kind: 'paper', vehicle: string, document: string}
+ *   | {kind: 'units', vehicle: string}
+ *   | {kind: 'save', vehicle: string, type: Written, entry: Answered|null, before: object|null}} Offer
+ */
+
+/**
+ * A sold vehicle leaves the overview and a laid-up one sinks below the driven ones
+ * (docs/ui.md#screens). Array#sort is stable, so the navigation keeps the server's order within a
+ * rank; the overview reorders by urgency (`fleetByUrgency`, src/utils/reminders.js).
  */
 /** @type {Record<string, number>} */
 const RANK = { active: 0, laid_up: 1 }
@@ -26,58 +50,19 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	const byUuid = ref(new Map())
 
 	/**
-	 * The way back for a vehicle: the last delete's answer, the only holder of the token the undo
-	 * takes. State rather than a return value, because the delete unmounts the screen that asked.
+	 * The way back, one offer at a time (docs/architecture.md#concurrency): each new one takes the
+	 * place of the last. State rather than a return value, because a delete unmounts the screen
+	 * that asked.
 	 *
-	 * @type {import('vue').Ref<Vehicle|null>}
+	 * @type {import('vue').Ref<Offer|null>}
 	 */
-	const deleted = ref(null)
-
-	/**
-	 * The way back for an Entry: the last delete's answer and its vehicle. State, as `deleted` is.
-	 *
-	 * @type {import('vue').Ref<{vehicle: string, type: import('../services/api.js').Written, entry: {uuid: string, updated_at: number, closes?: string|null}}|null>}
-	 */
-	const struck = ref(null)
-
-	/**
-	 * The way back for an import: what it created, which is all the undo names
-	 * (docs/architecture.md#import). State, as `deleted` is.
-	 *
-	 * @type {import('vue').Ref<{vehicle: string, counts: import('../services/api.js').ImportCounts, created: {type: string, uuid: string}[]}|null>}
-	 */
-	const imported = ref(null)
-
-	/**
-	 * The way back for a paper: the last one taken off, and its vehicle. No token: nothing edits a
-	 * document (docs/architecture.md#documents).
-	 *
-	 * @type {import('vue').Ref<{vehicle: string, document: string}|null>}
-	 */
-	const detached = ref(null)
-
-	/**
-	 * The way back for a unit change: its vehicle, whose newest change the undo takes back
-	 * (docs/architecture.md#the-unit-change). State, as `deleted` is.
-	 *
-	 * @type {import('vue').Ref<{vehicle: string}|null>}
-	 */
-	const reunited = ref(null)
-
-	/**
-	 * The entry sheet's last save, for the toast's "Saved.". An edit carries the way back: its new
-	 * token and the fields it replaced. A new Entry carries its answer and no fields, so it offers
-	 * nothing back; the timeline deletes it.
-	 *
-	 * @type {import('vue').Ref<{vehicle: string, type: import('../services/api.js').Written, entry: {uuid: string, updated_at: number, closes?: string|null}|null, before: object|null}|null>}
-	 */
-	const saved = ref(null)
+	const offer = ref(null)
 
 	/**
 	 * The list the last paper's undo answered, for the papers section to show: the toast that makes
 	 * the undo knows no section, as with `restored`.
 	 *
-	 * @type {import('vue').Ref<{vehicle: string, list: import('../services/api.js').Document[]}|null>}
+	 * @type {import('vue').Ref<{vehicle: string, list: import('../services/api.types.js').Document[]}|null>}
 	 */
 	const refiled = ref(null)
 
@@ -88,7 +73,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	const restored = ref(0)
 
 	/**
-	 * Counts writes that moved a reminder behind the due banner's back: `remind()`, and every write
+	 * Counts writes that moved a reminder behind the due banner's back: `createReminder()`, and every write
 	 * to a Maintenance Record, which may close one. The banner watches this and reads itself again.
 	 */
 	const reminded = ref(0)
@@ -113,7 +98,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @return {Promise<void>} when the store holds the fleet
 	 */
 	async function load() {
-		const fleet = await listVehicles()
+		const fleet = await api.listVehicles()
 
 		byUuid.value = new Map(fleet.map((vehicle) => [vehicle.uuid, vehicle]))
 	}
@@ -121,11 +106,11 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	/**
 	 * Add a vehicle and hold what the server made of it, identity and defaults included.
 	 *
-	 * @param {Partial<Vehicle> & import('../services/api.js').Retried} fields - the ones the create sheet asks for (docs/ui.md)
+	 * @param {Partial<Vehicle> & import('../services/api.types.js').Retried} fields - the ones the create sheet asks for (docs/ui.md#details-that-decide-whether-it-feels-easy)
 	 * @return {Promise<Vehicle>} the vehicle as the server made it
 	 */
 	async function create(fields) {
-		const vehicle = await createVehicle(fields)
+		const vehicle = await api.createVehicle(fields)
 		upsert(vehicle)
 
 		return vehicle
@@ -133,13 +118,13 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 
 	/**
 	 * Write a vehicle back and hold what the server saved, token included. A refusal is not caught:
-	 * the sheet must stay open and offer the retry (docs/ui.md).
+	 * the sheet must stay open and offer the retry (docs/ui.md#the-entry-sheet-in-detail).
 	 *
 	 * @param {Vehicle} vehicle - the vehicle as edited, carrying the `updated_at` it was read with
 	 * @return {Promise<Vehicle>} the vehicle as the server now holds it
 	 */
 	async function save(vehicle) {
-		const saved = await updateVehicle(vehicle)
+		const saved = await api.updateVehicle(vehicle)
 		upsert(saved)
 
 		return saved
@@ -147,19 +132,14 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 
 	/**
 	 * Delete a vehicle and drop it from the fleet: `visible` hides only disposed ones, so a kept
-	 * row would still be listed. The answer is held as `deleted`, one offer at a time with the
-	 * others (docs/architecture.md#concurrency). A refusal is not caught, as with `save()`.
+	 * row would still be listed. The answer is held as the offer. A refusal is not caught, as with
+	 * `save()`.
 	 *
 	 * @param {Vehicle} vehicle - the vehicle as it was read, carrying the `updated_at` it was read with
 	 * @return {Promise<void>} when it is out of the fleet and the way back is held
 	 */
 	async function remove(vehicle) {
-		deleted.value = await deleteVehicle(vehicle)
-		struck.value = null
-		imported.value = null
-		reunited.value = null
-		detached.value = null
-		saved.value = null
+		offer.value = { kind: 'vehicle', vehicle: vehicle.uuid, deleted: await api.deleteVehicle(vehicle) }
 		byUuid.value.delete(vehicle.uuid)
 	}
 
@@ -170,16 +150,16 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * rest. A refused leave is not caught, as with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle
-	 * @return {Promise<import('../services/api.js').Held>} what the session still holds on it
+	 * @return {Promise<import('../services/api.types.js').Held>} what the session still holds on it
 	 */
 	async function leave(uuid) {
-		const held = await leaveVehicle(uuid)
+		const held = await api.leaveVehicle(uuid)
 		if (held.groups.length === 0) {
 			byUuid.value.delete(uuid)
 			return held
 		}
 		try {
-			upsert(await getVehicle(uuid))
+			upsert(await api.getVehicle(uuid))
 		} catch {
 			// See above: the leave stands.
 		}
@@ -188,41 +168,30 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	}
 
 	/**
-	 * Delete one Entry or Reminder - a trip under Logbook Mode is voided - and hold the way back, as
-	 * remove() does for a vehicle and one offer at a time with it. A refusal is not caught, as with
-	 * `save()`.
+	 * Delete one Entry or Reminder - a trip under Logbook Mode is voided - and hold the way back,
+	 * one offer at a time. A refusal is not caught, as with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle it hangs off
-	 * @param {import('../services/api.js').Written} type - which kind it is
+	 * @param {import('../services/api.types.js').Written} type - which kind it is
 	 * @param {{uuid: string, updated_at: number}} entry - the Entry as it was read
 	 * @return {Promise<void>} when it is gone and the way back is held
 	 */
-	async function strike(uuid, type, entry) {
-		const left = await moving(uuid, type, () => deleteEntry(uuid, type, entry))
-		deleted.value = null
-		imported.value = null
-		reunited.value = null
-		detached.value = null
-		saved.value = null
-		struck.value = { vehicle: uuid, type, entry: left }
+	async function deleteEntry(uuid, type, entry) {
+		const left = await moving(uuid, type, () => api.deleteEntry(uuid, type, entry))
+		offer.value = { kind: 'entry', vehicle: uuid, type, entry: left }
 	}
 
 	/**
-	 * Take a paper off a vehicle and hold the way back, as strike() does for an Entry. A refusal is
-	 * not caught, as with `save()`.
+	 * Take a paper off a vehicle and hold the way back, one offer at a time. A refusal is not
+	 * caught, as with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle
-	 * @param {import('../services/api.js').Document} paper - the one to take off
-	 * @return {Promise<import('../services/api.js').Document[]>} the list as it now stands
+	 * @param {import('../services/api.types.js').Document} paper - the one to take off
+	 * @return {Promise<import('../services/api.types.js').Document[]>} the list as it now stands
 	 */
 	async function detach(uuid, paper) {
-		const list = await detachDocument(uuid, paper.uuid)
-		deleted.value = null
-		struck.value = null
-		imported.value = null
-		reunited.value = null
-		saved.value = null
-		detached.value = { vehicle: uuid, document: paper.uuid }
+		const list = await api.detachDocument(uuid, paper.uuid)
+		offer.value = { kind: 'paper', vehicle: uuid, document: paper.uuid }
 		// The file may wait in the inbox folder again. Not awaited: the list is the answer.
 		useInboxStore().refresh()
 
@@ -235,35 +204,29 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * read back. A refusal is not caught, as with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle
-	 * @param {import('../services/api.js').ImportAsked & {etag: string}} asked - the preview's request and its etag
-	 * @return {Promise<import('../services/api.js').ImportResult>} what the import answered
+	 * @param {import('../services/api.types.js').ImportAsked & {etag: string}} asked - the preview's request and its etag
+	 * @return {Promise<import('../services/api.types.js').ImportResult>} what the import answered
 	 */
-	async function bring(uuid, asked) {
-		const result = await counted(uuid, () => runImport(uuid, asked))
-		deleted.value = null
-		struck.value = null
-		detached.value = null
-		saved.value = null
-		reunited.value = null
-		imported.value = { vehicle: uuid, counts: result.counts, created: result.created }
+	async function runImport(uuid, asked) {
+		const result = await counted(uuid, () => api.runImport(uuid, asked))
+		offer.value = { kind: 'import', vehicle: uuid, counts: result.counts, created: result.created }
 
 		return result
 	}
 
 	/**
-	 * Change a vehicle's units, and hold the way back, one offer at a time with the others. Every
-	 * row of the vehicle may have changed, so the timelines read themselves again on `restored`. A
-	 * refusal is not caught, as with `save()`.
+	 * Change a vehicle's units, and hold the way back, one offer at a time. Every row of the
+	 * vehicle may have changed, so the timelines read themselves again on `restored`. A refusal is
+	 * not caught, as with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle, as the store holds it
-	 * @param {import('../services/api.js').UnitsAsked} asked - the units and what converts
+	 * @param {import('../services/api.types.js').UnitsAsked} asked - the units and what converts
 	 * @return {Promise<Vehicle>} the vehicle in its new units
 	 */
-	async function reunit(uuid, asked) {
-		const changed = await changeUnits(/** @type {Vehicle} */ (byUuid.value.get(uuid)), asked)
+	async function changeUnits(uuid, asked) {
+		const changed = await api.changeUnits(/** @type {Vehicle} */ (byUuid.value.get(uuid)), asked)
 		upsert(changed)
-		forget()
-		reunited.value = { vehicle: uuid }
+		offer.value = { kind: 'units', vehicle: uuid }
 		restored.value++
 
 		return changed
@@ -277,55 +240,55 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 *
 	 * @return {Promise<void>} when the vehicle, the Entry, the paper or the edited Entry is back, or the import's entries gone
 	 */
-	async function restore() {
-		if (deleted.value !== null) {
-			upsert(await restoreVehicle(deleted.value))
-			deleted.value = null
-			restored.value++
+	async function undo() {
+		const taken = offer.value
+		if (taken === null) {
 			return
 		}
 
-		const brought = imported.value
-		if (brought !== null) {
-			await counted(brought.vehicle, () => undoImport(brought.vehicle, brought.created))
-			imported.value = null
-			restored.value++
-			return
-		}
-
-		const units = reunited.value
-		if (units !== null) {
-			upsert(await undoUnits(/** @type {Vehicle} */ (byUuid.value.get(units.vehicle))))
-			reunited.value = null
-			restored.value++
-			return
-		}
-
-		const paper = detached.value
-		if (paper !== null) {
-			refiled.value = { vehicle: paper.vehicle, list: await restoreDocument(paper.vehicle, paper.document) }
-			detached.value = null
+		switch (taken.kind) {
+		case 'vehicle':
+			upsert(await api.restoreVehicle(taken.deleted))
+			break
+		case 'import':
+			await counted(taken.vehicle, () => api.undoImport(taken.vehicle, taken.created))
+			break
+		case 'units':
+			upsert(await api.undoUnits(/** @type {Vehicle} */ (byUuid.value.get(taken.vehicle))))
+			break
+		case 'paper':
+			refiled.value = { vehicle: taken.vehicle, list: await api.restoreDocument(taken.vehicle, taken.document) }
+			dropTaken(taken)
+			// No timeline shows a paper.
 			useInboxStore().refresh()
 			return
+		case 'save': {
+			const { entry, before } = taken
+			// A new Entry's "Saved." holds nothing to write back.
+			if (!entry || !before) {
+				return
+			}
+			await moving(taken.vehicle, taken.type, () => api.updateEntry(taken.vehicle, taken.type, entry, before))
+			break
 		}
-
-		const edit = saved.value
-		const { entry, before } = edit ?? {}
-		if (edit !== null && entry && before) {
-			await moving(edit.vehicle, edit.type, () => updateEntry(edit.vehicle, edit.type, entry, before))
-			saved.value = null
-			restored.value++
-			return
+		case 'entry':
+			await moving(taken.vehicle, taken.type, () => api.restoreEntry(taken.vehicle, taken.type, taken.entry))
+			break
 		}
-
-		const offer = struck.value
-		if (offer === null) {
-			return
-		}
-
-		await moving(offer.vehicle, offer.type, () => restoreEntry(offer.vehicle, offer.type, offer.entry))
-		struck.value = null
+		dropTaken(taken)
 		restored.value++
+	}
+
+	/**
+	 * Drop the offer an undo took. A newer offer of another kind, made while the undo was in flight,
+	 * stays.
+	 *
+	 * @param {Offer} taken - the offer the undo took
+	 */
+	function dropTaken(taken) {
+		if (offer.value?.kind === taken.kind) {
+			offer.value = null
+		}
 	}
 
 	/**
@@ -333,10 +296,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 *
 	 * @param {string} uuid - the vehicle it hangs off
 	 * @param {Record<string, unknown>} fields - what the sheet writes
-	 * @return {Promise<import('../services/api.js').Reminder>} the reminder as the server wrote it
+	 * @return {Promise<import('../services/api.types.js').Reminder>} the reminder as the server wrote it
 	 */
-	async function remind(uuid, fields) {
-		const reminder = await createReminder(uuid, fields)
+	async function createReminder(uuid, fields) {
+		const reminder = await api.createReminder(uuid, fields)
 		reminded.value++
 
 		return reminder
@@ -344,23 +307,18 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 
 	/** Let go of the way back, which is what closing the toast means. */
 	function forget() {
-		deleted.value = null
-		struck.value = null
-		imported.value = null
-		reunited.value = null
-		detached.value = null
-		saved.value = null
+		offer.value = null
 	}
 
 	/**
-	 * Say the entry sheet's save went through, and for an edit hold the way back, one offer at a time
-	 * with the others. A new Entry offers nothing, so it gives way to an offer still standing: its
+	 * Say the entry sheet's save went through, and for an edit hold the way back, one offer at a time.
+	 * A new Entry offers nothing, so it gives way to an offer still standing: its
 	 * word leaves on a clock, and would take that way back with it. Not to the delete or the edit of
 	 * a record that closed, or now closes, the reminder a new record closes: the undo offered must be
 	 * the latest change to that reminder, and that delete or edit no longer is.
 	 *
 	 * @param {string} uuid - the vehicle
-	 * @param {import('../services/api.js').Written} type - which kind was saved
+	 * @param {import('../services/api.types.js').Written} type - which kind was saved
 	 * @param {{uuid: string, updated_at: number, closes?: string|null}|null} [entry] - what the write answered with
 	 * @param {object|null} [before] - the whole Entry as the edit found it, as its update takes it
 	 * @param {boolean} [measured] - false when the write holds no value in one of the vehicle's units
@@ -369,13 +327,11 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		if (measured) {
 			wroteMeasured(uuid)
 		}
-		const standing = deleted.value !== null || struck.value !== null || imported.value !== null || detached.value !== null || reunited.value !== null
-			|| (saved.value !== null && saved.value.before !== null)
+		const standing = offer.value !== null && !(offer.value.kind === 'save' && offer.value.before === null)
 		if (before === null && standing && !reclosed(uuid, type === 'maintenance' ? entry?.closes ?? null : null)) {
 			return
 		}
-		forget()
-		saved.value = { vehicle: uuid, type, entry, before }
+		offer.value = { kind: 'save', vehicle: uuid, type, entry, before }
 	}
 
 	/**
@@ -385,8 +341,8 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {string} uuid - the vehicle written on
 	 */
 	function wroteMeasured(uuid) {
-		if (reunited.value?.vehicle === uuid) {
-			reunited.value = null
+		if (offer.value?.kind === 'units' && offer.value.vehicle === uuid) {
+			offer.value = null
 		}
 	}
 
@@ -414,12 +370,16 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @return {boolean} true when that offer is no longer the latest change to the reminder
 	 */
 	function reclosed(uuid, closes) {
-		const savedHere = saved.value?.type === 'maintenance' && saved.value.vehicle === uuid ? saved.value : null
+		const standing = offer.value
+		if (closes === null || standing === null || standing.vehicle !== uuid) {
+			return false
+		}
+		if (standing.kind === 'entry') {
+			return standing.type === 'maintenance' && standing.entry.closes === closes
+		}
 
-		return closes !== null && (
-			(struck.value?.type === 'maintenance' && struck.value.vehicle === uuid && struck.value.entry.closes === closes)
-			|| (savedHere !== null && savedHere.before !== null
-				&& (/** @type {{closes?: string|null}} */ (savedHere.before).closes === closes || savedHere.entry?.closes === closes)))
+		return standing.kind === 'save' && standing.type === 'maintenance' && standing.before !== null
+			&& (/** @type {{closes?: string|null}} */ (standing.before).closes === closes || standing.entry?.closes === closes)
 	}
 
 	/**
@@ -427,7 +387,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * with `save()`.
 	 *
 	 * @param {string} uuid - the vehicle it hangs off
-	 * @param {import('../services/api.js').Written} type - which kind it is
+	 * @param {import('../services/api.types.js').Written} type - which kind it is
 	 * @param {{uuid: string, updated_at: number, closes?: string|null}} entry - the Entry as it was read
 	 * @param {object} fields - the whole Entry, as the sheet holds it
 	 * @return {Promise<object>} the Entry as the server now holds it
@@ -436,16 +396,16 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		// Landed, a record's edit changes both the reminder it closed and the one it closes now.
 		const closes = [entry.closes, /** @type {{closes?: string|null}} */ (fields).closes]
 
-		return moving(uuid, type, () => updateEntry(uuid, type, entry, fields), closes)
+		return moving(uuid, type, () => api.updateEntry(uuid, type, entry, fields), closes)
 	}
 
 	/**
 	 * A write to an Entry or a Reminder, and the read of the vehicle after it where the write moves
-	 * a counter. An Expense moves none (see spend()), and neither does a Reminder.
+	 * a counter. An Expense moves none (see createExpense()), and neither does a Reminder.
 	 *
 	 * @template T
 	 * @param {string} uuid - the vehicle
-	 * @param {import('../services/api.js').Written} type - which kind is written
+	 * @param {import('../services/api.types.js').Written} type - which kind is written
 	 * @param {() => Promise<T>} write - the write to make
 	 * @param {(string|null|undefined)[]} [closes] - the reminders a Maintenance Record's write changes, as serviced() takes them
 	 * @return {Promise<T>} what the write answered with
@@ -465,8 +425,8 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {object} entry - what the sheet holds: the value, and the offset it was read at
 	 * @return {Promise<Reading>} the reading as the server judged it
 	 */
-	async function record(uuid, entry) {
-		return counted(uuid, () => recordReading(uuid, entry))
+	async function createReading(uuid, entry) {
+		return counted(uuid, () => api.recordReading(uuid, entry))
 	}
 
 	/**
@@ -475,10 +435,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 *
 	 * @param {string} uuid - the vehicle that drove it
 	 * @param {object} trip - what the sheet holds (src/services/api.js)
-	 * @return {Promise<import('../services/api.js').Trip>} the trip as the server wrote it
+	 * @return {Promise<import('../services/api.types.js').Trip>} the trip as the server wrote it
 	 */
-	async function log(uuid, trip) {
-		return counted(uuid, () => recordTrip(uuid, trip))
+	async function createTrip(uuid, trip) {
+		return counted(uuid, () => api.recordTrip(uuid, trip))
 	}
 
 	/**
@@ -488,8 +448,8 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {object} entry - what the sheet holds (src/services/api.js)
 	 * @return {Promise<object>} the fill-up as the server wrote it
 	 */
-	async function fill(uuid, entry) {
-		return counted(uuid, () => recordEnergy(uuid, entry))
+	async function createEnergy(uuid, entry) {
+		return counted(uuid, () => api.recordEnergy(uuid, entry))
 	}
 
 	/**
@@ -499,10 +459,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {object} entry - what the sheet holds (src/services/api.js)
 	 * @return {Promise<object>} the record as the server wrote it
 	 */
-	async function maintain(uuid, entry) {
+	async function createMaintenance(uuid, entry) {
 		const { closes } = /** @type {{closes?: string|null}} */ (entry)
 
-		return serviced(uuid, () => recordMaintenance(uuid, entry), [closes])
+		return serviced(uuid, () => api.recordMaintenance(uuid, entry), [closes])
 	}
 
 	/**
@@ -521,7 +481,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		try {
 			written = await counted(uuid, write)
 		} catch (error) {
-			if ((error instanceof OfflineError || error instanceof UnansweredError) && closes.some((one) => reclosed(uuid, one ?? null))) {
+			if ((error instanceof api.OfflineError || error instanceof api.UnansweredError) && closes.some((one) => reclosed(uuid, one ?? null))) {
 				forget()
 			}
 			throw error
@@ -539,8 +499,8 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @param {object} entry - what the sheet holds (src/services/api.js)
 	 * @return {Promise<object>} the expense as the server wrote it
 	 */
-	async function spend(uuid, entry) {
-		return recordExpense(uuid, entry)
+	async function createExpense(uuid, entry) {
+		return api.recordExpense(uuid, entry)
 	}
 
 	/**
@@ -550,7 +510,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 *
 	 * A failed re-read is swallowed: the write has landed, and a retry would write it twice, which
 	 * nothing refuses. A stale counter until the next load is the cheaper wrong. A refused write is
-	 * thrown, since the sheet must say so (docs/ui.md).
+	 * thrown, since the sheet must say so (docs/ui.md#the-entry-sheet-in-detail).
 	 *
 	 * @template T
 	 * @param {string} uuid - the vehicle the counter belongs to
@@ -566,18 +526,19 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 
 	/**
 	 * Read one vehicle again after a write moved what it carries: its counter, or who has it. A
-	 * failed read leaves it stale until the next load, for the reason counted() gives.
+	 * failed read leaves it stale until the next load: the write has landed, and a retry would
+	 * write it twice.
 	 *
 	 * @param {string} uuid - the vehicle
 	 * @return {Promise<void>} when it is read, or the read failed
 	 */
 	async function refresh(uuid) {
 		try {
-			upsert(await getVehicle(uuid))
+			upsert(await api.getVehicle(uuid))
 		} catch {
 			// See counted(): the write stands, only this view of it is behind.
 		}
 	}
 
-	return { bring, byUuid, create, deleted, detach, detached, fill, imported, forget, leave, list, load, log, maintain, measured, record, refiled, refresh, remind, reminded, remove, restore, restored, reunit, reunited, revise, save, saved, spend, strike, struck, upsert, visible, wrote }
+	return { byUuid, changeUnits, create, createEnergy, createExpense, createMaintenance, createReading, createReminder, createTrip, deleteEntry, detach, forget, leave, list, load, measured, offer, refiled, refresh, reminded, remove, restored, revise, runImport, save, undo, upsert, visible, wrote }
 })

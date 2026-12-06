@@ -21,11 +21,11 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\LookalikeNotices;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\LookalikeNotices;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IConfig;
 use OCP\IL10N;
@@ -95,7 +95,6 @@ class Notifier implements INotifier {
 	/**
 	 * @throws UnknownNotificationException if it is not a reminder, a budget's warning, a grant, a booking or a lookalike of this app
 	 * @throws AlreadyProcessedException if its vehicle, its grant, its cancel or its account is gone, its reminder has moved on from where it rang, or the reader is off the list
-	 * @throws \OCP\DB\Exception
 	 */
 	public function prepare(INotification $notification, string $languageCode): INotification {
 		if ($notification->getApp() !== Application::APP_ID) {
@@ -147,7 +146,6 @@ class Notifier implements INotifier {
 	 * @param ReminderNotice $p
 	 * @throws UnknownNotificationException for a point this app does not send
 	 * @throws AlreadyProcessedException if the reminder is gone, over or moved, or the reader is off the list
-	 * @throws \OCP\DB\Exception
 	 */
 	private function reminded(IL10N $l, string $user, Vehicle $vehicle, int $reminderId, string $point, array $p): string {
 		$subject = $this->subject($l, $point, $p, $vehicle);
@@ -183,7 +181,6 @@ class Notifier implements INotifier {
 	 *
 	 * @param array<array-key, mixed> $parameters BudgetNotice
 	 * @throws AlreadyProcessedException if the budget is gone or rearmed, or its costs are kept from the reader
-	 * @throws \OCP\DB\Exception
 	 */
 	private function budgeted(IL10N $l, string $user, Vehicle $vehicle, int $budgetId, array $parameters): string {
 		/** @var BudgetNotice $p */
@@ -202,7 +199,6 @@ class Notifier implements INotifier {
 		return $l->t('%1$s: %2$s', [$name, BudgetWords::line($l, $p['year'], $p['share'])]);
 	}
 
-	/** @throws \OCP\DB\Exception */
 	private function sees(string $user, Vehicle $vehicle): bool {
 		return $this->sees[$user . "\0" . $vehicle->getId()] ??= $this->access->may($user, VehicleAccess::VIEW, $vehicle);
 	}
@@ -243,7 +239,6 @@ class Notifier implements INotifier {
 	 * One sentence per role, since a language may bend the rest around it.
 	 *
 	 * @throws AlreadyProcessedException if the grant is gone, or no longer reaches the reader
-	 * @throws \OCP\DB\Exception
 	 */
 	private function granted(IL10N $l, string $user, Vehicle $vehicle, string $grantUuid): string {
 		if (!array_key_exists($grantUuid, $this->granted)) {
@@ -276,7 +271,6 @@ class Notifier implements INotifier {
 	 * names it as it stands now, so a kept one would tell a former driver every later plate.
 	 *
 	 * @throws AlreadyProcessedException if the booking is gone or no longer cancelled, or the reader lost the vehicle
-	 * @throws \OCP\DB\Exception
 	 */
 	private function cancelled(IL10N $l, string $user, Vehicle $vehicle, string $bookingUuid): string {
 		if (!$this->sees($user, $vehicle)) {
@@ -302,13 +296,12 @@ class Notifier implements INotifier {
 	/**
 	 * One event of a booking, as the vehicle's list hears it (BookingNotices::tell()): the span or
 	 * the handover as it was sent, the booker by the name the booking carries now - a pseudonym
-	 * after an erasure. Shown only while the reader sees the vehicle, for the reason cancelled()
-	 * gives.
+	 * after an erasure. Shown only while the reader sees the vehicle: the notice
+	 * names it as it stands now, so a kept one would tell a former driver every later plate.
 	 *
 	 * @param array<string, mixed> $p
 	 * @throws UnknownNotificationException for an event this app does not send
 	 * @throws AlreadyProcessedException if the booking is gone, or the reader lost the vehicle
-	 * @throws \OCP\DB\Exception
 	 */
 	private function bookingEvent(IL10N $l, string $user, Vehicle $vehicle, string $bookingUuid, string $event, array $p): string {
 		if (!$this->sees($user, $vehicle)) {
@@ -355,7 +348,6 @@ class Notifier implements INotifier {
 	 * @param array<string, mixed> $p
 	 * @throws UnknownNotificationException for a subject this app does not send
 	 * @throws AlreadyProcessedException if the booking is gone or answered since, or the reader lost the vehicle
-	 * @throws \OCP\DB\Exception
 	 */
 	private function approval(IL10N $l, string $user, Vehicle $vehicle, INotification $notification, array $p): string {
 		$subject = $notification->getSubject();
@@ -400,12 +392,11 @@ class Notifier implements INotifier {
 	 * tellCancelledByBooker()), with the names the booking carries now. The booker's notice holds
 	 * the button that confirms it, and stands until they do or the booking is cancelled; the
 	 * maker's stands while the booking stays cancelled. Each only while the reader sees the
-	 * vehicle, for the reason cancelled() gives.
+	 * vehicle, since a kept one would tell a former driver every later plate.
 	 *
 	 * @param array<string, mixed> $p
 	 * @throws UnknownNotificationException for a subject this app does not send
 	 * @throws AlreadyProcessedException if the booking is gone, confirmed or no longer where it stood, or the reader lost the vehicle
-	 * @throws \OCP\DB\Exception
 	 */
 	private function madeFor(IL10N $l, string $user, Vehicle $vehicle, INotification $notification, array $p): string {
 		if (!$this->sees($user, $vehicle)) {

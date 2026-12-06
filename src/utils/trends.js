@@ -5,7 +5,9 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { energyWord, formatConsumption, formatCounter, formatEnergyAmount, formatMoney, hundredOf } from './format.js'
+import { formatMoney } from './numbers.js'
+import { formatConsumption, formatCounter, formatEnergyAmount, hundredOf } from './unitWords.js'
+import { energyWord } from './words.js'
 import { t } from './l10n.js'
 
 /**
@@ -33,7 +35,7 @@ export function rateWord(per) {
  * but adds up everything (docs/api.md#statistics). Half a cent is the rounding a written figure
  * hides.
  *
- * @param {import('../services/api.js').PerDistance} series - one currency's and unit's
+ * @param {import('../services/api.types.js').PerDistance} series - one currency's and unit's
  * @return {boolean} whether some period's rate leaves a cost out
  */
 export function bentOf(series) {
@@ -47,7 +49,7 @@ export function bentOf(series) {
  * The table beneath the cost-per-distance line: buckets across, then the whole period, with the
  * costs and the distance the rate is read from.
  *
- * @param {import('../services/api.js').PerDistance} series - one currency's and unit's
+ * @param {import('../services/api.types.js').PerDistance} series - one currency's and unit's
  * @param {string[]} labels - one per bucket (labelsOf())
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {Table} the table
@@ -65,7 +67,7 @@ export function rateTableOf(series, labels, locale = getCanonicalLocale()) {
  * The vehicles side by side over the whole period, the fleet beneath them: the every-vehicle view
  * draws only the fleet's line.
  *
- * @param {import('../services/api.js').PerDistance} series - one currency's and unit's
+ * @param {import('../services/api.types.js').PerDistance} series - one currency's and unit's
  * @param {Record<string, string>} names - each vehicle's, by its uuid
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {Table} the table
@@ -86,7 +88,7 @@ export function vehiclesTableOf(series, names, locale = getCanonicalLocale()) {
  * The table beneath one vehicle's consumption line: a row per segment, headed by the day the
  * fill-up that closed it was made.
  *
- * @param {import('../services/api.js').ConsumptionLine} line - one energy's
+ * @param {import('../services/api.types.js').ConsumptionLine} line - one energy's
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @param {string} [timeZone] - the zone the range was asked in; defaults to the reader's
  * @return {Table} the table
@@ -109,7 +111,7 @@ export function segmentsTableOf(line, locale = getCanonicalLocale(), timeZone = 
  * Each vehicle's average per energy, in the every-vehicle view, which draws no line: segments of
  * many vehicles in one drawing would read as one.
  *
- * @param {import('../services/api.js').ConsumptionLine[]} lines - as the route answers them
+ * @param {import('../services/api.types.js').ConsumptionLine[]} lines - as the route answers them
  * @param {Record<string, string>} names - each vehicle's, by its uuid
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {Table} the table
@@ -129,8 +131,8 @@ export function averagesTableOf(lines, names, locale = getCanonicalLocale()) {
  * The units a line's amounts count, which the server names: the reader's or the vehicle's
  * (docs/api.md#statistics). Only the one its energy reads matters.
  *
- * @param {import('../services/api.js').ConsumptionLine} line - one energy's
- * @return {import('./format.js').FillUnits} for format.js
+ * @param {import('../services/api.types.js').ConsumptionLine} line - one energy's
+ * @return {import('./unitWords.js').FillUnits} for unitWords.js
  */
 export function unitsOf(line) {
 	const unit = line.amount_unit ?? undefined
@@ -151,9 +153,9 @@ export function distanceOf(distance, per, locale) {
 /**
  * The three figures of a DistanceCost, each written out.
  *
- * @param {import('../services/api.js').PerDistance} series - what the figures are in
+ * @param {import('../services/api.types.js').PerDistance} series - what the figures are in
  * @param {string} locale - the reader's
- * @return {{key: 'total'|'distance'|'value', label: string, cell: (cost: import('../services/api.js').DistanceCost) => string}[]} in reading order
+ * @return {{key: 'total'|'distance'|'value', label: string, cell: (cost: import('../services/api.types.js').DistanceCost) => string}[]} in reading order
  */
 function rateRows(series, locale) {
 	/**

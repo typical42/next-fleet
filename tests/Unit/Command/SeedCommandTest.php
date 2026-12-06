@@ -19,29 +19,30 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetService;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\CostCentreLinks;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\MoneyRows;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\SyncEpoch;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\UnitDefaults;
-use OCA\NextFleet\Service\UnitRows;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreLinks;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Units\MoneyRows;
+use OCA\NextFleet\Service\Units\UnitDefaults;
+use OCA\NextFleet\Service\Units\UnitRows;
 use OCA\NextFleet\Tests\Stub\RegisteredProfiles;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
@@ -282,6 +283,7 @@ class SeedCommandTest extends TestCase {
 		$fleet = new VehicleService(
 			$this->mapper,
 			$access,
+			new VehicleGate($this->mapper, $access, $this->users),
 			$config,
 			$this->createMock(AuditMapper::class),
 			$this->createMock(IDBConnection::class),
@@ -420,7 +422,7 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * And a booking of theirs, so the Bookings section and the overview have a pool to show: the
+	 * A booking of theirs, so the Bookings section and the overview have a pool to show: the
 	 * Passat tomorrow from 09:00 to 12:00 in Berlin. The clock reads 01:00 on 2026-01-01 there
 	 * (CET, +60 minutes), so tomorrow 09:00 is 08:00 UTC on the 2nd. And the Volvo from 14:00 to
 	 * 17:00, which waits for the owner's answer. The owner booked the Volvo for them from 18:00 to
@@ -618,8 +620,9 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * One vehicle as left after the four-field create (docs/ui.md): no identity, no age, no
-	 * capacity. The "complete this vehicle" hint (src/utils/complete.js) and the E2E need one.
+	 * One vehicle as left after the four-field create
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy): no identity, no age, no capacity. The
+	 * "complete this vehicle" hint (src/utils/complete.js) and the E2E need one.
 	 */
 	public function testTheFleetHoldsOneVehicleTheHintHasSomethingToAskAbout(): void {
 		$this->tester()->execute(['user' => self::OWNER]);
@@ -703,7 +706,7 @@ class SeedCommandTest extends TestCase {
 		$this->assertSame(['home', 'public'], $this->sorted(array_values(array_unique(array_column($charges, 'location_kind')))));
 		$this->assertContains(true, array_column($charges, 'is_dc'));
 		// A charge whose counter nobody read is the common case at home, and the sheet says what
-		// it costs (docs/ui.md): a segment that ends on it yields no number.
+		// it costs: a segment that ends on it yields no number.
 		$this->assertNotEmpty(array_filter($charges, static fn (array $fill): bool => !isset($fill['odo'])));
 	}
 
@@ -880,7 +883,7 @@ class SeedCommandTest extends TestCase {
 	/**
 	 * A due date the fleet definition cannot hold either: a demo whose inspection fell due two
 	 * years ago teaches nothing. The clock here reads 2026-01-01, so three weeks out is the 22nd,
-	 * and a sticker names a month's end (docs/ui.md).
+	 * and a sticker names a month's end (docs/ui.md#one-timeline-not-a-tab-per-table).
 	 */
 	public function testTheInspectionsAreDueThreeWeeksAndFiveMonthsOut(): void {
 		$this->tester()->execute(['user' => self::OWNER]);
@@ -964,9 +967,10 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * The navigation's second line (docs/ui.md) has each of its sources to show: a display name, and
-	 * where there is none, make and model with the body type. One display name takes all 64
-	 * characters the field allows, so the line has something to truncate.
+	 * The navigation's second line (docs/ui.md#one-timeline-not-a-tab-per-table) has each of its
+	 * sources to show: a display name, and where there is none, make and model with the body type.
+	 * One display name takes all 64 characters the field allows, so the line has something to
+	 * truncate.
 	 */
 	public function testTheFleetCarriesItsRegistrationTypesAndDisplayNames(): void {
 		$tester = $this->tester();

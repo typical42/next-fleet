@@ -12,7 +12,7 @@ use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\UnitChange;
+use OCA\NextFleet\Service\Units\UnitChange;
 use OCP\AppFramework\Db\DoesNotExistException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;

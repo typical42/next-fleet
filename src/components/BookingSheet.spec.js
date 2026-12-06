@@ -40,11 +40,11 @@ const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, plate: 'B-XY 123', lifecy
  */
 const NOW = 1790940000
 
-/** 16:00 and 19:30 that Friday in Berlin: instants for the reason NOW is, so ahead of it in any zone. */
+/** 16:00 and 19:30 that Friday in Berlin, as instants, so they are ahead of NOW in any zone. */
 const FRIDAY_FOUR = new Date((NOW + 160 * 60) * 1000)
 const FRIDAY_SEVEN = new Date((NOW + 370 * 60) * 1000)
 
-/** @type {import('../services/api.js').Booking} */
+/** @type {import('../services/api.types.js').Booking} */
 const MINE = /** @type {any} */ ({
 	uuid: 'b-1',
 	updated_at: 1790000000,
@@ -372,7 +372,10 @@ describe('changing a booking', () => {
 		expect(wrapper.emitted('saved')).toEqual([[MINE]])
 	})
 
-	/** As every sheet does (docs/ui.md): what is on screen wins, once the person has been told. */
+	/**
+	 * As every sheet does (docs/ui.md#the-entry-sheet-in-detail): what is on screen wins, once the
+	 * person has been told.
+	 */
 	it('says it moved on, and the next save writes over it at the token read back', async () => {
 		vi.mocked(changeBooking).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
 		vi.mocked(listBookings).mockResolvedValue([{ ...MINE, updated_at: 1790000999 }])

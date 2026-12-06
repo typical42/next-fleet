@@ -184,7 +184,7 @@ describe('a new reminder', () => {
 
 	/** Its point is a value in the counter unit, which ends a unit change's undo (store.measured()). */
 	it('ends the undo of a unit change with a reminder by the counter', async () => {
-		useVehiclesStore().reunited = { vehicle: 'v-1' }
+		useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1' }
 		const wrapper = await sheet()
 		await field(wrapper, 'Title').vm.$emit('update:modelValue', 'Chain')
 		await pick(wrapper, 'Due by', 'odo')
@@ -192,7 +192,7 @@ describe('a new reminder', () => {
 
 		await click(wrapper, 'Add reminder')
 
-		expect(useVehiclesStore().reunited).toBeNull()
+		expect(useVehiclesStore().offer).toBeNull()
 	})
 
 	it('saves an own title by the counter, grouped as the locale writes it', async () => {
@@ -330,7 +330,7 @@ describe('an existing reminder', () => {
 		await click(wrapper, 'Delete reminder')
 
 		expect(deleteEntry).toHaveBeenCalledWith('v-1', 'reminder', { uuid: 'r-1', updated_at: 1700000100 })
-		expect(useVehiclesStore().struck).toEqual({ vehicle: 'v-1', type: 'reminder', entry: expect.objectContaining({ updated_at: 1700000900 }) })
+		expect(useVehiclesStore().offer).toEqual({ kind: 'entry', vehicle: 'v-1', type: 'reminder', entry: expect.objectContaining({ updated_at: 1700000900 }) })
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 	})
 

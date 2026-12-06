@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Command;
 
-use OCA\NextFleet\Service\MailService;
+use OCA\NextFleet\Service\Reminders\MailService;
 use OCP\IUserManager;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;

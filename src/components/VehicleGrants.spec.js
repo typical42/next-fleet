@@ -25,9 +25,9 @@ vi.mock('../services/api.js', async (original) => ({
 
 const OWNED = { uuid: 'v-1', may: ['view', 'log', 'edit', 'delete', 'own'] }
 
-/** @type {import('../services/api.js').Grant} */
+/** @type {import('../services/api.types.js').Grant} */
 const ANNA = { uuid: 'g-1', grantee: 'anna', grantee_type: 'user', display_name: 'Anna O\'Brien', role: 'driver', take_now: true }
-/** @type {import('../services/api.js').Grant} */
+/** @type {import('../services/api.types.js').Grant} */
 const CREW = { uuid: 'g-2', grantee: 'crew', grantee_type: 'group', display_name: 'R&D', role: 'viewer', take_now: true }
 
 /**

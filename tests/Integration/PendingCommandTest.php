@@ -9,12 +9,12 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Command\PendingCommand;
-use OCA\NextFleet\Service\Pending;
+use OCA\NextFleet\Service\Account\Pending;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
- * `occ nextfleet:pending`: what Service\Pending keeps marked, and finishing it now.
+ * `occ nextfleet:pending`: what Service\Account\Pending keeps marked, and finishing it now.
  *
  * It writes to the instance it runs against (docs/development.md#testing), and `--finish` finishes
  * every mark there, as PendingJob would.

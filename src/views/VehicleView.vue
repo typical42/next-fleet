@@ -21,12 +21,12 @@ import VehicleSheet from '../components/VehicleSheet.vue'
 import VehicleSticker from '../components/VehicleSticker.vue'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { nameOf, subtitleOf } from '../utils/format.js'
+import { nameOf, subtitleOf } from '../utils/words.js'
 import { holderWords, nextBookingWords } from '../utils/pool.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/** Whether the screen opens with the entry sheet up, as the QR sticker's link asks. */
 	enter: { type: Boolean, default: false },
@@ -47,7 +47,7 @@ const reuniting = ref(/** @type {false|'hint'|'sheet'} */ (false))
 /**
  * The timeline row the sheet is open on, or null.
  *
- * @type {import('vue').Ref<import('../services/api.js').Entry|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Entry|null>}
  */
 const opened = ref(null)
 /**
@@ -59,13 +59,13 @@ const closing = ref(null)
 /**
  * The returned booking whose trip is being logged, from the Bookings section, or null.
  *
- * @type {import('vue').Ref<import('../services/api.js').Booking|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Booking|null>}
  */
 const logging = ref(null)
 /**
  * The vehicle's documents as its section last read them; the timeline shows the linked ones.
  *
- * @type {import('vue').Ref<import('../services/api.js').Document[]>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Document[]>}
  */
 const papers = ref([])
 
@@ -115,7 +115,8 @@ useHotKey('n', () => {
 
 <template>
 	<div class="vehicle">
-		<!-- One primary button per screen; here it is the entry (docs/ui.md). -->
+		<!-- One primary button per screen; here it is the entry
+		     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 		<div class="vehicle__header">
 			<div>
 				<h2>{{ nameOf(vehicle) }}</h2>
@@ -166,7 +167,8 @@ useHotKey('n', () => {
 		<!-- Above the timeline, which scrolls on without end. -->
 		<VehicleDocuments ref="documents" :vehicle="vehicle" @listed="papers = $event" />
 
-		<!-- One timeline of everything that happened to this vehicle (docs/ui.md). -->
+		<!-- One timeline of everything that happened to this vehicle
+		     (docs/ui.md#one-timeline-not-a-tab-per-table). -->
 		<Timeline ref="timeline"
 			:vehicle="vehicle"
 			:papers="papers"

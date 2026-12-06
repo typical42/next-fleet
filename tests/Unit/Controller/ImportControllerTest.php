@@ -13,7 +13,7 @@ use OCA\NextFleet\Controller\ImportController;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
-use OCA\NextFleet\Service\ImportService;
+use OCA\NextFleet\Service\Entries\ImportService;
 use OCP\AppFramework\Http;
 use OCP\IRequest;
 use OCP\IUser;

@@ -136,7 +136,7 @@ class OdoReading extends BaseEntity implements \JsonSerializable {
 
 	/**
 	 * `flagged` goes out as a real boolean: the timeline asks the follow-up question off it
-	 * (docs/ui.md).
+	 * (docs/ui.md#one-timeline-not-a-tab-per-table).
 	 *
 	 * @return NextFleetReading
 	 */

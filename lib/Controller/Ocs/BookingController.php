@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\BookingService;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;

@@ -384,3 +384,42 @@ _Avoid_: Mileage report, Reisekosten (in code)
 A year's Energy Entries times their emission factor, electricity at a grid factor. Always an
 estimate, and unavailable, not zero, where the jurisdiction sets no factor.
 _Avoid_: Emissions, carbon footprint
+
+## Code words
+
+Words for mechanisms, not for the domain: the code uses them, and no user sees them. Each names the
+class that owns it.
+
+- **reach**: find a Vehicle by its uuid, or refuse a user who may not do the operation on it. The
+  one gate every uuid-addressed route passes (`VehicleGate::reach()`).
+- **hold**: lock a row until the transaction ends, by an `UPDATE` that changes nothing, so a second
+  writer waits ([concurrency](docs/architecture.md#concurrency); `VehicleMapper::hold()`,
+  `CostCentreLinks::hold()`). In the frontend, `hold()` keeps the settings the server answered.
+- **settle**: read one counter's chain back, decide every Flag again, and cache the newest Value on
+  the Vehicle (`OdometerService::settle()`). `settleAndFind()` also returns the Reading just written.
+- **trail**: write the audit row of a change (`TripService::trail()`, `VehicleService`,
+  `UnitChange`).
+- **stated**: what a new record says, each field as `[null, value]`, for its audit row
+  (`TripService::stated()`). In `BookingSheet.vue`, `stated()` is the moment a date field holds.
+- **wired**: rows in their wire form, as their route answers them (`ReminderService::wired()`,
+  `BookingService`, `DocumentService`, `GrantService`, `SyncService`).
+- **tell / told**: send a notice (`GrantNotices::tell()`, `BookingNotices::tell()`,
+  `LookalikeNotices::tell()`); told are those who hear it (`BudgetWarnings::told()`).
+- **ring**: a Warning Point falls due: its Notification Receipt is claimed and the notice goes out
+  (`NotificationService::sweep()`).
+- **rearm**: let a notice ring again after an edit moved where it falls
+  (`NotificationService::rearm()` for Warning Points, `BudgetWarnings::rearm()` for a Budget's
+  shares).
+- **Once**: a create a client may send again under its `client_uuid`: the row that uuid names is
+  answered instead of a second one ([retried creates](docs/api.md#retried-creates); `Once`).
+- **Pending**: work an event starts that nothing would start again, such as an erasure: marked
+  until it is done, so `PendingJob` finishes a run cut short (`Pending`).
+- **on top**: a Close is on top while the Reminder stands where that Close left it and no later
+  Close came; taking it back gives the Reminder what the record kept
+  ([reminder engine](docs/architecture.md#reminder-engine); `ReminderEngine::onTop()`).
+- **the way back**: the undo the frontend offers after a delete, an import, a paper taken off, a
+  unit change or an edit: one `offer` at a time, taken by `undo()` (`src/store/index.js`).
+- **deleteEntry**: the store's delete of one Entry or Reminder, which keeps the way back
+  (`src/store/index.js`).
+- **runImport**: the store's import of a file, which keeps the way back (`src/store/index.js`).
+- **changeUnits**: the store's Unit Change, which keeps the way back (`src/store/index.js`).

@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Command;
 use OCA\NextFleet\Command\UnitsCommand;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\UnitChange;
+use OCA\NextFleet\Service\Units\UnitChange;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;

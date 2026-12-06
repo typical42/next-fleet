@@ -17,8 +17,8 @@ return [
 		['name' => 'vehicle#show', 'url' => '/api/vehicles/{uuid}', 'verb' => 'GET'],
 		['name' => 'vehicle#update', 'url' => '/api/vehicles/{uuid}', 'verb' => 'PUT'],
 		['name' => 'vehicle#delete', 'url' => '/api/vehicles/{uuid}', 'verb' => 'DELETE'],
-		// Undo, the only way out of the trash in v1 (docs/ui.md). Its own verb and path: it writes
-		// whether there is a vehicle, not the vehicle.
+		// Undo, the only way out of the trash in v1 (docs/ui.md#the-entry-sheet-in-detail). Its own
+		// verb and path: it writes whether there is a vehicle, not the vehicle.
 		['name' => 'vehicle#restore', 'url' => '/api/vehicles/{uuid}/restore', 'verb' => 'POST'],
 		// A frozen unit changed after all, by the owner (docs/architecture.md#the-unit-change). The
 		// preview writes nothing, so it is a read; the undo takes back the newest change.
@@ -42,11 +42,12 @@ return [
 		// A Trip is reached the same way, and writes the one Reading it left on the counter
 		// (docs/architecture.md#odometer-rules).
 		['name' => 'trip#create', 'url' => '/api/vehicles/{uuid}/trips', 'verb' => 'POST'],
-		// What the sheet completes route, purpose and partner from (docs/ui.md).
+		// What the sheet completes route, purpose and partner from
+		// (docs/ui.md#the-entry-sheet-in-detail).
 		['name' => 'trip#prefill', 'url' => '/api/vehicles/{uuid}/trips/prefill', 'verb' => 'GET'],
 		['name' => 'trip#update', 'url' => '/api/vehicles/{uuid}/trips/{trip}', 'verb' => 'PUT'],
 		// A delete voids under Logbook Mode (docs/architecture.md#logbook-mode); undo has its own verb
-		// and path for the reason a vehicle's has.
+		// and path: it writes whether there is a trip, not the trip.
 		['name' => 'trip#delete', 'url' => '/api/vehicles/{uuid}/trips/{trip}', 'verb' => 'DELETE'],
 		['name' => 'trip#restore', 'url' => '/api/vehicles/{uuid}/trips/{trip}/restore', 'verb' => 'POST'],
 
@@ -54,7 +55,7 @@ return [
 		// (docs/architecture.md#odometer-rules).
 		['name' => 'energy#create', 'url' => '/api/vehicles/{uuid}/energy', 'verb' => 'POST'],
 		// What the sheet prefills a fill-up with: the VAT rate on its day, and this vehicle's
-		// stations with their last price (docs/ui.md).
+		// stations with their last price (docs/ui.md#the-entry-sheet-in-detail).
 		['name' => 'energy#prefill', 'url' => '/api/vehicles/{uuid}/energy/prefill', 'verb' => 'GET'],
 		// Edit, delete and undo as a trip's, with its Readings following it - but a delete is a
 		// soft delete under Logbook Mode too, since the mode covers trips only. Not `{energy}`:
@@ -151,10 +152,10 @@ return [
 		// Unpaged, beside it: a month header states the whole month's Gaps, not the page's.
 		['name' => 'timeline#gaps', 'url' => '/api/vehicles/{uuid}/gaps', 'verb' => 'GET'],
 		// One row of it, read back when an edit lost a race: the sheet writes what is on screen
-		// under the token this answers with (docs/ui.md, "Save anyway").
+		// under the token this answers with (docs/ui.md#the-entry-sheet-in-detail, "Save anyway").
 		['name' => 'timeline#show', 'url' => '/api/vehicles/{uuid}/timeline/{type}/{entry}', 'verb' => 'GET'],
 		// The header's figures for one period the client names, since where a year starts is the
-		// person's midnight, not the server's (docs/ui.md).
+		// person's midnight, not the server's (docs/ui.md#one-timeline-not-a-tab-per-table).
 		['name' => 'kpi#index', 'url' => '/api/vehicles/{uuid}/kpis', 'verb' => 'GET'],
 		// The Statistics screen's: one vehicle or all, so the vehicle is a filter in the query
 		// rather than a path. The client names the range's days and its zone, since a day is cut
@@ -174,10 +175,10 @@ return [
 		['name' => 'document#download', 'url' => '/vehicles/{uuid}/documents/{document}', 'verb' => 'GET'],
 
 		// The session user's own settings - no identity in the URL, because there is only ever
-		// one set of them to reach (lib/Service/PreferencesService.php).
+		// one set of them to reach (lib/Service/Account/PreferencesService.php).
 		['name' => 'preferences#index', 'url' => '/api/preferences', 'verb' => 'GET'],
 		['name' => 'preferences#update', 'url' => '/api/preferences', 'verb' => 'PUT'],
-		// What waits in the folder the preferences name (lib/Service/InboxService.php).
+		// What waits in the folder the preferences name (lib/Service/Entries/InboxService.php).
 		['name' => 'inbox#index', 'url' => '/api/inbox', 'verb' => 'GET'],
 
 		// The caller's partner list, one per owner and no vehicle in the path (ADR 0013). Not
@@ -189,11 +190,11 @@ return [
 		// Its own verb and path: it writes two records and every trip that links the one.
 		['name' => 'partner#merge', 'url' => '/api/partners/{record}/merge', 'verb' => 'POST'],
 		['name' => 'partner#trips', 'url' => '/api/partners/{record}/trips', 'verb' => 'GET'],
-		// A file the browser saves, outside `/api` for the reason report#csv is.
+		// A file the browser saves, outside `/api`: a link, not a read.
 		['name' => 'partner#csv', 'url' => '/partners/{record}/csv', 'verb' => 'GET'],
 
 		// The owner's cost centres, and those of every owner whose vehicle the caller reaches.
-		// `{record}` for the reason the partner routes give.
+		// `{record}`: a placeholder shares one namespace with the body (tests/Unit/RoutesTest.php).
 		['name' => 'costCentre#index', 'url' => '/api/cost-centres', 'verb' => 'GET'],
 		['name' => 'costCentre#create', 'url' => '/api/cost-centres', 'verb' => 'POST'],
 		['name' => 'costCentre#update', 'url' => '/api/cost-centres/{record}', 'verb' => 'PUT'],

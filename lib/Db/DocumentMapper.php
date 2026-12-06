@@ -28,7 +28,6 @@ class DocumentMapper extends BaseMapper {
 	 *
 	 * @param list<int> $grantedIds
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAttachedFileIds(string $userId, array $grantedIds): array {
 		$qb = $this->db->getQueryBuilder();
@@ -57,7 +56,6 @@ class DocumentMapper extends BaseMapper {
 	 * across to another vehicle's documents.
 	 *
 	 * @return list<Document>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLinked(int $vehicleId, string $linkedType, int $linkedId): array {
 		$qb = $this->db->getQueryBuilder();

@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Exception;
 
 /**
- * A create sent again under the client uuid of a row it already wrote (Service\Once). Not a
+ * A create sent again under the client uuid of a row it already wrote (Service\Entries\Once). Not a
  * refusal: answered with 200 and what the first create answered, built from the row as it stands.
  */
 class AlreadyCreatedException extends \RuntimeException {

@@ -10,10 +10,10 @@ namespace OCA\NextFleet\Command;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Notification\ReminderWords;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
 use Symfony\Component\Console\Command\Command;
@@ -66,7 +66,8 @@ class RemindersCommand extends Command {
 		}
 		$userId = null;
 		if ($uid !== null) {
-			// The uid as stored, for the reason SeedCommand gives.
+			// The uid as stored: a backend may find `Anna` for `anna`, and grants compare the
+			// stored one.
 			$userId = $this->users->get((string)$uid)?->getUID();
 			if ($userId === null) {
 				Format::error($output, 'No such user: ' . (string)$uid);

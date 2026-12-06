@@ -22,7 +22,10 @@ vi.mock('../services/api.js', async (original) => ({
 	updateVehicle: vi.fn(),
 }))
 
-/** Created in the five fields the sheet asks for (docs/ui.md) and never finished. */
+/**
+ * Created in the five fields the sheet asks for
+ * (docs/ui.md#details-that-decide-whether-it-feels-easy) and never finished.
+ */
 const NEW = {
 	uuid: 'v-new',
 	updated_at: 1700000000,
@@ -133,7 +136,10 @@ describe('the complete-this-vehicle hint', () => {
 		expect(wrapper.findComponent(NcNoteCard).exists()).toBe(false)
 	})
 
-	/** A hint answered on another machine is answered on this one (docs/ui.md). */
+	/**
+	 * A hint answered on another machine is answered on this one
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
+	 */
 	it('leaves out a vehicle whose hint was dismissed elsewhere', async () => {
 		vi.mocked(getPreferences).mockResolvedValue(settings([NEW.uuid]))
 

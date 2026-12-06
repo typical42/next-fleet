@@ -34,7 +34,7 @@ describe('refusalWords', () => {
 describe('nextBookingWords', () => {
 	/**
 	 * @param {string} approval - where the reader's next booking stands
-	 * @return {import('../services/api.js').Vehicle} a vehicle as listed, with that booking
+	 * @return {import('../services/api.types.js').Vehicle} a vehicle as listed, with that booking
 	 */
 	const vehicle = (approval) => ({
 		uuid: 'v-1',

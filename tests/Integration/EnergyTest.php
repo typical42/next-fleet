@@ -10,9 +10,9 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;

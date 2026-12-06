@@ -39,7 +39,7 @@ const NO_INBOX = { folder: null, files: [], count: 0 }
 // and @nextcloud/vue loads it too.
 
 const settings = {
-	// The route's whole shape (lib/Service/PreferencesService.php), though the screen reads less.
+	// The route's whole shape (lib/Service/Account/PreferencesService.php), though the screen reads less.
 	preferences: { jurisdiction: 'de', odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'kg', consumption_unit: 'mpg_us', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 	jurisdictions: [
 		{ key: 'de', name: 'Germany', logbook_export: true, mileage_claim: true, logbook_rules: true, grid_factor: { grams: 363, year: 2024, source: 'https://example.org/grid' } },
@@ -134,7 +134,7 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	vi.mocked(getPreferences).mockResolvedValue(settings)
 	vi.mocked(savePreferences).mockImplementation(
-		async (/** @type {Partial<import('../services/api.js').Settings['preferences']>} */ fields) =>
+		async (/** @type {Partial<import('../services/api.types.js').Settings['preferences']>} */ fields) =>
 			({ ...settings, preferences: { ...settings.preferences, ...fields } }),
 	)
 	vi.mocked(readInbox).mockResolvedValue(NO_INBOX)
@@ -215,7 +215,7 @@ describe('settings screen', () => {
 			.toEqual(['mi', 'us_gal', 'kg', 'mpg_us'])
 	})
 
-	/** Hours come with a machine, not with a person (lib/Service/UnitDefaults.php). */
+	/** Hours come with a machine, not with a person (lib/Service/Units/UnitDefaults.php). */
 	it('offers kilometres and miles for the counter, and no hours', async () => {
 		const wrapper = await screen()
 

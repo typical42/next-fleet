@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { averagesTableOf, bentOf, lineOf, rateTableOf, segmentsTableOf, vehiclesTableOf } from './trends.js'
 
-/** @type {import('../services/api.js').PerDistance} */
+/** @type {import('../services/api.types.js').PerDistance} */
 const EUROS_PER_KM = {
 	currency: 'EUR',
 	per: 'km',
@@ -71,7 +71,7 @@ describe('the rate table', () => {
 	})
 })
 
-/** @type {import('../services/api.js').ConsumptionLine} */
+/** @type {import('../services/api.types.js').ConsumptionLine} */
 const DIESEL = {
 	uuid: 'a',
 	energy: 'diesel',
@@ -99,7 +99,7 @@ describe('the consumption tables', () => {
 	})
 
 	it('lists one vehicle\'s segments in the units its line names', () => {
-		/** @type {import('../services/api.js').Consumption} */
+		/** @type {import('../services/api.types.js').Consumption} */
 		const segment = { energy: 'petrol', closes: 'x', filled_at: 1739613600, amount: 10000, distance: 300, per: 'mi', value: 30, unit: 'mpg_us' }
 
 		expect(segmentsTableOf({ ...DIESEL, energy: 'petrol', per: 'mi', amount_unit: 'us_gal', segments: [segment] }, 'en-US', 'America/New_York').rows[0].cells)
@@ -107,7 +107,7 @@ describe('the consumption tables', () => {
 	})
 
 	it('lists CNG in the gas unit its line names', () => {
-		/** @type {import('../services/api.js').Consumption} */
+		/** @type {import('../services/api.types.js').Consumption} */
 		const segment = { energy: 'cng', closes: 'x', filled_at: 1739613600, amount: 8250, distance: 300, per: 'mi', value: 2.75, unit: null }
 
 		expect(segmentsTableOf({ ...DIESEL, energy: 'cng', per: 'mi', amount_unit: 'gge', segments: [segment] }, 'en-US', 'America/New_York').rows[0].cells)
@@ -128,7 +128,7 @@ describe('the consumption tables', () => {
 
 	/** A counter of hours has no consumption unit, so the volume per hour is in the line's volume unit. */
 	it('states each vehicle\'s average per hour in the volume unit its line names', () => {
-		/** @type {import('../services/api.js').ConsumptionLine} */
+		/** @type {import('../services/api.types.js').ConsumptionLine} */
 		const tractor = { ...DIESEL, uuid: 't', per: 'h', amount: 12000, distance: 10, value: 1.2, unit: null, amount_unit: 'us_gal', segments: null }
 
 		expect(averagesTableOf([tractor], { t: 'Tractor' }, 'en-US').rows[0].cells).toEqual(['Diesel', '10 h', '1.2 gal/h'])

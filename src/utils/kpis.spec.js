@@ -11,7 +11,7 @@ const CAR = { uuid: 'v-1', updated_at: 1700000000, odo_value: 48210, odo_unit: '
 
 /**
  * @param {object} [cost] - what differs from a plain euro period with a distance
- * @return {import('../services/api.js').Cost} the cost part of an answer
+ * @return {import('../services/api.types.js').Cost} the cost part of an answer
  */
 function cost(cost = {}) {
 	return { currency: 'EUR', net: false, per: 'km', distance: 1000, hours: null, total: 20000, energy: 12000, maintenance: 0, expenses: [], value: 2000, energy_value: 1200, value_per_hour: null, energy_value_per_hour: null, tco: null, incomplete: false, unstated: false, ...cost }
@@ -19,7 +19,7 @@ function cost(cost = {}) {
 
 /**
  * @param {object} [kpis] - what differs from an answer with nothing in it but the cost
- * @return {import('../services/api.js').Kpis} the answer
+ * @return {import('../services/api.types.js').Kpis} the answer
  */
 function kpis(kpis = {}) {
 	return { consumption: [], consumption_per_hour: null, measured: ['diesel'], measured_per_hour: null, wall_side: null, cost: cost(), hours: null, ...kpis }
@@ -37,9 +37,9 @@ function tile(tiles, label) {
 }
 
 /**
- * @param {import('../services/api.js').Vehicle} vehicle - the vehicle as it was read
- * @param {import('../services/api.js').Kpis} now - the period's figures
- * @param {import('../services/api.js').Kpis|null} before - the period before's
+ * @param {import('../services/api.types.js').Vehicle} vehicle - the vehicle as it was read
+ * @param {import('../services/api.types.js').Kpis} now - the period's figures
+ * @param {import('../services/api.types.js').Kpis|null} before - the period before's
  * @param {string} locale - the reader's
  * @return {ReturnType<typeof tilesOf>} the header but the odometer, which belongs to no period
  */

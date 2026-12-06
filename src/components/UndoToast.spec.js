@@ -35,7 +35,7 @@ const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, plate: 'B-XY 123', lifecy
 const CREATED = [{ type: 'energy', uuid: 'e-1' }, { type: 'expense', uuid: 'x-1' }]
 /** The same vehicle as the delete left it: one token further on, and out of the fleet. */
 const DELETED = { ...VEHICLE, updated_at: 1700000800 }
-/** @type {import('../services/api.js').Document} */
+/** @type {import('../services/api.types.js').Document} */
 const PAPER = { uuid: 'd-1', kind: 'manual', file_id: 11, name: 'handbuch.pdf', mime: 'application/pdf', linked_type: null, linked_uuid: null, may: ['detach'] }
 
 /**
@@ -78,7 +78,7 @@ describe('the toast after a save', () => {
 
 	/**
 	 * An edit replaced what the Entry said, so the way back writes that back under the token the
-	 * edit answered with (docs/ui.md, saving returns with an undo toast).
+	 * edit answered with (docs/ui.md#the-entry-sheet-in-detail, saving returns with an undo toast).
 	 */
 	it('says an edit was saved and writes back what it replaced', async () => {
 		vi.mocked(updateEntry).mockImplementation(async (uuid, type, entry, fields) => ({ ...entry, ...fields, updated_at: 1700000400 }))
@@ -145,7 +145,7 @@ describe('the toast after a save', () => {
 		vi.useFakeTimers()
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
-		await store.strike('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
 		store.wrote('v-1', 'trip')
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
@@ -166,12 +166,12 @@ describe('the toast after a save', () => {
 		store.upsert(VEHICLE)
 		// The delete answers with the reminder the record closed.
 		vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 1700000200, closes: 'r-1' })
-		await store.strike('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 		await flushPromises()
 
-		expect(store.struck).toBeNull()
+		expect(store.offer?.kind).toBe('save')
 		expect(wrapper.text()).toContain('Saved.')
 		expect(button(wrapper, 'Undo')).toBeUndefined()
 	})
@@ -181,21 +181,21 @@ describe('the toast after a save', () => {
 		store.upsert(VEHICLE)
 		// The delete answers with the reminder the record closed.
 		vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 1700000200, closes: 'r-1' })
-		await store.strike('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-2', updated_at: 1700000300, closes: 'r-2' })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-3', updated_at: 1700000300, closes: null })
 
-		expect(store.struck).toEqual({ vehicle: 'v-1', type: 'maintenance', entry: expect.objectContaining({ uuid: 'm-1' }) })
+		expect(store.offer).toEqual({ kind: 'entry', vehicle: 'v-1', type: 'maintenance', entry: expect.objectContaining({ uuid: 'm-1' }) })
 	})
 
 	it('leaves the undo of a deleted record that closed nothing when a new one closes nothing', async () => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
 		vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 1700000200, closes: null })
-		await store.strike('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000100 })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-2', updated_at: 1700000300, closes: null })
 
-		expect(store.struck).toEqual({ vehicle: 'v-1', type: 'maintenance', entry: expect.objectContaining({ uuid: 'm-1' }) })
+		expect(store.offer).toEqual({ kind: 'entry', vehicle: 'v-1', type: 'maintenance', entry: expect.objectContaining({ uuid: 'm-1' }) })
 	})
 
 	/**
@@ -210,7 +210,7 @@ describe('the toast after a save', () => {
 		store.wrote('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000200, ...answer }, { uuid: 'm-1', title: 'Oil change', ...before })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' })
 
-		expect(store.saved).toEqual({ vehicle: 'v-1', type: 'maintenance', entry: { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' }, before: null })
+		expect(store.offer).toEqual({ kind: 'save', vehicle: 'v-1', type: 'maintenance', entry: { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' }, before: null })
 	})
 
 	it('leaves the undo of an edit when a new record closes another reminder, one on another vehicle, or none', () => {
@@ -221,7 +221,7 @@ describe('the toast after a save', () => {
 		store.wrote('v-2', 'maintenance', { uuid: 'm-3', updated_at: 1700000300, closes: 'r-1' })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-4', updated_at: 1700000300, closes: null })
 
-		expect(store.saved).toEqual(edit)
+		expect(store.offer).toEqual({ kind: 'save', ...edit })
 	})
 
 	/** A new record's "Saved." holds no way back, so there is nothing for the second one to drop. */
@@ -230,7 +230,7 @@ describe('the toast after a save', () => {
 		store.wrote('v-1', 'maintenance', { uuid: 'm-1', updated_at: 1700000200, closes: null })
 		store.wrote('v-1', 'maintenance', { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' })
 
-		expect(store.saved).toEqual({ vehicle: 'v-1', type: 'maintenance', entry: { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' }, before: null })
+		expect(store.offer).toEqual({ kind: 'save', vehicle: 'v-1', type: 'maintenance', entry: { uuid: 'm-2', updated_at: 1700000300, closes: 'r-1' }, before: null })
 	})
 
 	/** The edit's offer stays: a way back that leaves on a clock is a time limit on it. */
@@ -254,8 +254,8 @@ describe('the undo toast', () => {
 	})
 
 	/**
-	 * Nothing asks "are you sure?" (docs/ui.md), so what is deleted is named afterwards, by the
-	 * name the rest of the app uses (src/utils/format.js).
+	 * Nothing asks "are you sure?" (docs/ui.md#the-entry-sheet-in-detail), so what is deleted is
+	 * named afterwards, by the name the rest of the app uses (src/utils/words.js).
 	 */
 	it('names the vehicle it can take back', async () => {
 		const wrapper = await toast()
@@ -326,7 +326,7 @@ describe('the undo toast', () => {
 	it('offers an Entry back under the token its delete answered with', async () => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
-		await store.strike('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(deleteEntry).toHaveBeenCalledWith('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
@@ -345,7 +345,7 @@ describe('the undo toast', () => {
 	it('offers a reminder back, and says it is one', async () => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
-		await store.strike('v-1', 'reminder', { uuid: 'r-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'reminder', { uuid: 'r-1', updated_at: 1700000100 })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(getVehicle).not.toHaveBeenCalled()
@@ -395,7 +395,7 @@ describe('the undo toast', () => {
 	it('says a trip under Logbook Mode was voided', async () => {
 		vi.mocked(getVehicle).mockResolvedValue({ ...VEHICLE, logbook_mode: true })
 		const store = useVehiclesStore()
-		await store.strike('v-1', 'trip', { uuid: 't-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'trip', { uuid: 't-1', updated_at: 1700000100 })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(wrapper.text()).toContain('The trip was voided.')
@@ -404,19 +404,18 @@ describe('the undo toast', () => {
 	/** One offer at a time: the next delete, of either kind, takes the place of the last. */
 	it('keeps only the latest offer', async () => {
 		const store = useVehiclesStore()
-		await store.strike('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
+		await store.deleteEntry('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
 		store.upsert(VEHICLE)
 		await store.remove(VEHICLE)
 
-		expect(store.struck).toBeNull()
-		expect(store.deleted).not.toBeNull()
+		expect(store.offer?.kind).toBe('vehicle')
 	})
 
 	it('says what an import created and takes all of it back', async () => {
 		const store = useVehiclesStore()
 		vi.mocked(runImport).mockResolvedValue({ counts: { new: 12, duplicate: 3, unreadable: 1, creates: 12 }, created: CREATED })
 		vi.mocked(undoImport).mockResolvedValue({ undone: 2 })
-		await store.bring('v-1', /** @type {any} */ ({ etag: 'e-1' }))
+		await store.runImport('v-1', /** @type {any} */ ({ etag: 'e-1' }))
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(wrapper.text()).toContain('Entries imported: 12. Rows already there, skipped: 3. Rows not readable: 1.')
@@ -433,7 +432,7 @@ describe('the undo toast', () => {
 		const store = useVehiclesStore()
 		vi.mocked(runImport).mockResolvedValue({ counts: { new: 2, duplicate: 0, unreadable: 0, creates: 2 }, created: CREATED })
 		vi.mocked(undoImport).mockRejectedValue(new ChangedError('energy e-1 is not a live entry'))
-		await store.bring('v-1', /** @type {any} */ ({ etag: 'e-1' }))
+		await store.runImport('v-1', /** @type {any} */ ({ etag: 'e-1' }))
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		await button(wrapper, 'Undo').vm.$emit('click')
@@ -447,7 +446,7 @@ describe('the undo toast', () => {
 	it('offers no undo of an import that created nothing', async () => {
 		const store = useVehiclesStore()
 		vi.mocked(runImport).mockResolvedValue({ counts: { new: 0, duplicate: 2, unreadable: 0, creates: 0 }, created: [] })
-		await store.bring('v-1', /** @type {any} */ ({ etag: 'e-1' }))
+		await store.runImport('v-1', /** @type {any} */ ({ etag: 'e-1' }))
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(wrapper.text()).toContain('Entries imported: 0. Rows already there, skipped: 2.')
@@ -469,7 +468,7 @@ describe('the undo toast', () => {
 		store.upsert(VEHICLE)
 		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'mi', updated_at: 1700000900 })
 		vi.mocked(undoUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'km', updated_at: 1700000901 })
-		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		expect(wrapper.text()).toContain('The units of B-XY 123 were changed.')
@@ -492,7 +491,7 @@ describe('the undo toast', () => {
 		store.upsert(VEHICLE)
 		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000900 })
 		vi.mocked(undoUnits).mockRejectedValue(new RefusedError('later', 'not_undoable', /** @type {'entry'|'edit'|'vehicle'|null} */ (ended)))
-		await store.reunit('v-1', { odo_unit: 'mi', convert: [] })
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
 
 		await button(wrapper, 'Undo').vm.$emit('click')

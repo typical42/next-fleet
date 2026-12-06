@@ -16,7 +16,8 @@ import { computed, ref, watch } from 'vue'
 
 import { ConflictError, deletePartner, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
 import { usePreferencesStore } from '../store/preferences.js'
-import { formatDate, nameOf } from '../utils/format.js'
+import { formatDate } from '../utils/dates.js'
+import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { daysOf, RANGES, rangeWord } from '../utils/statistics.js'
@@ -26,26 +27,27 @@ const props = defineProps({
 	/**
 	 * The record, as the owner reads it: address and note included.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Partner>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Partner>}
 	 */
 	partner: { type: Object, required: true },
 	/**
 	 * The whole list, which a merge picks from.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Partner[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Partner[]>}
 	 */
 	partners: { type: Array, required: true },
 	/**
 	 * The whole fleet, to name the vehicle of each trip.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 })
 // `saved` carries the record as the server now holds it, `merged` {gone, into}, `deleted` the uuid
 // that went; `reload` asks for the list anew, which holds a record that moved on since it was read.
 const emit = defineEmits(['back', 'saved', 'merged', 'deleted', 'reload'])
-// The Statistics screen's choice of units, which the trips follow (docs/ui.md).
+// The Statistics screen's choice of units, which the trips follow
+// (docs/ui.md#the-statistics-screen).
 const preferences = usePreferencesStore()
 
 const name = ref('')
@@ -191,7 +193,7 @@ const first = ref(null)
 const last = ref(null)
 const days = computed(() => daysOf(range.value.id, new Date(), { year: year.value, from: first.value, to: last.value }))
 
-/** @type {import('vue').Ref<import('../services/api.js').PartnerTrips|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').PartnerTrips|null>} */
 const trips = ref(null)
 const tripsFailure = ref('')
 

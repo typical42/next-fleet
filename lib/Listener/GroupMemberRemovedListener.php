@@ -29,7 +29,6 @@ class GroupMemberRemovedListener implements IEventListener {
 	) {
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function handle(Event $event): void {
 		if (!$event instanceof UserRemovedEvent) {
 			return;

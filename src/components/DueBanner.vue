@@ -15,7 +15,7 @@ import { dayWords, dueWords, INSPECTION, inspectionOf, light, openByUrgency, rem
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -24,14 +24,14 @@ const emit = defineEmits(['done'])
 
 const store = useVehiclesStore()
 
-/** @type {import('vue').Ref<import('../services/api.js').Reminder[]>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Reminder[]>} */
 const reminders = ref([])
 const failure = ref('')
 
 /**
  * The sheet: closed, open on a new reminder (`null`), or open on one of the list.
  *
- * @type {import('vue').Ref<import('../services/api.js').Reminder|null|undefined>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Reminder|null|undefined>}
  */
 const opened = ref(undefined)
 
@@ -48,7 +48,7 @@ const live = computed(() => props.vehicle.lifecycle !== 'disposed')
  */
 const read = ref(false)
 
-/** @type {import('vue').Ref<import('../services/api.js').ReminderTemplate|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').ReminderTemplate|null>} */
 const inspection = ref(null)
 const asking = computed(() => live.value && read.value && inspection.value !== null && inspectionOf(reminders.value) === null)
 
@@ -126,7 +126,7 @@ function written() {
  * banner says so. A date reminder needs none; a reached km has nothing left to estimate, so the
  * server's null there is not a lack of data.
  *
- * @param {import('../services/api.js').Reminder} reminder - one open reminder
+ * @param {import('../services/api.types.js').Reminder} reminder - one open reminder
  * @return {string} the estimate, the lack of one, or nothing
  */
 function estimateWords(reminder) {
@@ -147,14 +147,15 @@ function estimateWords(reminder) {
 			{{ t('nextfleet', 'The reminders could not be read: {reason}', { reason: failure }) }}
 		</p>
 		<!-- No reminder rows in the timeline: what is coming lives here, what happened lives there
-		     (docs/ui.md). -->
+		     (docs/ui.md#one-timeline-not-a-tab-per-table). -->
 		<ul v-if="open.length > 0" class="due__list">
 			<li v-for="reminder in open" :key="reminder.uuid" class="due__row">
 				<component :is="edits ? 'button' : 'div'"
 					:type="edits ? 'button' : undefined"
 					class="due__open"
 					@click="edits && (opened = reminder)">
-					<!-- The colour repeats the word, never replaces it (docs/ui.md). -->
+					<!-- The colour repeats the word, never replaces it
+					     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 					<span class="due__state" :class="`due__state--${light(reminder)}`">
 						{{ stateWord(reminder.state) }}
 					</span>
@@ -248,7 +249,8 @@ button.due__open:focus-visible {
 	font-weight: bold;
 }
 
-/* Drawn rather than a ● in the text, for the reasons in OverviewView.vue. */
+/* Drawn rather than a ● in the text: the glyph's size is the font's, and a screen reader would
+   read it out beside the word that already says the state. */
 .due__state::before {
 	content: '';
 	display: inline-block;

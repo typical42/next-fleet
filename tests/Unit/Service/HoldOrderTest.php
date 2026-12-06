@@ -14,6 +14,8 @@ use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\BookingRecipientMapper;
+use OCA\NextFleet\Db\Budget;
+use OCA\NextFleet\Db\BudgetMapper;
 use OCA\NextFleet\Db\CostCentre;
 use OCA\NextFleet\Db\CostCentreMapper;
 use OCA\NextFleet\Db\Document;
@@ -24,42 +26,52 @@ use OCA\NextFleet\Db\Expense;
 use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
+use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Partner;
 use OCA\NextFleet\Db\PartnerMapper;
+use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
+use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\UnitsChangedException;
+use OCA\NextFleet\Jurisdiction\IServiceTemplates;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
-use OCA\NextFleet\Service\AfterCommit;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\CostCentreLinks;
-use OCA\NextFleet\Service\CostsShown;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\Names;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\OwnFiles;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\Pending;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\Sharable;
-use OCA\NextFleet\Service\SyncEpoch;
-use OCA\NextFleet\Service\TransferService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\UnitDefaults;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
+use OCA\NextFleet\Service\Account\Sharable;
+use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Account\TransferService;
+use OCA\NextFleet\Service\Entries\AfterCommit;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\CostsShown;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OwnFiles;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreLinks;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderCloses;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Reminders\UserZone;
+use OCA\NextFleet\Service\Units\UnitDefaults;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IDBConnection;
@@ -92,7 +104,7 @@ class HoldOrderTest extends TestCase {
 	/** @var list<string> */
 	private array $calls = [];
 	private Vehicle $vehicle;
-	private VehicleService&MockObject $fleet;
+	private VehicleGate&MockObject $gate;
 	private VehicleMapper&MockObject $vehicles;
 	private IDBConnection&MockObject $db;
 	private OdometerService&MockObject $odometer;
@@ -115,9 +127,9 @@ class HoldOrderTest extends TestCase {
 		// What the gate leaves for the owner, who sees every row and paper.
 		$this->vehicle->setMay(['view', 'log', 'edit', 'delete', 'own', 'costs']);
 
-		$this->fleet = $this->createMock(VehicleService::class);
-		$this->fleet->method('reach')->willReturn($this->vehicle);
-		$this->fleet->method('change')->willReturnCallback($this->noted('change'));
+		$this->gate = $this->createMock(VehicleGate::class);
+		$this->gate->method('reach')->willReturn($this->vehicle);
+		$this->gate->method('change')->willReturnCallback($this->noted('change'));
 		$this->vehicles = $this->createMock(VehicleMapper::class);
 		$this->vehicles->method('hold')->willReturnCallback($this->noted('hold'));
 		$this->vehicles->method('holdUnits')->willReturnCallback($this->noted('hold', function (Vehicle $vehicle): void {
@@ -164,11 +176,11 @@ class HoldOrderTest extends TestCase {
 	/**
 	 * A row as the mapper hands it back: the vehicle's, entered by the owner, read at TOKEN.
 	 *
-	 * @template E of Energy|Expense|Maintenance|Booking|Document
+	 * @template E of Energy|Expense|Maintenance|Booking|Document|Reminder|Budget
 	 * @param E $row
 	 * @return E
 	 */
-	private function row(Energy|Expense|Maintenance|Booking|Document $row): Energy|Expense|Maintenance|Booking|Document {
+	private function row(Energy|Expense|Maintenance|Booking|Document|Reminder|Budget $row): Energy|Expense|Maintenance|Booking|Document|Reminder|Budget {
 		$row->setId(11);
 		$row->setUuid(self::ROW);
 		$row->setVehicleId(7);
@@ -219,8 +231,8 @@ class HoldOrderTest extends TestCase {
 	private function entry(string $kind, string $action, array $fields): void {
 		$this->calls = [];
 		$service = match ($kind) {
-			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->fleet, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->createMock(CostsShown::class), $this->createMock(CostCentreLinks::class)),
-			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->fleet, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shownExpenses(), $this->createMock(CostCentreLinks::class)),
+			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->createMock(CostsShown::class), $this->createMock(CostCentreLinks::class)),
+			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shownExpenses(), $this->createMock(CostCentreLinks::class)),
 			'maintenance' => $this->workshop(),
 		};
 		match ($action) {
@@ -239,15 +251,16 @@ class HoldOrderTest extends TestCase {
 	private function workshop(): MaintenanceService {
 		$record = $this->row(new Maintenance());
 		$record->setTitle('Oil change');
-		$reminders = $this->createMock(ReminderService::class);
+		$reminders = $this->createMock(ReminderCloses::class);
 		$reminders->method('closable')->willReturnCallback($this->noted('reminder'));
+		$reminders->method('writeEdited')->willReturnCallback(static fn (Maintenance $before, Maintenance $record, ?Reminder $current, ?Reminder $closes, \Closure $write): Maintenance => $write($record));
 		$reminderRows = $this->createMock(ReminderMapper::class);
 		$reminderRows->method('findAnyByIds')->willReturnCallback($this->noted('reminder', []));
 
 		return new MaintenanceService(
 			$this->rows(MaintenanceMapper::class, $record),
 			$this->odometer,
-			$this->fleet,
+			$this->gate,
 			$this->vehicles,
 			$this->createMock(Jurisdictions::class),
 			$reminders,
@@ -312,7 +325,7 @@ class HoldOrderTest extends TestCase {
 		return new BookingService(
 			$bookings,
 			$this->createMock(TripMapper::class),
-			$this->fleet,
+			$this->gate,
 			$this->vehicles,
 			$access,
 			$this->createMock(IUserManager::class),
@@ -446,7 +459,7 @@ class HoldOrderTest extends TestCase {
 
 		return new DocumentService(
 			$documents,
-			$this->fleet,
+			$this->gate,
 			$this->vehicles,
 			$this->createMock(EnergyMapper::class),
 			$this->createMock(MaintenanceMapper::class),
@@ -492,6 +505,201 @@ class HoldOrderTest extends TestCase {
 		yield 'restore' => ['restore', ['begin', 'hold', 'find', 'papers', 'restore', 'commit']];
 	}
 
+	private function reminder(): Reminder {
+		$reminder = $this->row(new Reminder());
+		$reminder->setTitle('Tyres');
+		$reminder->setMode(Reminder::DATE);
+		$reminder->setDueDate(new \DateTime('2030-01-01'));
+		$reminder->setState(Reminder::PLANNED);
+		$reminder->setOccurrence(1);
+
+		return $reminder;
+	}
+
+	/**
+	 * Every write of a reminder finds it under the hold: a snooze or a dismiss racing a record that
+	 * closes the reminder sees what the record left.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider reminderWrites
+	 */
+	public function testAReminderIsWrittenUnderTheHold(string $action, array $expected): void {
+		$time = $this->createMock(ITimeFactory::class);
+		$time->method('now')->willReturn(new \DateTimeImmutable('@' . self::NOW));
+		$service = new ReminderService(
+			$this->rows(ReminderMapper::class, $this->reminder()),
+			$this->createMock(VehicleService::class),
+			$this->gate,
+			$this->vehicles,
+			$this->createMock(IServiceTemplates::class),
+			$this->createMock(Jurisdictions::class),
+			$this->createMock(OdoReadingMapper::class),
+			$time,
+			$this->db,
+			$this->createMock(NotificationService::class),
+		);
+		$fields = ['title' => 'Tyres', 'mode' => Reminder::DATE, 'due_date' => '2030-01-01'];
+
+		match ($action) {
+			'create' => $service->create(self::OWNER, self::VEHICLE, $fields + ['client_uuid' => self::CLIENT_UUID]),
+			'update' => $service->update(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, $fields),
+			'delete' => $service->delete(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+			'restore' => $service->restore(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+			'snooze' => $service->snooze(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, '2030-01-01'),
+			'dismiss' => $service->dismiss(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+		};
+
+		$this->assertSame($expected, $this->transaction());
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function reminderWrites(): iterable {
+		yield 'create' => ['create', ['begin', 'hold', 'client uuid', 'insert', 'commit']];
+		yield 'update' => ['update', ['begin', 'hold', 'find', 'update', 'commit']];
+		yield 'delete' => ['delete', ['begin', 'hold', 'find', 'delete', 'commit']];
+		yield 'restore' => ['restore', ['begin', 'hold', 'find', 'restore', 'commit']];
+		yield 'snooze' => ['snooze', ['begin', 'hold', 'find', 'update', 'commit']];
+		yield 'dismiss' => ['dismiss', ['begin', 'hold', 'find', 'update', 'commit']];
+	}
+
+	/**
+	 * Both recipient lists are read and written under the hold, and an account is asked after
+	 * there: asked before, an erasure could finish in between and the row would wait for whoever
+	 * takes the name next.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider recipientWrites
+	 */
+	public function testARecipientIsWrittenUnderTheHold(string $action, array $expected): void {
+		$listed = new ReminderRecipient();
+		$listed->setVehicleId(7);
+		$listed->setUserId('bob');
+		$listed->setCreatedBy(self::OWNER);
+		$recipients = $this->createMock(ReminderRecipientMapper::class);
+		$recipients->method('findVehicleIds')->willReturn([7]);
+		// The repair step finds bob to drop; add() must not find bob listed already.
+		$recipients->method('findByVehicle')->willReturnCallback($this->noted('recipients', $action === 'drop strangers' ? [$listed] : []));
+		$recipients->method('insert')->willReturnCallback($this->noted('insert', self::inserted()));
+		$recipients->method('deleteByUser')->willReturnCallback($this->noted('delete'));
+		$bookingRecipients = $this->createMock(BookingRecipientMapper::class);
+		$bookingRecipients->method('findByVehicle')->willReturnCallback($this->noted('recipients', []));
+		$bookingRecipients->method('insert')->willReturnCallback($this->noted('insert', self::inserted()));
+		$bookingRecipients->method('deleteOne')->willReturnCallback($this->noted('delete'));
+		$users = $this->createMock(IUserManager::class);
+		$users->method('userExists')->willReturnCallback($this->noted('exists', true));
+		$names = $this->createMock(Names::class);
+		$names->method('spelled')->willReturnArgument(1);
+		$sharable = $this->createMock(Sharable::class);
+		$sharable->method('reaches')->willReturn($action !== 'drop strangers');
+		$this->vehicles->method('findAnyById')->willReturnCallback($this->noted('vehicle', $this->vehicle));
+		$service = new RecipientService(
+			$recipients,
+			$bookingRecipients,
+			$this->gate,
+			$this->vehicles,
+			$users,
+			$this->createMock(IGroupManager::class),
+			$names,
+			$sharable,
+			$this->createMock(VehicleAccess::class),
+			$this->createMock(NotificationService::class),
+			$this->db,
+		);
+
+		match ($action) {
+			'add' => $service->add(self::OWNER, self::VEHICLE, 'bob'),
+			'remove' => $service->remove(self::OWNER, self::VEHICLE, 'bob'),
+			'add booking' => $service->addBooking(self::OWNER, self::VEHICLE, 'bob', Access::USER),
+			'remove booking' => $service->removeBooking(self::OWNER, self::VEHICLE, Access::USER, 'bob'),
+			'drop strangers' => $service->dropStrangers(),
+		};
+
+		$this->assertSame($expected, $this->transaction());
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function recipientWrites(): iterable {
+		yield 'add' => ['add', ['begin', 'hold', 'recipients', 'exists', 'insert', 'commit']];
+		yield 'remove' => ['remove', ['begin', 'hold', 'recipients', 'delete', 'commit']];
+		yield 'add booking' => ['add booking', ['begin', 'hold', 'recipients', 'exists', 'vehicle', 'insert', 'commit']];
+		yield 'remove booking' => ['remove booking', ['begin', 'hold', 'recipients', 'delete', 'commit']];
+		yield 'drop strangers' => ['drop strangers', ['begin', 'hold', 'vehicle', 'recipients', 'delete', 'commit']];
+	}
+
+	/**
+	 * A budget is written under the hold, after the year it claims and the currency it is in are
+	 * read there: two creates of one year at once are one budget.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider budgetWrites
+	 */
+	public function testABudgetIsWrittenUnderTheHold(string $action, array $expected): void {
+		$budget = $this->row(new Budget());
+		$budget->setYear(2026);
+		$budget->setAmount(100000);
+		$budget->setNet(true);
+		$budget->setWarned(0);
+		$budgets = $this->rows(BudgetMapper::class, $budget);
+		$budgets->method('findYear')->willReturnCallback($this->noted('year'));
+		$this->vehicle->setCurrency('EUR');
+		$this->vehicles->method('findByUuid')->willReturnCallback($this->noted('vehicle', $this->vehicle));
+		$service = new BudgetService($budgets, $this->gate, $this->vehicles, $this->db, $this->createMock(BudgetWarnings::class));
+		$fields = ['year' => 2026, 'amount' => 100000, 'net' => true];
+
+		match ($action) {
+			'create' => $service->create(self::OWNER, self::VEHICLE, $fields),
+			'update' => $service->update(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, $fields),
+			'delete' => $service->delete(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+		};
+
+		$this->assertSame($expected, $this->transaction());
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function budgetWrites(): iterable {
+		yield 'create' => ['create', ['begin', 'hold', 'vehicle', 'year', 'insert', 'commit']];
+		yield 'update' => ['update', ['begin', 'hold', 'find', 'update', 'commit']];
+		yield 'delete' => ['delete', ['begin', 'hold', 'find', 'delete', 'commit']];
+	}
+
+	/**
+	 * A cost centre hangs off its owner, not a vehicle. A code or name is claimed under the owner's
+	 * hold, so two records of one name cannot both find it free; a delete holds the record itself
+	 * before it asks whether a row names it, as a row that names it holds it (CostCentreLinks). An
+	 * edit reads the record first, to know whose list to hold; its token guards that read.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider centreWrites
+	 */
+	public function testACostCentreIsWrittenUnderItsHold(string $action, array $expected): void {
+		$centre = self::centre(31, self::OWNER, null);
+		$centre->setUuid(self::ROW);
+		$centre->setUpdatedAt(self::TOKEN);
+		$centres = $this->rows(CostCentreMapper::class, $centre);
+		$centres->method('findByUuid')->willReturnCallback($this->noted('find', $centre));
+		$centres->method('findBy')->willReturnCallback($this->noted('taken'));
+		$centres->method('hold')->willReturnCallback($this->noted('hold centre'));
+		$centres->method('isNamed')->willReturnCallback($this->noted('named', false));
+		$this->vehicles->method('holdOwner')->willReturnCallback($this->noted('hold owner'));
+		$service = new CostCentreService($centres, $this->vehicles, $this->createMock(VehicleService::class), $this->db);
+		$fields = ['code' => '4711', 'name' => 'Vertrieb'];
+
+		match ($action) {
+			'create' => $service->create(self::OWNER, $fields),
+			'update' => $service->update(self::OWNER, self::ROW, self::TOKEN, $fields),
+			'delete' => $service->delete(self::OWNER, self::ROW, self::TOKEN),
+		};
+
+		$this->assertSame($expected, $this->transaction());
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function centreWrites(): iterable {
+		yield 'create' => ['create', ['begin', 'hold owner', 'taken', 'taken', 'insert', 'commit']];
+		yield 'update' => ['update', ['begin', 'find', 'hold owner', 'taken', 'taken', 'update', 'commit']];
+		yield 'delete' => ['delete', ['begin', 'find', 'hold centre', 'named', 'delete', 'commit']];
+	}
+
 	/**
 	 * A new grant asks whether its grantee still exists under the hold, after the grant committed
 	 * (GrantService::took()): asked before, an erasure could finish in between and the grant would
@@ -517,7 +725,7 @@ class HoldOrderTest extends TestCase {
 		$recipients->method('findByVehicle')->willReturnCallback($this->noted('recipients', []));
 		$service = new GrantService(
 			$grants,
-			$this->fleet,
+			$this->gate,
 			$this->createMock(VehicleAccess::class),
 			$this->vehicles,
 			$recipients,
@@ -592,7 +800,7 @@ class HoldOrderTest extends TestCase {
 		$partners->method('softDelete')->willReturnCallback($this->noted('erase', static fn (Partner $partner): Partner => $partner));
 		$tripService = $this->createMock(TripService::class);
 		$tripService->method('relink')->willReturnCallback($this->noted('relink'));
-		$service = new PartnerService($partners, $trips, $vehicles, $this->fleet, $tripService, $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class));
+		$service = new PartnerService($partners, $trips, $vehicles, $this->createMock(VehicleService::class), $tripService, $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class));
 
 		match ($action) {
 			'merge' => $service->merge(self::OWNER, self::ROW, self::TOKEN, self::CLIENT_UUID),

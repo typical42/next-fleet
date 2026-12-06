@@ -10,8 +10,8 @@ namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
-use OCA\NextFleet\Service\Units;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Units;
 use OCP\IL10N;
 
 /**
@@ -313,7 +313,8 @@ final class LubeLoggerImporter implements IImporter {
 				'odo' => $cells->count('Odometer', 'distance', $distance),
 				'amount' => $cells->must('FuelConsumed', $cells->count('FuelConsumed', $dimension, $unit)),
 				'total' => $cells->money('Cost'),
-				// A fill-up is full unless the file says otherwise, as in the entry sheet (docs/ui.md).
+				// A fill-up is full unless the file says otherwise, as in the entry sheet
+				// (docs/ui.md#the-entry-sheet-in-detail).
 				'full_tank' => $cells->flag('IsFillToFull') ?? ($partial === null || !$partial),
 				'missed_previous' => $cells->flag('MissedFuelUp') ?? false,
 			];

@@ -40,8 +40,8 @@ vi.mock('../services/api.js', async (original) => ({
 /**
  * A vehicle as the server hands it over, with only the fields a test cares about spelled out.
  *
- * @param {Partial<import('../services/api.js').Vehicle>} fields - what this one differs in
- * @return {import('../services/api.js').Vehicle} the vehicle
+ * @param {Partial<import('../services/api.types.js').Vehicle>} fields - what this one differs in
+ * @return {import('../services/api.types.js').Vehicle} the vehicle
  */
 function vehicle(fields) {
 	return { uuid: 'a', updated_at: 1750000000, lifecycle: 'active', odo_unit: 'km', ...fields }
@@ -69,7 +69,7 @@ describe('vehicles store', () => {
 		await flushPromises()
 		expect(inbox.count).toBe(1)
 
-		await store.restore()
+		await store.undo()
 		await flushPromises()
 		expect(inbox.count).toBe(0)
 	})
@@ -130,14 +130,14 @@ describe('vehicles store', () => {
 		})
 	})
 
-	describe('record', () => {
+	describe('createReading', () => {
 		it('re-reads the vehicle instead of counting the new value itself', async () => {
 			const store = useVehiclesStore()
 			store.upsert(vehicle({ uuid: 'a', odo_value: 148000 }))
 			vi.mocked(recordReading).mockResolvedValue({ uuid: 'r1', value: 148320, origin: 'observed', flagged: false, kind: 'reading', read_at: 1750000000, read_at_off: 120, counter: 'main', updated_at: 1750000000 })
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', odo_value: 148320 }))
 
-			const reading = await store.record('a', { value: 148320, read_at_off: 120 })
+			const reading = await store.createReading('a', { value: 148320, read_at_off: 120 })
 
 			expect(reading.value).toBe(148320)
 			expect(getVehicle).toHaveBeenCalledWith('a')
@@ -150,7 +150,7 @@ describe('vehicles store', () => {
 			vi.mocked(recordReading).mockResolvedValue({ uuid: 'r1', value: 148320, origin: 'observed', flagged: false, kind: 'reading', read_at: 1750000000, read_at_off: 120, counter: 'main', updated_at: 1750000000 })
 			vi.mocked(getVehicle).mockRejectedValue(new Error('The server answered 503'))
 
-			const reading = await store.record('a', { value: 148320, read_at_off: 120 })
+			const reading = await store.createReading('a', { value: 148320, read_at_off: 120 })
 
 			expect(reading.uuid).toBe('r1')
 			expect(store.list[0].odo_value).toBe(148000)
@@ -162,21 +162,21 @@ describe('vehicles store', () => {
 			const refusal = new Error('value is a whole number, never negative')
 			vi.mocked(recordReading).mockRejectedValue(refusal)
 
-			await expect(store.record('a', { value: -1, read_at_off: 120 })).rejects.toBe(refusal)
+			await expect(store.createReading('a', { value: -1, read_at_off: 120 })).rejects.toBe(refusal)
 
 			expect(getVehicle).not.toHaveBeenCalled()
 			expect(store.list[0].odo_value).toBe(148000)
 		})
 	})
 
-	describe('log', () => {
+	describe('createTrip', () => {
 		it('re-reads the vehicle the trip moved', async () => {
 			const store = useVehiclesStore()
 			store.upsert(vehicle({ uuid: 'a', odo_value: 148320 }))
 			vi.mocked(recordTrip).mockResolvedValue(/** @type {any} */ ({ uuid: 't1', end_odo: 148402 }))
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', odo_value: 148402 }))
 
-			const trip = await store.log('a', { ended_at: 1750000000, end_odo: 148402 })
+			const trip = await store.createTrip('a', { ended_at: 1750000000, end_odo: 148402 })
 
 			expect(trip.uuid).toBe('t1')
 			expect(getVehicle).toHaveBeenCalledWith('a')
@@ -189,7 +189,7 @@ describe('vehicles store', () => {
 			vi.mocked(recordTrip).mockResolvedValue(/** @type {any} */ ({ uuid: 't1', end_odo: 148402 }))
 			vi.mocked(getVehicle).mockRejectedValue(new Error('The server answered 503'))
 
-			const trip = await store.log('a', { ended_at: 1750000000, end_odo: 148402 })
+			const trip = await store.createTrip('a', { ended_at: 1750000000, end_odo: 148402 })
 
 			expect(trip.uuid).toBe('t1')
 			expect(store.list[0].odo_value).toBe(148320)
@@ -201,7 +201,7 @@ describe('vehicles store', () => {
 			const refusal = new Error('a trip carries end_odo or distance')
 			vi.mocked(recordTrip).mockRejectedValue(refusal)
 
-			await expect(store.log('a', { ended_at: 1750000000 })).rejects.toBe(refusal)
+			await expect(store.createTrip('a', { ended_at: 1750000000 })).rejects.toBe(refusal)
 
 			expect(getVehicle).not.toHaveBeenCalled()
 			expect(store.list[0].odo_value).toBe(148320)
@@ -241,7 +241,7 @@ describe('vehicles store', () => {
 			await store.remove(vehicle({ uuid: 'a' }))
 
 			expect(store.list.map((v) => v.uuid)).toEqual(['b'])
-			expect(store.deleted?.updated_at).toBe(1750000002)
+			expect(store.offer).toMatchObject({ kind: 'vehicle', deleted: { updated_at: 1750000002 } })
 		})
 
 		it('lets a refused delete through and keeps the vehicle', async () => {
@@ -253,7 +253,7 @@ describe('vehicles store', () => {
 			await expect(store.remove(vehicle({ uuid: 'a' }))).rejects.toBe(refusal)
 
 			expect(store.list.map((v) => v.uuid)).toEqual(['a'])
-			expect(store.deleted).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 	})
 
@@ -268,7 +268,7 @@ describe('vehicles store', () => {
 
 			expect(leaveVehicle).toHaveBeenCalledWith('a')
 			expect(store.list.map((v) => v.uuid)).toEqual(['b'])
-			expect(store.deleted).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		it('reads the vehicle again when a group still reaches it', async () => {
@@ -295,7 +295,7 @@ describe('vehicles store', () => {
 		})
 	})
 
-	describe('restore', () => {
+	describe('undo', () => {
 		/** The restore answers with a new token, which the store keeps for the next edit. */
 		it('puts back the vehicle the last delete took, under the token it answered with', async () => {
 			const store = useVehiclesStore()
@@ -304,11 +304,11 @@ describe('vehicles store', () => {
 			vi.mocked(restoreVehicle).mockResolvedValue(vehicle({ uuid: 'a', plate: 'M-AB 123', updated_at: 1750000003 }))
 			await store.remove(vehicle({ uuid: 'a' }))
 
-			await store.restore()
+			await store.undo()
 
 			expect(restoreVehicle).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 1750000002 }))
 			expect(store.list.map((v) => [v.plate, v.updated_at])).toEqual([['M-AB 123', 1750000003]])
-			expect(store.deleted).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		/** The overview stays mounted under a vehicle's undo, and reads the fleet's reminders on `restored`. */
@@ -319,7 +319,7 @@ describe('vehicles store', () => {
 			vi.mocked(restoreVehicle).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 1750000003 }))
 			await store.remove(vehicle({ uuid: 'a' }))
 
-			await store.restore()
+			await store.undo()
 
 			expect(store.restored).toBe(1)
 		})
@@ -333,16 +333,16 @@ describe('vehicles store', () => {
 			store.upsert(vehicle({ uuid: 'a' }))
 			await store.remove(vehicle({ uuid: 'a' }))
 
-			await expect(store.restore()).rejects.toBe(refusal)
+			await expect(store.undo()).rejects.toBe(refusal)
 
 			expect(store.list).toEqual([])
-			expect(store.deleted?.uuid).toBe('a')
+			expect(store.offer).toMatchObject({ kind: 'vehicle', deleted: { uuid: 'a' } })
 		})
 
 		it('asks for nothing when there is nothing to undo', async () => {
 			const store = useVehiclesStore()
 
-			await store.restore()
+			await store.undo()
 
 			expect(restoreVehicle).not.toHaveBeenCalled()
 		})
@@ -362,10 +362,10 @@ describe('vehicles store', () => {
 			vi.mocked(restoreEntry).mockResolvedValue({ uuid: 'm-1' })
 			const entry = { uuid: 'm-1', updated_at: 1 }
 
-			await store.maintain('a', {})
+			await store.createMaintenance('a', {})
 			await store.revise('a', 'maintenance', entry, {})
-			await store.strike('a', 'maintenance', entry)
-			await store.restore()
+			await store.deleteEntry('a', 'maintenance', entry)
+			await store.undo()
 			expect(store.reminded).toBe(4)
 
 			await store.revise('a', 'energy', entry, {})
@@ -385,12 +385,11 @@ describe('vehicles store', () => {
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 2, closes: 'r-1' })
 			vi.mocked(recordMaintenance).mockRejectedValue(lost)
-			await store.strike('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
+			await store.deleteEntry('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
 
-			await expect(store.maintain('a', { title: 'Oil change', closes: 'r-1' })).rejects.toBe(lost)
+			await expect(store.createMaintenance('a', { title: 'Oil change', closes: 'r-1' })).rejects.toBe(lost)
 
-			expect(store.struck).toBeNull()
-			expect(store.saved).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		it('lets go of the undo of a deleted record when an edit closing the same reminder loses its answer', async () => {
@@ -398,11 +397,11 @@ describe('vehicles store', () => {
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 2, closes: 'r-1' })
 			vi.mocked(updateEntry).mockRejectedValue(new OfflineError('No connection'))
-			await store.strike('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
+			await store.deleteEntry('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
 
 			await expect(store.revise('a', 'maintenance', { uuid: 'm-2', updated_at: 1 }, { title: 'Oil change', closes: 'r-1' })).rejects.toThrow('No connection')
 
-			expect(store.struck).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		/** Landed, the edit took its close of that reminder back, which changes the reminder too. */
@@ -411,11 +410,11 @@ describe('vehicles store', () => {
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 2, closes: 'r-1' })
 			vi.mocked(updateEntry).mockRejectedValue(new OfflineError('No connection'))
-			await store.strike('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
+			await store.deleteEntry('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
 
 			await expect(store.revise('a', 'maintenance', { uuid: 'm-2', updated_at: 1, closes: 'r-1' }, { title: 'Oil change' })).rejects.toThrow('No connection')
 
-			expect(store.struck).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		/** A refusal is an answer: nothing landed, so the undo is still the latest change. */
@@ -428,11 +427,11 @@ describe('vehicles store', () => {
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 2, closes: 'r-1' })
 			vi.mocked(recordMaintenance).mockRejectedValue(failure)
-			await store.strike('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
+			await store.deleteEntry('a', 'maintenance', { uuid: 'm-1', updated_at: 1 })
 
-			await expect(store.maintain('a', { title: 'Oil change', closes })).rejects.toBe(failure)
+			await expect(store.createMaintenance('a', { title: 'Oil change', closes })).rejects.toBe(failure)
 
-			expect(store.struck?.entry.uuid).toBe('m-1')
+			expect(store.offer).toMatchObject({ kind: 'entry', entry: { uuid: 'm-1' } })
 		})
 	})
 
@@ -447,12 +446,12 @@ describe('vehicles store', () => {
 			vi.mocked(runImport).mockResolvedValue({ counts: COUNTS, created: CREATED })
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', odo_value: 1200 }))
 
-			const result = await store.bring('a', ASKED)
+			const result = await store.runImport('a', ASKED)
 
 			expect(runImport).toHaveBeenCalledWith('a', ASKED)
 			expect(result.counts).toEqual(COUNTS)
 			expect(store.byUuid.get('a')?.odo_value).toBe(1200)
-			expect(store.imported).toEqual({ vehicle: 'a', counts: COUNTS, created: CREATED })
+			expect(store.offer).toEqual({ kind: 'import', vehicle: 'a', counts: COUNTS, created: CREATED })
 		})
 
 		/** One offer at a time: the import's undo is the toast's, as a delete's is. */
@@ -461,13 +460,13 @@ describe('vehicles store', () => {
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-1', updated_at: 2 })
 			vi.mocked(runImport).mockResolvedValue({ counts: COUNTS, created: CREATED })
-			await store.strike('a', 'expense', { uuid: 'x-1', updated_at: 1 })
+			await store.deleteEntry('a', 'expense', { uuid: 'x-1', updated_at: 1 })
 
-			await store.bring('a', ASKED)
-			expect(store.struck).toBeNull()
+			await store.runImport('a', ASKED)
+			expect(store.offer?.kind).toBe('import')
 
-			await store.strike('a', 'expense', { uuid: 'x-1', updated_at: 1 })
-			expect(store.imported).toBeNull()
+			await store.deleteEntry('a', 'expense', { uuid: 'x-1', updated_at: 1 })
+			expect(store.offer?.kind).toBe('entry')
 		})
 
 		/** The timeline, the header and the banner read again on `restored`, as after any undo. */
@@ -476,12 +475,12 @@ describe('vehicles store', () => {
 			vi.mocked(runImport).mockResolvedValue({ counts: COUNTS, created: CREATED })
 			vi.mocked(undoImport).mockResolvedValue({ undone: 2 })
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
-			await store.bring('a', ASKED)
+			await store.runImport('a', ASKED)
 
-			await store.restore()
+			await store.undo()
 
 			expect(undoImport).toHaveBeenCalledWith('a', CREATED)
-			expect(store.imported).toBeNull()
+			expect(store.offer).toBeNull()
 			expect(store.restored).toBe(1)
 			expect(getVehicle).toHaveBeenCalledTimes(2)
 		})
@@ -493,11 +492,11 @@ describe('vehicles store', () => {
 			vi.mocked(runImport).mockResolvedValue({ counts: COUNTS, created: CREATED })
 			vi.mocked(undoImport).mockRejectedValue(refusal)
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
-			await store.bring('a', ASKED)
+			await store.runImport('a', ASKED)
 
-			await expect(store.restore()).rejects.toBe(refusal)
+			await expect(store.undo()).rejects.toBe(refusal)
 
-			expect(store.imported?.created).toEqual(CREATED)
+			expect(store.offer).toEqual(expect.objectContaining({ kind: 'import', created: CREATED }))
 			expect(store.restored).toBe(0)
 		})
 
@@ -505,11 +504,11 @@ describe('vehicles store', () => {
 			const store = useVehiclesStore()
 			vi.mocked(runImport).mockResolvedValue({ counts: COUNTS, created: CREATED })
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
-			await store.bring('a', ASKED)
+			await store.runImport('a', ASKED)
 
 			store.forget()
 
-			expect(store.imported).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 	})
 
@@ -522,11 +521,11 @@ describe('vehicles store', () => {
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'mi', updated_at: 2 }))
 
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
 			expect(changeUnits).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'a', updated_at: 1 }), ASKED)
 			expect(store.byUuid.get('a')?.odo_unit).toBe('mi')
-			expect(store.reunited).toEqual({ vehicle: 'a' })
+			expect(store.offer).toEqual({ kind: 'units', vehicle: 'a' })
 			expect(store.restored).toBe(1)
 		})
 
@@ -535,13 +534,13 @@ describe('vehicles store', () => {
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'mi', updated_at: 2 }))
 			vi.mocked(undoUnits).mockResolvedValue(vehicle({ uuid: 'a', odo_unit: 'km', updated_at: 3 }))
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
-			await store.restore()
+			await store.undo()
 
 			expect(undoUnits).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 2 }))
 			expect(store.byUuid.get('a')?.odo_unit).toBe('km')
-			expect(store.reunited).toBeNull()
+			expect(store.offer).toBeNull()
 			expect(store.restored).toBe(2)
 		})
 
@@ -552,11 +551,11 @@ describe('vehicles store', () => {
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
 			vi.mocked(undoUnits).mockRejectedValue(refusal)
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
-			await expect(store.restore()).rejects.toBe(refusal)
+			await expect(store.undo()).rejects.toBe(refusal)
 
-			expect(store.reunited).toEqual({ vehicle: 'a' })
+			expect(store.offer).toEqual({ kind: 'units', vehicle: 'a' })
 		})
 
 		/** An entry with a value in a unit ends the undo on the server, so the offer goes with it. */
@@ -564,11 +563,11 @@ describe('vehicles store', () => {
 			const store = useVehiclesStore()
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
 			store.wrote('a', 'odometer', { uuid: 'r-1', updated_at: 3 })
 
-			expect(store.reunited).toBeNull()
+			expect(store.offer?.kind).toBe('save')
 		})
 
 		/** A value in a unit written another way, a reminder or a handover, ends it too. */
@@ -576,12 +575,12 @@ describe('vehicles store', () => {
 			const store = useVehiclesStore()
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
 			store.measured('b')
-			expect(store.reunited).toEqual({ vehicle: 'a' })
+			expect(store.offer).toEqual({ kind: 'units', vehicle: 'a' })
 			store.measured('a')
-			expect(store.reunited).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 
 		/**
@@ -607,11 +606,11 @@ describe('vehicles store', () => {
 			const store = useVehiclesStore()
 			store.upsert(vehicle({ uuid: 'a', updated_at: 1 }))
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
 			store.wrote('a', 'expense', { uuid: 'x-1', updated_at: 3 }, null, false)
 
-			expect(store.reunited).toEqual({ vehicle: 'a' })
+			expect(store.offer).toEqual({ kind: 'units', vehicle: 'a' })
 		})
 
 		it('gives way to the next offer', async () => {
@@ -620,11 +619,11 @@ describe('vehicles store', () => {
 			vi.mocked(changeUnits).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
 			vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'x-1', updated_at: 2 })
 			vi.mocked(getVehicle).mockResolvedValue(vehicle({ uuid: 'a', updated_at: 2 }))
-			await store.reunit('a', ASKED)
+			await store.changeUnits('a', ASKED)
 
-			await store.strike('a', 'expense', { uuid: 'x-1', updated_at: 1 })
+			await store.deleteEntry('a', 'expense', { uuid: 'x-1', updated_at: 1 })
 
-			expect(store.reunited).toBeNull()
+			expect(store.offer?.kind).toBe('entry')
 		})
 	})
 
@@ -637,7 +636,7 @@ describe('vehicles store', () => {
 
 			store.forget()
 
-			expect(store.deleted).toBeNull()
+			expect(store.offer).toBeNull()
 		})
 	})
 })

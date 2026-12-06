@@ -14,12 +14,13 @@ use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Jurisdiction\De\RateProvider;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\KpiService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\KpiService;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Security\ISecureRandom;
@@ -304,7 +305,7 @@ class KpiTest extends TestCase {
 	 * 6 000 times.
 	 */
 	private function history(string $uuid, int $fills): void {
-		$vehicleId = (int)$this->vehicles->reach(self::OWNER, 'view', $uuid)->getId();
+		$vehicleId = (int)\OCP\Server::get(VehicleGate::class)->reach(self::OWNER, 'view', $uuid)->getId();
 		$energy = \OCP\Server::get(EnergyMapper::class);
 		$readings = \OCP\Server::get(OdoReadingMapper::class);
 		$db = \OCP\Server::get(IDBConnection::class);

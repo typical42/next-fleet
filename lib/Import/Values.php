@@ -9,9 +9,9 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
-use OCA\NextFleet\Service\Units;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * Reading one cell as what it states. Every reader takes an empty cell as nothing, as Field::read
@@ -188,7 +188,7 @@ final class Values {
 	 * A decimal from decimal() as the integer the vehicle stores it in (docs/architecture.md#data-model):
 	 * converted once from the file's unit through the unit table, and rounded half up once, here.
 	 * Exact digits throughout, since a float holds 1.005 as 1.00499…. Half up by size, the sign
-	 * kept, as round() does elsewhere: a refund rounds as its charge. A value in the vehicle's own
+	 * kept: a refund rounds as its charge. A value in the vehicle's own
 	 * unit is only scaled, so it keeps every digit the integer has room for.
 	 *
 	 * @param string $dimension a kind of Units, `energy` or `money`

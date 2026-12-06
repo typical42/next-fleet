@@ -9,10 +9,10 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\Trip;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MileageClaimExport;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;

@@ -68,13 +68,17 @@ trait OcsAnswers {
 		}
 	}
 
-	/** What a 404 says; overridden as EntryAnswers::missing() is. */
+	/**
+	 * What a 404 says. A controller whose routes name a record of their own overrides it, so a
+	 * record gone elsewhere is not worded as a vehicle gone.
+	 */
 	private function missing(): string {
 		return 'No such vehicle';
 	}
 
 	/**
-	 * And the one every write can meet: a token, its own or a row it follows, that lost the race.
+	 * The refusals any write can meet: read()'s, and a 412 for a token, its own or a row it
+	 * follows, that lost the race.
 	 *
 	 * @template T of DataResponse
 	 * @param \Closure(): T $call
@@ -94,7 +98,8 @@ trait OcsAnswers {
 	}
 
 	/**
-	 * And a write that can meet a booking in the way: a booking's own, or a trip logged from one.
+	 * The refusals of a write that can meet a booking in the way, a booking's own or a trip logged
+	 * from one: write()'s, and a 409 that names the booking.
 	 *
 	 * @template T of DataResponse
 	 * @param \Closure(): T $call
@@ -113,7 +118,7 @@ trait OcsAnswers {
 
 	/**
 	 * A create's answer: the row under `$status`, or - for a create sent again under the client
-	 * uuid of a row it wrote - that row under 200 (Service\Once). Inside write() or booked(), which
+	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside write() or booked(), which
 	 * answer the refusals.
 	 *
 	 * @template S of Http::STATUS_CREATED|Http::STATUS_OK

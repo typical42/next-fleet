@@ -10,10 +10,10 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\Field;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Support\Field;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
 

@@ -8,7 +8,7 @@ import { t } from './l10n.js'
 
 /**
  * Field J of the registration certificate, the EU vehicle category, grouped as the sheet offers it.
- * The codes are lib/Service/Registration.php's, which validates them; the spec holds the two equal.
+ * The codes are lib/Service/Entries/Registration.php's, which validates them; the spec holds the two equal.
  */
 const GROUPS = [
 	{ id: 'cars', codes: ['M1', 'M2', 'M3'] },
@@ -44,7 +44,7 @@ export const OFF_ROAD = ['M1', 'M2', 'M3', 'N1', 'N2', 'N3']
 
 /**
  * Field 4, the EU body code, with the categories each belongs to. A category listed bare takes its
- * off-road variant too; SM is for off-road vehicles only. lib/Service/Registration.php holds the
+ * off-road variant too; SM is for off-road vehicles only. lib/Service/Entries/Registration.php holds the
  * same, and refuses a pair that does not fit.
  *
  * @type {Record<string, string[]>}
@@ -266,7 +266,7 @@ export function bodyOptions(category) {
 }
 
 /**
- * Whether a body code belongs to a category, as lib/Service/Registration.php judges it.
+ * Whether a body code belongs to a category, as lib/Service/Entries/Registration.php judges it.
  *
  * @param {string|null|undefined} category - the category as stored, off-road suffix included
  * @param {string} body - a body code, add-on or not
@@ -335,7 +335,7 @@ export function bodyWord(stored) {
 }
 
 /**
- * The groups' titles. Translated on call, like lifecycleWord() (src/utils/format.js).
+ * The groups' titles. Translated on call, like lifecycleWord() (src/utils/words.js).
  *
  * @return {Record<string, string>} each title by group id
  */

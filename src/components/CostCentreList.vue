@@ -17,7 +17,7 @@ import { t } from '../utils/l10n.js'
  * The user's own list. The route also answers the lists of the owners whose vehicles they drive;
  * those are not theirs to change.
  *
- * @type {import('vue').Ref<import('../services/api.js').CostCentre[]>}
+ * @type {import('vue').Ref<import('../services/api.types.js').CostCentre[]>}
  */
 const centres = ref([])
 const loaded = ref(false)
@@ -108,7 +108,7 @@ async function reorder() {
 	await read().catch(() => {})
 }
 
-/** @param {import('../services/api.js').CostCentre} written - the record as the server now holds it */
+/** @param {import('../services/api.types.js').CostCentre} written - the record as the server now holds it */
 function replace(written) {
 	centres.value = centres.value.map((one) => (one.uuid === written.uuid ? written : one))
 }
@@ -127,7 +127,7 @@ async function add() {
 	})
 }
 
-/** @param {import('../services/api.js').CostCentre} centre - the record to rename */
+/** @param {import('../services/api.types.js').CostCentre} centre - the record to rename */
 function rename(centre) {
 	editing.value = centre.uuid
 	editCode.value = centre.code ?? ''
@@ -135,7 +135,7 @@ function rename(centre) {
 	failure.value = ''
 }
 
-/** @param {import('../services/api.js').CostCentre} centre - the record being renamed */
+/** @param {import('../services/api.types.js').CostCentre} centre - the record being renamed */
 async function saveName(centre) {
 	const fields = named(editCode.value, editName.value)
 	if (fields === null) {
@@ -152,7 +152,7 @@ async function saveName(centre) {
 /**
  * An archived record stays on its entries and in the figures; it is no longer offered.
  *
- * @param {import('../services/api.js').CostCentre} centre - the record
+ * @param {import('../services/api.types.js').CostCentre} centre - the record
  * @param {boolean} archived - what it is to be
  */
 async function archive(centre, archived) {
@@ -162,7 +162,7 @@ async function archive(centre, archived) {
 /**
  * Asks nothing: the server deletes only a record nothing names, so adding it again is the way back.
  *
- * @param {import('../services/api.js').CostCentre} centre - the record
+ * @param {import('../services/api.types.js').CostCentre} centre - the record
  */
 async function remove(centre) {
 	await attempt(async () => {

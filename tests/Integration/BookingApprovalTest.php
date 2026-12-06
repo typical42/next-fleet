@@ -18,9 +18,9 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\BookingConflictException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\PreferencesService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\PreferencesService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
@@ -32,7 +32,7 @@ use PHPUnit\Framework\TestCase;
  * It writes to the instance it runs against (docs/development.md#testing).
  */
 class BookingApprovalTest extends TestCase {
-	/** Not Nextcloud accounts, for the reason BookingTest gives. */
+	/** Not Nextcloud accounts: `user_id` and `grantee` are string columns with no key on them. */
 	private const OWNER = 'nextfleet-test-appr-owner';
 	private const MANAGER = 'nextfleet-test-appr-manager';
 	private const DRIVER = 'nextfleet-test-appr-driver';

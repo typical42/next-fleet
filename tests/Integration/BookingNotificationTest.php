@@ -16,12 +16,13 @@ use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\TransferService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\TransferService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\App\IAppManager;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
@@ -326,7 +327,7 @@ class BookingNotificationTest extends TestCase {
 		$this->assertSame([['taken', 'cancelled']], array_column($this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user'), 'events'));
 		$this->assertSame([[]], array_column($this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user', []), 'events'));
 		$this->assertSame([[]], array_column($this->recipients->listBooking(self::OWNER, $vehicle->getUuid()), 'events'));
-		$this->assertSame(['returned'], $this->vehicles->reach(self::OWNER, 'view', $vehicle->getUuid())->bookingNotices());
+		$this->assertSame(['returned'], \OCP\Server::get(VehicleGate::class)->reach(self::OWNER, 'view', $vehicle->getUuid())->bookingNotices());
 
 		try {
 			$this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user', ['parked']);

@@ -10,11 +10,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { readHeld } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { roleWord } from '../utils/format.js'
+import { roleWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -27,7 +27,7 @@ const store = useVehiclesStore()
  * What the session holds on the vehicle, or null while unread, refused, or for the owner, who
  * holds no grant: then nothing shows, since an offer the server would refuse is worse than none.
  *
- * @type {import('vue').Ref<import('../services/api.js').Held|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Held|null>}
  */
 const held = ref(null)
 /** Whether the question stands: leaving has no undo, only the owner grants again. */
@@ -53,7 +53,7 @@ async function ask(open) {
 const groups = computed(() => (held.value?.groups ?? []).map((one) => one.display_name).join(', '))
 
 /**
- * @param {import('../services/api.js').Holder} one - who reads the vehicle
+ * @param {import('../services/api.types.js').Holder} one - who reads the vehicle
  * @return {string} their name, a group said as one, and their role
  */
 function holderWords(one) {

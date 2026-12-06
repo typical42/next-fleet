@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Db;
 
-use OCA\NextFleet\Service\SyncEpoch;
+use OCA\NextFleet\Service\Account\SyncEpoch;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -40,7 +40,6 @@ class PartnerBackfill {
 	 * run that dies after its last one has moved it already.
 	 *
 	 * @return int the trips it linked
-	 * @throws \OCP\DB\Exception
 	 */
 	public function run(): int {
 		$unlinked = $this->unlinked();
@@ -67,7 +66,6 @@ class PartnerBackfill {
 	 * of a vehicle that is gone has no owner to file it under; `nextfleet:check` reports the row.
 	 *
 	 * @return list<array{owner: string, name: string, trips: non-empty-list<int>}>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function unlinked(): array {
 		$qb = $this->db->getQueryBuilder();
@@ -97,7 +95,6 @@ class PartnerBackfill {
 	 * The owner's live records by name.
 	 *
 	 * @return array<string, int>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function records(string $owner): array {
 		$qb = $this->db->getQueryBuilder();
@@ -118,8 +115,6 @@ class PartnerBackfill {
 
 	/**
 	 * A record in the owner's list, written by them: the list is theirs, whoever typed the text.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	private function create(string $owner, string $name): int {
 		$now = $this->time->getTime();
@@ -140,7 +135,6 @@ class PartnerBackfill {
 
 	/**
 	 * @param non-empty-list<int> $tripIds
-	 * @throws \OCP\DB\Exception
 	 */
 	private function link(int $partnerId, array $tripIds): int {
 		$qb = $this->db->getQueryBuilder();

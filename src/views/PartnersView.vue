@@ -18,12 +18,12 @@ defineProps({
 	/**
 	 * The whole fleet, sold vehicles included, to name the vehicle of each trip.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 })
 
-/** The caller's own list, as the server ordered it; null until it is read. @type {import('vue').Ref<import('../services/api.js').Partner[]|null>} */
+/** The caller's own list, as the server ordered it; null until it is read. @type {import('vue').Ref<import('../services/api.types.js').Partner[]|null>} */
 const partners = ref(null)
 const failure = ref('')
 /** The uuid of the partner shown instead of the list; empty for the list. */
@@ -42,12 +42,12 @@ async function load() {
 	}
 }
 
-/** @param {import('../services/api.js').Partner} saved - as the server answered the write */
+/** @param {import('../services/api.types.js').Partner} saved - as the server answered the write */
 function replace(saved) {
 	partners.value = (partners.value ?? []).map((one) => one.uuid === saved.uuid ? saved : one)
 }
 
-/** @param {{gone: string, into: import('../services/api.js').Partner}} merge - what the merge left */
+/** @param {{gone: string, into: import('../services/api.types.js').Partner}} merge - what the merge left */
 function merged({ gone, into }) {
 	replace(into)
 	drop(gone)

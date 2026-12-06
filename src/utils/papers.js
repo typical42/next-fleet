@@ -11,7 +11,7 @@ import { t } from './l10n.js'
  * replaces the app with the server's JSON, and the reader is left on a page that says nothing.
  *
  * @param {string} uuid - the vehicle
- * @param {import('../services/api.js').Document} paper - one whose file is listed
+ * @param {import('../services/api.types.js').Document} paper - one whose file is listed
  * @return {Promise<string>} why it was not saved, in words, or the empty string once it is
  */
 export async function savePaper(uuid, paper) {

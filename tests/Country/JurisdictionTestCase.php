@@ -17,9 +17,9 @@ use OCA\NextFleet\Jurisdiction\ILogbookRules;
 use OCA\NextFleet\Jurisdiction\LogbookReport;
 use OCA\NextFleet\Jurisdiction\MileageClaim;
 use OCA\NextFleet\Jurisdiction\ReminderTemplate;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\Units;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Units\Units;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

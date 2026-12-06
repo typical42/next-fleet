@@ -14,7 +14,7 @@ use OCP\DB\Types;
  * One recorded change, one property per column of `fleet_audit`
  * (docs/architecture.md#data-model). Written where a logbook needs the change - the mode's flips,
  * the vehicle's facts, a trip under the mode - for a transfer, and for each row a unit change
- * converts, which its undo reads back (Service\UnitChange). Only ever inserted: who and
+ * converts, which its undo reads back (Service\Units\UnitChange). Only ever inserted: who and
  * when are `createdBy` and `createdAt`, which the row carries anyway and which no update may touch.
  *
  * `entity` says which table `entityId` points into. There is no foreign key - the trail has to

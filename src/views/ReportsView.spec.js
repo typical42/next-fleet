@@ -38,7 +38,7 @@ const settings = {
 /**
  * The screen, mounted and past its first read.
  *
- * @param {import('../services/api.js').Vehicle[]} vehicles - the fleet it is given
+ * @param {import('../services/api.types.js').Vehicle[]} vehicles - the fleet it is given
  * @return {Promise<import('@vue/test-utils').VueWrapper>} the wrapper
  */
 async function screen(vehicles = [GERMAN, SOLD, ELSEWHERE]) {
@@ -97,7 +97,10 @@ describe('reports screen', () => {
 			.toEqual(['v-de', 'v-sold'])
 	})
 
-	/** Prefilled like every choice in the app (docs/ui.md); the page opens in a tab of its own. */
+	/**
+	 * Prefilled like every choice in the app (docs/ui.md#screens); the page opens in a tab of its
+	 * own.
+	 */
 	it('links to the logbook of the first vehicle for this year', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] })
 		vi.setSystemTime(new Date('2026-09-17T10:00:00Z'))

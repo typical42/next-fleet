@@ -21,11 +21,12 @@ const CAPACITY = {
 const ORDER = ['vin', 'first_reg', 'tank_ml', 'battery_wh', 'currency']
 
 /**
- * What creating a vehicle in five fields left out (docs/ui.md): its identity, its age, its
- * capacities and its currency, asked of every vehicle since a trailer has costs too. The hint is a
- * question, not a validation: a vehicle is usable without any of it.
+ * What creating a vehicle in five fields left out
+ * (docs/ui.md#details-that-decide-whether-it-feels-easy): its identity, its age, its capacities and
+ * its currency, asked of every vehicle since a trailer has costs too. The hint is a question, not a
+ * validation: a vehicle is usable without any of it.
  *
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @return {string[]} the columns still unanswered, as the API spells them
  */
 export function missingFrom(vehicle) {
@@ -35,7 +36,7 @@ export function missingFrom(vehicle) {
 }
 
 /**
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @param {string} column - the column to look at
  * @return {boolean} whether somebody has answered it; a zero is an answer, if maybe a wrong one
  */

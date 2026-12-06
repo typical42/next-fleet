@@ -14,19 +14,21 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 
 import { ConflictError, createReminder, dismissReminder, listReminders, reminderTemplates, snoozeReminder, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { formatCount, formatDay, parseDay, parseWhole, unitWord } from '../utils/format.js'
+import { formatDay, parseDay } from '../utils/dates.js'
+import { formatCount, parseWhole } from '../utils/numbers.js'
+import { counterUnitSymbol } from '../utils/unitWords.js'
 import { addDays, addMonths, templateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { shownUnits } from '../utils/units.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The reminder to edit, or null to add one.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Reminder|null>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Reminder|null>}
 	 */
 	reminder: { type: Object, default: null },
 })
@@ -37,7 +39,7 @@ const store = useVehiclesStore()
 
 const editing = computed(() => props.reminder !== null)
 
-/** @type {import('vue').Ref<import('../services/api.js').ReminderTemplate[]>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').ReminderTemplate[]>} */
 const templates = ref([])
 const templateOptions = computed(() => templates.value.map(({ key }) => ({ id: key, label: templateWord(key) })))
 /** The template a new reminder starts from; null is the user's own title. */
@@ -67,7 +69,7 @@ const byDate = computed(() => mode.value?.id !== 'odo')
 const byOdo = computed(() => mode.value?.id !== 'date')
 // A template names itself in the reader's language; a stored title would not translate.
 const ownTitle = computed(() => editing.value ? props.reminder.template_key === null : template.value === null)
-const unit = computed(() => unitWord(props.vehicle.odo_unit ?? ''))
+const unit = computed(() => counterUnitSymbol(props.vehicle.odo_unit ?? ''))
 
 const saving = ref(false)
 const failure = ref('')
@@ -140,7 +142,8 @@ onMounted(async () => {
 })
 
 /**
- * A template fills in what it knows, and every field it fills stays editable (docs/ui.md).
+ * A template fills in what it knows, and every field it fills stays editable
+ * (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @param {{id: string, label: string}|null} option - the template picked, or none for an own title
  */
@@ -211,10 +214,11 @@ const REFUSALS = {
 }
 
 /**
- * One attempt at a write. A failure leaves the sheet open with every value intact (docs/ui.md);
- * a success closes it through the banner, which reads the list again.
+ * One attempt at a write. A failure leaves the sheet open with every value intact
+ * (docs/ui.md#the-entry-sheet-in-detail); a success closes it through the banner, which reads the
+ * list again.
  *
- * @param {(reminder: import('../services/api.js').Reminder|null) => Promise<unknown>} work - the
+ * @param {(reminder: import('../services/api.types.js').Reminder|null) => Promise<unknown>} work - the
  *   write, handed the reminder at its current token
  * @param {'save'|'other'} kind - whether it writes the fields, for the note a refusal gets
  */
@@ -261,7 +265,7 @@ async function reread() {
  * The reminder under the token that is current. After a refused write it is read back from the
  * list, since there is no read of one reminder alone.
  *
- * @return {Promise<import('../services/api.js').Reminder|null>} the reminder, or null for a new one
+ * @return {Promise<import('../services/api.types.js').Reminder|null>} the reminder, or null for a new one
  */
 async function current() {
 	if (refused.value !== null && held.value !== null) {
@@ -299,9 +303,12 @@ function skip() {
 	return attempt((reminder) => dismissReminder(props.vehicle.uuid, reminder), 'other')
 }
 
-/** Nothing asks "are you sure?": the store holds the way back and the toast offers it (docs/ui.md). */
+/**
+ * Nothing asks "are you sure?": the store holds the way back and the toast offers it
+ * (docs/ui.md#the-entry-sheet-in-detail).
+ */
 function remove() {
-	return attempt((reminder) => store.strike(props.vehicle.uuid, 'reminder', { uuid: reminder.uuid, updated_at: reminder.updated_at }), 'other')
+	return attempt((reminder) => store.deleteEntry(props.vehicle.uuid, 'reminder', { uuid: reminder.uuid, updated_at: reminder.updated_at }), 'other')
 }
 
 /** @return {string} today where the person is, as a plain day */

@@ -18,8 +18,8 @@ vi.mock('../services/api.js', () => ({
  * The settings envelope as the server hands it over.
  *
  * @param {string[]} dismissed - the hints this user has answered
- * @param {Partial<import('../services/api.js').Settings['preferences']>} [more] - the other choices
- * @return {import('../services/api.js').Settings} the whole state of the screen
+ * @param {Partial<import('../services/api.types.js').Settings['preferences']>} [more] - the other choices
+ * @return {import('../services/api.types.js').Settings} the whole state of the screen
  */
 function settings(dismissed, more = {}) {
 	return { preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: dismissed, dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null, ...more }, jurisdictions: [] }

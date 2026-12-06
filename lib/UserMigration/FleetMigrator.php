@@ -24,7 +24,7 @@ use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IL10N;
 use OCP\IUser;
@@ -74,7 +74,6 @@ class FleetMigrator implements IMigrator {
 	}
 
 	/**
-	 * @throws \OCP\DB\Exception
 	 * @throws \OCP\UserMigration\UserMigrationException
 	 */
 	public function export(IUser $user, IExportDestination $exportDestination, OutputInterface $output): void {
@@ -135,7 +134,6 @@ class FleetMigrator implements IMigrator {
 	 * Bookings and prices: docs/architecture.md#personal-data-export.
 	 *
 	 * @return array<string, mixed>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function rowFor(string $uid, string $table, BaseEntity $entity): array {
 		$row = self::row($entity);
@@ -144,7 +142,8 @@ class FleetMigrator implements IMigrator {
 			if (!$this->may($uid, VehicleAccess::VIEW, $entity->getVehicleId())) {
 				return self::answer($uid, $row);
 			}
-			// The booker's and their approvers', as BookingService::wired() has it; an answer stays its writer's.
+			// Whether the booker read their notice is the booker's and their approvers' to know; an
+			// answer stays its writer's.
 			if (!$this->may($uid, VehicleAccess::EDIT, $entity->getVehicleId())) {
 				$row['seen_at'] = null;
 				if ($row['approval_by'] !== $uid) {
@@ -180,7 +179,6 @@ class FleetMigrator implements IMigrator {
 		];
 	}
 
-	/** @throws \OCP\DB\Exception */
 	private function vehicleOf(BaseEntity $entity): ?int {
 		try {
 			return match (true) {
@@ -199,7 +197,6 @@ class FleetMigrator implements IMigrator {
 
 	/**
 	 * @param Vehicle|null $vehicle the vehicle itself when the row is one, to read it no second time
-	 * @throws \OCP\DB\Exception
 	 */
 	private function may(string $uid, string $operation, ?int $vehicleId, ?Vehicle $vehicle = null): bool {
 		if ($vehicleId === null) {

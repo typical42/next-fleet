@@ -10,10 +10,10 @@ namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\Field;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\Units;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Units;
 use OCP\IL10N;
 
 /**
@@ -301,7 +301,7 @@ final class SpritmonitorImporter implements IImporter {
 				$cells->refuse('Kraftstoff', $energy);
 			}
 			// `Tankart` 1 full, 2 partial, 3 first: full, with no fill-up before it to measure from.
-			// An empty cell is full, as in the entry sheet (docs/ui.md).
+			// An empty cell is full, as in the entry sheet (docs/ui.md#the-entry-sheet-in-detail).
 			[$full, $missed] = match ($cells->text('Tankart')) {
 				null, '1' => [true, false],
 				'2' => [false, false],

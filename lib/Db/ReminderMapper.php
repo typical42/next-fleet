@@ -26,7 +26,6 @@ class ReminderMapper extends BaseMapper {
 		parent::__construct($db, $time, $random, 'fleet_reminders', Reminder::class);
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function hasCounted(int $vehicleId): bool {
 		return $this->anySet($vehicleId, self::COUNTED);
 	}
@@ -36,7 +35,6 @@ class ReminderMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, true>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function countedAmong(array $vehicleIds): array {
 		return $this->anySetAmong($vehicleIds, self::COUNTED);
@@ -47,7 +45,6 @@ class ReminderMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, list<Reminder>> a vehicle without a live reminder is missing
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByVehicles(array $vehicleIds): array {
 		if ($vehicleIds === []) {
@@ -73,8 +70,6 @@ class ReminderMapper extends BaseMapper {
 	 * else. The token stays, so the reminder's undo still matches the token its delete gave. A
 	 * sync client sees the change once that undo moves the token. Until then the row is deleted
 	 * for it anyway.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function writeWhileDeleted(Reminder $reminder): void {
 		$qb = $this->writeOnly($reminder, self::COURSE);
@@ -84,11 +79,9 @@ class ReminderMapper extends BaseMapper {
 
 	/**
 	 * Writes the same as writeWhileDeleted() on a live reminder, the token kept: an undo that
-	 * replays later deletes closes and reopens it on the way (ReminderService::replay()). The
+	 * replays later deletes closes and reopens it on the way (ReminderCloses::replay()). The
 	 * replay moves the token once at the end if the reminder ended elsewhere, so a sheet open on
 	 * it is refused only for a change it can see.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function writeOnTheWay(Reminder $reminder): void {
 		$qb = $this->writeOnly($reminder, self::COURSE);

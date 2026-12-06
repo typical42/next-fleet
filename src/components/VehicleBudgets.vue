@@ -11,20 +11,20 @@ import { computed, onMounted, ref } from 'vue'
 
 import { ConflictError, NotFoundError, RefusedError, createBudget, deleteBudget, listBudgets, updateBudget } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { formatDecimal, formatMoney, moneyComplaint, moneySaved, parseMoney, parseWhole } from '../utils/format.js'
+import { formatDecimal, formatMoney, moneyComplaint, moneySaved, parseMoney, parseWhole } from '../utils/numbers.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
 	/**
 	 * The vehicle as the sheet read it: its stored currency, and whether the reader owns it.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle>}
 	 */
 	vehicle: { type: Object, required: true },
 	disabled: { type: Boolean, default: false },
 })
 
-/** @type {import('vue').Ref<import('../services/api.js').Budget[]>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Budget[]>} */
 const budgets = ref([])
 const loaded = ref(false)
 const busy = ref(false)
@@ -65,7 +65,7 @@ onMounted(async () => {
 })
 
 /**
- * @param {import('../services/api.js').Budget} budget - one budget
+ * @param {import('../services/api.types.js').Budget} budget - one budget
  * @return {string} its amount, and whether it is net or gross
  */
 function amountOf(budget) {
@@ -140,7 +140,7 @@ async function add() {
 	})
 }
 
-/** @param {import('../services/api.js').Budget} budget - the budget to change */
+/** @param {import('../services/api.types.js').Budget} budget - the budget to change */
 function change(budget) {
 	editing.value = budget.uuid
 	editAmount.value = formatDecimal(budget.amount, 2)
@@ -148,7 +148,7 @@ function change(budget) {
 	failure.value = ''
 }
 
-/** @param {import('../services/api.js').Budget} budget - the budget being changed */
+/** @param {import('../services/api.types.js').Budget} budget - the budget being changed */
 async function save(budget) {
 	const value = cents(editAmount.value, budget.amount)
 	if (value === null) {
@@ -165,7 +165,7 @@ async function save(budget) {
 /**
  * Asks nothing: a budget is one amount, and setting the year again is the way back.
  *
- * @param {import('../services/api.js').Budget} budget - the budget
+ * @param {import('../services/api.types.js').Budget} budget - the budget
  */
 async function remove(budget) {
 	await attempt(async () => {

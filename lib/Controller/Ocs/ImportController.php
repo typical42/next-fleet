@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\Controller\ImportAnswers;
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\ImportService;
+use OCA\NextFleet\Service\Entries\ImportService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;

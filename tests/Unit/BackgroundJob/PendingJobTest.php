@@ -9,9 +9,9 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\BackgroundJob;
 
 use OCA\NextFleet\BackgroundJob\PendingJob;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 use PHPUnit\Framework\TestCase;

@@ -10,8 +10,8 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\PreferencesController;
-use OCA\NextFleet\Service\UnitDefaults;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Units\UnitDefaults;
 use OCP\AppFramework\Http;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -90,7 +90,7 @@ class PreferencesTest extends TestCase {
 		return new PreferencesController(
 			Application::APP_ID,
 			$request,
-			\OCP\Server::get(\OCA\NextFleet\Service\PreferencesService::class),
+			\OCP\Server::get(\OCA\NextFleet\Service\Account\PreferencesService::class),
 			$session,
 		);
 	}
@@ -145,7 +145,10 @@ class PreferencesTest extends TestCase {
 		$this->assertSame(['de', 'mi', 'l', 'l_100km', 'EUR'], [$vehicle->getJurisdiction(), $vehicle->getOdoUnit(), $vehicle->getVolumeUnit(), $vehicle->getConsumptionUnit(), $vehicle->getCurrency()]);
 	}
 
-	/** A dismissed hint is a preference, not browser state (docs/ui.md): a fresh read sees it. */
+	/**
+	 * A dismissed hint is a preference, not browser state
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy): a fresh read sees it.
+	 */
 	public function testADismissedHintIsStillDismissedForTheNextSession(): void {
 		$vehicle = $this->vehicles->create(self::OWNER, [])->getUuid();
 

@@ -93,8 +93,8 @@ class Reminder extends BaseEntity implements \JsonSerializable {
 	}
 
 	/**
-	 * The warning points are nullable for the reason every boolean is, and an unanswered one
-	 * means what the column's default says.
+	 * The warning points are nullable, as Nextcloud refuses a NOT NULL boolean, and an unanswered
+	 * one means what the column's default says.
 	 */
 	public function getWarnMonthBefore(): bool {
 		return $this->warnMonthBefore ?? true;

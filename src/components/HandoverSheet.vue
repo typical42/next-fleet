@@ -15,19 +15,21 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { BookingConflictError, checkIn, checkOut, createBooking, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { formatCounter, formatSpan, parseWhole, unitWord } from '../utils/format.js'
+import { formatSpan } from '../utils/dates.js'
+import { parseWhole } from '../utils/numbers.js'
+import { counterUnitSymbol, formatCounter } from '../utils/unitWords.js'
 import { t } from '../utils/l10n.js'
 import { refusalWords, spanFault, waiting } from '../utils/pool.js'
 import { shownUnits } from '../utils/units.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The booking the car is taken or given back under, or null to take it now: the sheet then
 	 * books from now to the end it asks for, and takes the car under that.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Booking|null>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Booking|null>}
 	 */
 	booking: { type: Object, default: null },
 	/**
@@ -81,7 +83,7 @@ const outdated = ref(false)
 /**
  * The booking in the way, as the refusal named it, or null.
  *
- * @type {import('vue').Ref<import('../services/api.js').BookingHeld|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').BookingHeld|null>}
  */
 const clash = ref(null)
 /**
@@ -164,14 +166,14 @@ const note = computed(() => {
 /**
  * What the sheet states about the car. An empty level or note is left out: not stated is not zero.
  *
- * @return {import('../services/api.js').Handover} the handover
+ * @return {import('../services/api.types.js').Handover} the handover
  */
 function handover() {
 	const counter = parseWhole(odo.value)
 	if (counter === null) {
 		throw new Error(t('nextfleet', 'That is not a counter reading.'))
 	}
-	/** @type {import('../services/api.js').Handover} */
+	/** @type {import('../services/api.types.js').Handover} */
 	const stated = { odo: counter, at_off: -new Date().getTimezoneOffset(), ...shownUnits(shown.value, ['odo_unit']) }
 	if (level.value.trim() !== '') {
 		const percent = parseWhole(level.value)
@@ -182,7 +184,7 @@ function handover() {
 	}
 	if (notes.value.trim() !== '') {
 		// Checked here, not left to the check-out: a take-now would be booked, and the list told it
-		// was taken, first. Trimmed and counted in code points, as Field::read() counts; thrown in
+		// was taken, first. Trimmed and counted in code points, as the server counts; thrown in
 		// the server's words, which save() turns into the user's as it does the server's refusal.
 		if ([...notes.value.trim()].length > NOTES) {
 			throw new Error(`notes is longer than ${NOTES} characters`)
@@ -197,7 +199,7 @@ function handover() {
  * Books from now to the end the sheet asks for. The start is the second the sheet is saved in,
  * which the server's "ends after now" and the check-out's "now before the end" both accept.
  *
- * @return {Promise<import('../services/api.js').Booking>} the booking the car is taken under
+ * @return {Promise<import('../services/api.types.js').Booking>} the booking the car is taken under
  */
 async function bookNow() {
 	const until = end.value
@@ -218,7 +220,10 @@ async function bookNow() {
 	})
 }
 
-/** One attempt. A refusal leaves the sheet open with every value intact (docs/ui.md). */
+/**
+ * One attempt. A refusal leaves the sheet open with every value intact
+ * (docs/ui.md#the-entry-sheet-in-detail).
+ */
 async function save() {
 	saving.value = true
 	failure.value = ''
@@ -306,7 +311,7 @@ function requestClose() {
 				@keydown.esc.stop="keepPicker" />
 			<template v-if="stating">
 				<NcTextField v-model="odo"
-					:label="t('nextfleet', 'Counter reading ({unit})', { unit: unitWord(vehicle.odo_unit) })"
+					:label="t('nextfleet', 'Counter reading ({unit})', { unit: counterUnitSymbol(vehicle.odo_unit) })"
 					:helper-text="taken"
 					:disabled="saving"
 					inputmode="numeric" />

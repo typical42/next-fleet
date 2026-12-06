@@ -9,9 +9,9 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Command;
 
 use OCA\NextFleet\Command\PendingCommand;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\Pending;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;

@@ -39,13 +39,13 @@ const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, plate: 'B-XY 123', odo_un
 const DRIVEN = { ...VEHICLE, may: ['view', 'log'] }
 const VIEWED = { ...VEHICLE, may: ['view'] }
 
-/** @type {import('../services/api.js').Document} */
+/** @type {import('../services/api.types.js').Document} */
 const REGISTRATION = { uuid: 'd-1', kind: 'registration', file_id: 11, name: 'fahrzeugschein.pdf', mime: 'application/pdf', linked_type: null, linked_uuid: null, may: ['detach'] }
-/** @type {import('../services/api.js').Document} */
+/** @type {import('../services/api.types.js').Document} */
 const INVOICE = { uuid: 'd-2', kind: 'receipt', file_id: 12, name: 'invoice.pdf', mime: 'application/pdf', linked_type: 'maintenance', linked_uuid: 'm-1', may: ['detach'] }
-/** @type {import('../services/api.js').Document} */
+/** @type {import('../services/api.types.js').Document} */
 const GONE = { uuid: 'd-3', kind: 'insurance', file_id: 13, name: null, mime: null, linked_type: null, linked_uuid: null, may: ['detach'] }
-/** @type {import('../services/api.js').Document} */
+/** @type {import('../services/api.types.js').Document} */
 const SCRATCH = { uuid: 'd-4', kind: 'photo', file_id: 14, name: 'scratch.jpg', mime: 'image/jpeg', linked_type: 'booking', linked_uuid: 'b-1', may: ['detach'] }
 
 const WORK = /** @type {any} */ ({ type: 'maintenance', occurred_at: 1788300000, occurred_at_off: 120, maintenance: { uuid: 'm-1', title: 'Inspection' }, may: ['edit', 'delete'] })
@@ -556,9 +556,9 @@ describe('removing a document', () => {
 
 		await button(wrapper, 'Remove fahrzeugschein.pdf').vm.$emit('click')
 		await flushPromises()
-		expect(store.detached).toEqual({ vehicle: 'v-1', document: 'd-1' })
+		expect(store.offer).toEqual({ kind: 'paper', vehicle: 'v-1', document: 'd-1' })
 
-		await store.restore()
+		await store.undo()
 		await flushPromises()
 
 		expect(wrapper.findAll('.documents a').map((one) => one.text())).toEqual(['fahrzeugschein.pdf', 'invoice.pdf'])
@@ -571,7 +571,7 @@ describe('removing a document', () => {
 		const store = useVehiclesStore()
 		await store.detach('v-2', REGISTRATION)
 
-		await store.restore()
+		await store.undo()
 		await flushPromises()
 
 		expect(wrapper.findAll('.documents a').map((one) => one.text())).toEqual(['fahrzeugschein.pdf', 'invoice.pdf'])

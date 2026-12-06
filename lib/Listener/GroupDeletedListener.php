@@ -8,14 +8,15 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Listener;
 
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\GrantService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Group\Events\BeforeGroupDeletedEvent;
 use OCP\Group\Events\GroupDeletedEvent;
 
 /**
- * After the group is gone rather than before, for the reason UserDeletedListener gives. Before,
+ * After the group is gone rather than before: a deletion a backend refuses must leave the rows
+ * as they were. Before,
  * it only reads who is in it: nobody can once it is gone.
  *
  * @template-implements IEventListener<BeforeGroupDeletedEvent|GroupDeletedEvent>

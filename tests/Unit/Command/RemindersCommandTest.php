@@ -9,10 +9,10 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Command;
 
 use OCA\NextFleet\Command\RemindersCommand;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;

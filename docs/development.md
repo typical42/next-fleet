@@ -73,6 +73,7 @@ docker compose -f .docker/compose.yml exec -u www-data -w /var/www/html/custom_a
 - **A rule written in PHP and JS reads its cases from one JSON table** in `tests/Fixture/`, so the twins cannot drift apart.
 - Vitest transforms `@nextcloud/vue`, because Node refuses its `.css` imports.
   Mount its components with `shallowMount`.
+  The entry sheet's fields by kind are child components. `tests/js/setup.js` unstubs them, so a shallow mount of the sheet still renders each field, and its spec reaches them as one sheet.
 - `actionlint` and `reuse` run through Docker: `docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:latest` and `docker run --rm -v "$PWD":/data fsfe/reuse:latest lint`.
 - `npm run docs:diagrams` renders every Mermaid block under `docs/`.
   It needs Docker and runs only locally.
@@ -173,7 +174,7 @@ Its image tag must match `@playwright/test`; `playwright-pin.spec.js` checks it.
 
 ### The units of a region
 
-`lib/Service/RegionUnits.php` is written by a script; do not edit it.
+`lib/Service/Units/RegionUnits.php` is written by a script; do not edit it.
 It holds the counter, volume and consumption unit CLDR prefers in each region ([architecture](architecture.md#values)).
 To take a new CLDR release, give the script that release's `common/supplemental/units.xml` and its number:
 

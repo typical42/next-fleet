@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\EnergyController;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\EnergyService;
+use OCA\NextFleet\Service\Entries\EnergyService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

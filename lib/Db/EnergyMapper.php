@@ -23,10 +23,10 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's fill-ups that name a station, the latest first - the history the sheet's
-	 * station field completes from (docs/ui.md). Bounded: suggestions come from the recent past.
+	 * station field completes from (docs/ui.md#the-entry-sheet-in-detail). Bounded: suggestions
+	 * come from the recent past.
 	 *
 	 * @return list<Energy>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLatestAtStations(int $vehicleId, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
@@ -44,8 +44,6 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * Whether one vehicle has a fill-up of a liquid (Energy::LIQUIDS), deleted ones included.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hasLiquid(int $vehicleId): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -64,8 +62,6 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * Whether one vehicle has a fill-up of CNG, deleted ones included.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hasGas(int $vehicleId): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -82,7 +78,6 @@ class EnergyMapper extends BaseMapper {
 		}
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function hasCounted(int $vehicleId): bool {
 		return $this->anySet($vehicleId, ['odo']);
 	}
@@ -92,7 +87,6 @@ class EnergyMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array{liquid: array<int, true>, gas: array<int, true>, counted: array<int, true>}
-	 * @throws \OCP\DB\Exception
 	 */
 	public function measuredAmong(array $vehicleIds): array {
 		return [
@@ -102,7 +96,6 @@ class EnergyMapper extends BaseMapper {
 		];
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function hasMoney(int $vehicleId): bool {
 		return $this->anySet($vehicleId, ['unit_price', 'total']);
 	}
@@ -113,7 +106,6 @@ class EnergyMapper extends BaseMapper {
 	 * decides whether the second one closes a segment.
 	 *
 	 * @return list<Energy>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAllForVehicle(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -129,7 +121,6 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * @return list<Energy>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBetween(int $vehicleId, int $from, int $to): array {
 		return $this->findEntities($this->between('filled_at', $vehicleId, $from, $to));
@@ -137,7 +128,6 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * @param list<int> $vehicleIds
-	 * @throws \OCP\DB\Exception
 	 */
 	public function firstAmong(array $vehicleIds): ?int {
 		return $this->earliest('filled_at', $vehicleIds);
@@ -147,7 +137,6 @@ class EnergyMapper extends BaseMapper {
 	 * One page of the timeline's fill-ups, newest first (docs/architecture.md#the-timeline).
 	 *
 	 * @return list<Energy>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBefore(int $vehicleId, int $at, int $id, int $limit): array {
 		return $this->findEntities($this->pageBefore('filled_at', $vehicleId, $at, $id, $limit));

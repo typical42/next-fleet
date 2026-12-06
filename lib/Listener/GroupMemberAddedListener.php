@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Listener;
 
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\GrantService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Group\Events\UserAddedEvent;
@@ -25,7 +25,6 @@ class GroupMemberAddedListener implements IEventListener {
 	) {
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function handle(Event $event): void {
 		if (!$event instanceof UserAddedEvent) {
 			return;

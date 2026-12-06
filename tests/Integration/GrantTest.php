@@ -19,17 +19,18 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\Names;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\Pending;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\Sharable;
-use OCA\NextFleet\Service\SyncEpoch;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
+use OCA\NextFleet\Service\Account\Sharable;
+use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
@@ -967,7 +968,7 @@ class GrantTest extends TestCase {
 
 		return new GrantService(
 			\OCP\Server::get(AccessMapper::class),
-			\OCP\Server::get(VehicleService::class),
+			\OCP\Server::get(VehicleGate::class),
 			\OCP\Server::get(VehicleAccess::class),
 			$vehicles,
 			\OCP\Server::get(ReminderRecipientMapper::class),

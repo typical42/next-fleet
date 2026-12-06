@@ -22,7 +22,9 @@ class CostCentreMapper extends BaseMapper {
 	/** The entry tables whose rows are on no trail. */
 	private const UNAUDITED = ['fleet_energy', 'fleet_maintenance', 'fleet_expenses'];
 
-	/** What an erased record keeps for a name, for the reason Partner::ERASED gives. */
+	/**
+	 * What an erased record keeps for a name: Oracle stores '' as NULL, which the column refuses.
+	 */
 	public const ERASED = '-';
 
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
@@ -39,7 +41,6 @@ class CostCentreMapper extends BaseMapper {
 	 *
 	 * @param list<string> $userIds
 	 * @return list<CostCentre>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOf(array $userIds): array {
 		if ($userIds === []) {
@@ -62,7 +63,6 @@ class CostCentreMapper extends BaseMapper {
 	 * The value and the owner match byte for byte, as PartnerMapper::findByName() matches a name.
 	 *
 	 * @param 'code'|'name' $column
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBy(string $userId, string $column, string $value): ?CostCentre {
 		$qb = $this->db->getQueryBuilder();
@@ -83,11 +83,9 @@ class CostCentreMapper extends BaseMapper {
 	}
 
 	/**
-	 * Holds the record's row until the caller's transaction ends, and changes nothing on it, as
-	 * VehicleMapper::hold() holds a vehicle: a delete and a row that comes to name the record wait
-	 * for each other, so the delete sees every row that names it.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * Holds the record's row until the caller's transaction ends, and changes nothing on it: a
+	 * delete and a row that comes to name the record wait for each other, so the delete sees every
+	 * row that names it.
 	 */
 	public function hold(int $id): void {
 		$qb = $this->db->getQueryBuilder();
@@ -100,8 +98,6 @@ class CostCentreMapper extends BaseMapper {
 	/**
 	 * Whether a row of any state names the record: a voided trip or an expense in the trash comes
 	 * back with it.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function isNamed(int $id): bool {
 		foreach (self::NAMING as $table) {
@@ -126,7 +122,6 @@ class CostCentreMapper extends BaseMapper {
 	 * Its trips are read as rows, since each move of theirs is audited (TripService).
 	 *
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function namedOn(int $vehicleId): array {
 		$ids = [];
@@ -150,8 +145,6 @@ class CostCentreMapper extends BaseMapper {
 	 * Moves what the vehicle's fill-ups, maintenance records and expenses name from one record to
 	 * another, in any state. Their tokens stay: the caller resets the sync epoch, and none of them
 	 * is on a trail.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function moveOn(int $vehicleId, int $from, int $to): void {
 		foreach (self::UNAUDITED as $table) {
@@ -169,7 +162,6 @@ class CostCentreMapper extends BaseMapper {
 	 *
 	 * @param list<int> $ids
 	 * @return array<int, CostCentre>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyOf(array $ids): array {
 		$byId = [];
@@ -187,11 +179,11 @@ class CostCentreMapper extends BaseMapper {
 	}
 
 	/**
-	 * What a sync hands over of these owners' lists, as PartnerMapper::findChangedOf() does.
+	 * What a sync hands over of these owners' lists (docs/api.md#sync): every live record, or with
+	 * `$since`, every record changed after it, a deleted one included. Oldest change first.
 	 *
 	 * @param list<string> $userIds
 	 * @return list<CostCentre>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findChangedOf(array $userIds, ?int $since): array {
 		if ($userIds === []) {
@@ -211,11 +203,10 @@ class CostCentreMapper extends BaseMapper {
 	}
 
 	/**
-	 * Deletes the owner's whole list as PartnerMapper::eraseListOf() does: the rows stay as
+	 * Deletes the owner's whole list: the rows stay as
 	 * tombstones each entry keeps as its mark, without code or name.
 	 *
 	 * @return int how many live records it deleted
-	 * @throws \OCP\DB\Exception
 	 */
 	public function eraseListOf(string $userId): int {
 		$now = $this->time->getTime();

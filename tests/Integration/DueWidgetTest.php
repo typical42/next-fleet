@@ -14,8 +14,8 @@ use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
@@ -119,7 +119,7 @@ class DueWidgetTest extends TestCase {
 		$this->assertSame(['B-XY 123: Oil'], array_column($this->items(self::OWNER, 1), 'title'));
 	}
 
-	/** Named as the screen names it (src/utils/format.js `nameOf`): the make when there is no plate. */
+	/** Named as the screen names it (src/utils/words.js `nameOf`): the make when there is no plate. */
 	public function testAVehicleWithoutAPlateIsNamedByItsMake(): void {
 		$golf = $this->vehicles->create(self::OWNER, ['manufacturer' => 'Volkswagen', 'model' => 'Golf']);
 		$this->remind($golf, ['title' => 'Oil', 'due_date' => $this->day('-1 day')]);

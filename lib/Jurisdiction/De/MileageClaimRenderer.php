@@ -18,7 +18,8 @@ use OCA\NextFleet\Notification\VehicleWords;
  * trip, the sum beneath, and the statute the rate comes from. The trips are the reader's own, and
  * the page says so, since on a shared car the Fahrtenbuch holds more.
  *
- * Written in German whatever the reader's language, for the reason `FahrtenbuchRenderer` gives.
+ * Written in German whatever the reader's language: it is a document for a German tax office
+ * (section 87 AO).
  */
 class MileageClaimRenderer implements IClaimRenderer {
 	private const UNSTATED = 'nicht angegeben';

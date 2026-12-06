@@ -45,8 +45,9 @@ class VehiclesCommand extends Command {
 			return self::INVALID;
 		}
 		$owner = $input->getOption('user');
-		// The uid as stored, for the reason SeedCommand gives. A name no account holds, such as an
-		// erased owner's pseudonym (ErasureService), is taken as typed.
+		// The uid as stored: a backend may find `Anna` for `anna`, and ownership compares the
+		// stored one. A name no account holds, such as an erased owner's pseudonym
+		// (ErasureService), is taken as typed.
 		$owner = $owner === null ? null : $this->users->get((string)$owner)?->getUID() ?? (string)$owner;
 		$vehicles = $this->mapper->findForAdmin($owner, $input->getOption('deleted') === true);
 

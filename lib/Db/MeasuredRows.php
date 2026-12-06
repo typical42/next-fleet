@@ -15,7 +15,7 @@ use OCP\IDBConnection;
 
 /**
  * The columns of a vehicle's rows that hold a value in one of its units, read and written as plain
- * numbers for the unit change (Service\UnitChange). Rows in any state: an undo of a delete brings a
+ * numbers for the unit change (Service\Units\UnitChange). Rows in any state: an undo of a delete brings a
  * row back in the unit it was written in, so a deleted row converts with the live ones.
  *
  * @psalm-type Measured = array{id: int, uuid: string, updated_at: int, deleted: bool, values: array<string, ?int>, row: array<string, mixed>}
@@ -49,7 +49,6 @@ class MeasuredRows {
 	 * @param array<string, non-empty-list<string>> $among a column the row's value must be one of
 	 * @param list<string> $extra further columns the caller reads, which go into `row`
 	 * @return list<Measured>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function find(string $table, int $vehicleId, array $columns, array $among = [], array $extra = []): array {
 		$qb = $this->db->getQueryBuilder();
@@ -71,7 +70,6 @@ class MeasuredRows {
 	 *
 	 * @param list<string> $extra as find() takes it
 	 * @return list<Measured>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findMainReadings(int $vehicleId, array $extra = []): array {
 		$qb = $this->db->getQueryBuilder();
@@ -90,7 +88,6 @@ class MeasuredRows {
 	/**
 	 * @param non-empty-list<string> $columns
 	 * @return list<Measured>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function measured(IQueryBuilder $qb, array $columns): array {
 		$rows = [];
@@ -127,7 +124,6 @@ class MeasuredRows {
 	 * @param non-empty-array<string, ?int> $values
 	 * @return int the token the row carries now
 	 * @throws StaleUpdateException if the row is not as it was read
-	 * @throws \OCP\DB\Exception
 	 */
 	public function rewrite(string $table, int $id, array $values, int $expectedUpdatedAt, bool $deleted): int {
 		$token = $deleted ? $expectedUpdatedAt : max($this->time->getTime(), $expectedUpdatedAt + 1);
@@ -153,7 +149,6 @@ class MeasuredRows {
 	 * @param key-of<self::TABLES> $table
 	 * @param list<int> $ids
 	 * @return array<int, array{updated_at: int, deleted: bool}>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function states(string $table, array $ids): array {
 		$states = [];
@@ -178,7 +173,6 @@ class MeasuredRows {
 	 * @param key-of<self::TABLES> $table
 	 * @param list<int> $ids
 	 * @return array<int, string>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function uuids(string $table, int $vehicleId, array $ids): array {
 		$uuids = [];
@@ -202,7 +196,6 @@ class MeasuredRows {
 	 * The highest id in each of the vehicle's tables. A row past it was added after this was read.
 	 *
 	 * @return array<string, int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function mark(int $vehicleId): array {
 		$ids = [];

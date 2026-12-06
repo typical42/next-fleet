@@ -26,11 +26,10 @@ class MaintenanceMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's records that name a vendor, the latest first - the history the sheet's vendor
-	 * field completes from (docs/ui.md). Bounded for the reason EnergyMapper::findLatestAtStations()
-	 * gives.
+	 * field completes from (docs/ui.md#the-entry-sheet-in-detail). Bounded: suggestions
+	 * come from the recent past.
 	 *
 	 * @return list<Maintenance>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLatestWithVendor(int $vehicleId, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
@@ -46,15 +45,12 @@ class MaintenanceMapper extends BaseMapper {
 		return $this->findEntities($qb);
 	}
 
-	/** @throws \OCP\DB\Exception */
 	public function hasMoney(int $vehicleId): bool {
 		return $this->anySet($vehicleId, ['cost']);
 	}
 
 	/**
 	 * Whether any record, deleted ones included, holds a value on the counter (UnitRows).
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hasCounted(int $vehicleId): bool {
 		return $this->anySet($vehicleId, self::COUNTED);
@@ -65,7 +61,6 @@ class MaintenanceMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, true>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function countedAmong(array $vehicleIds): array {
 		return $this->anySetAmong($vehicleIds, self::COUNTED);
@@ -73,7 +68,6 @@ class MaintenanceMapper extends BaseMapper {
 
 	/**
 	 * @return list<Maintenance>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBetween(int $vehicleId, int $from, int $to): array {
 		return $this->findEntities($this->between('done_at', $vehicleId, $from, $to));
@@ -81,7 +75,6 @@ class MaintenanceMapper extends BaseMapper {
 
 	/**
 	 * @param list<int> $vehicleIds
-	 * @throws \OCP\DB\Exception
 	 */
 	public function firstAmong(array $vehicleIds): ?int {
 		return $this->earliest('done_at', $vehicleIds);
@@ -90,8 +83,6 @@ class MaintenanceMapper extends BaseMapper {
 	/**
 	 * The live record with the smallest `closed_occurrence` above `$occurrence`, which can lie
 	 * further up than the next one. Null when there is none.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findClosingAbove(int $vehicleId, int $reminderId, int $occurrence): ?Maintenance {
 		$qb = $this->db->getQueryBuilder();
@@ -112,7 +103,6 @@ class MaintenanceMapper extends BaseMapper {
 	 * The live records other than `$exceptId` that closed that occurrence of the reminder.
 	 *
 	 * @return list<Maintenance>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findClosingOthers(int $vehicleId, int $reminderId, int $exceptId, int $occurrence): array {
 		$qb = $this->db->getQueryBuilder();
@@ -135,7 +125,6 @@ class MaintenanceMapper extends BaseMapper {
 	 * token, so their order is then the order they were made in.
 	 *
 	 * @return list<Maintenance>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findDeletedAfter(Maintenance $record): array {
 		$qb = $this->db->getQueryBuilder();
@@ -166,8 +155,6 @@ class MaintenanceMapper extends BaseMapper {
 	/**
 	 * Writes `deleted_at` alone, the token kept: an undo that replays a later delete takes it off
 	 * and puts it back, and that record's own undo must still match the token its delete gave.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function writeDeletedAt(Maintenance $record): void {
 		$this->writeOnly($record, ['deletedAt'])
@@ -179,8 +166,6 @@ class MaintenanceMapper extends BaseMapper {
 	 * the close back, and nothing else, live or deleted. The token stays: these columns are off the
 	 * wire, so a moved one would refuse the record's author a write for a change they cannot see.
 	 * The other columns are not written, so no edit of them is lost.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function writeKept(Maintenance $record): void {
 		$this->writeOnly($record, Maintenance::KEPT)
@@ -192,7 +177,6 @@ class MaintenanceMapper extends BaseMapper {
 	 * (docs/architecture.md#the-timeline).
 	 *
 	 * @return list<Maintenance>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBefore(int $vehicleId, int $at, int $id, int $limit): array {
 		return $this->findEntities($this->pageBefore('done_at', $vehicleId, $at, $id, $limit));

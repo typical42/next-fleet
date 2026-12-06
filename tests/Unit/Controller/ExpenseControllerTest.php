@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\ExpenseController;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\ExpenseService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

@@ -13,9 +13,10 @@ use Doctrine\DBAL\Types\Type;
 use OCA\NextFleet\Db\PartnerBackfill;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\TypedText;
-use OCA\NextFleet\Service\Field;
+use OCA\NextFleet\Service\Support\Field;
 use OCA\NextFleet\Tests\Fixture\SchemaWrapper;
 use OCA\NextFleet\Tests\MigrationSteps;
+use OCA\NextFleet\Tests\Unit\Service\ServiceFiles;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\ISchemaWrapper;
 use OCP\DB\Types;
@@ -39,6 +40,8 @@ class TypedTextTest extends TestCase {
 		'ExpenseService' => 'fleet_expenses',
 		'MaintenanceService' => 'fleet_maintenance',
 		'PartnerService' => 'fleet_partners',
+		// It reads a maintenance record's `closes`.
+		'ReminderCloses' => 'fleet_maintenance',
 		'ReminderService' => 'fleet_reminders',
 		'TripService' => 'fleet_trips',
 		'VehicleService' => 'fleet_vehicles',
@@ -58,9 +61,9 @@ class TypedTextTest extends TestCase {
 	 */
 	private static function textFields(): array {
 		$fields = [];
-		foreach (glob(__DIR__ . '/../../../lib/Service/*.php') ?: [] as $file) {
+		foreach (ServiceFiles::all() as $file => $class) {
 			$service = basename($file, '.php');
-			$writable = (new \ReflectionClass('OCA\\NextFleet\\Service\\' . $service))->getConstants()['WRITABLE'] ?? [];
+			$writable = (new \ReflectionClass($class))->getConstants()['WRITABLE'] ?? [];
 			foreach (is_array($writable) ? $writable : [] as $field => $spec) {
 				if (is_array($spec) && $spec[1] === 'text' && is_int($spec[2])) {
 					$fields[$service][(string)$field] = $spec[2];

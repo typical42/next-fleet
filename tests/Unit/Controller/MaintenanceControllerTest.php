@@ -12,7 +12,7 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\MaintenanceController;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\MaintenanceService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

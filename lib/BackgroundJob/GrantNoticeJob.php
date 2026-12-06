@@ -10,7 +10,7 @@ namespace OCA\NextFleet\BackgroundJob;
 
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\GrantNotices;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\QueuedJob;
@@ -31,7 +31,6 @@ class GrantNoticeJob extends QueuedJob {
 
 	/**
 	 * @param mixed $argument `vehicle` and `grant`, each a uuid
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function run($argument): void {
 		/** @var array{vehicle: string, grant: string} $argument */

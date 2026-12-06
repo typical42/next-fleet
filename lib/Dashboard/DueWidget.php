@@ -13,7 +13,7 @@ use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Notification\ReminderWords;
 use OCA\NextFleet\Notification\VehicleWords;
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\Dashboard\IAPIWidgetV2;
 use OCP\Dashboard\IIconWidget;
 use OCP\Dashboard\Model\WidgetItem;
@@ -65,8 +65,6 @@ class DueWidget implements IAPIWidgetV2, IIconWidget {
 	/**
 	 * `since` pages by newness, which an urgency order does not have; the most urgent always lead.
 	 * Green stays off: the dashboard is what needs you now, the vehicle screen shows the rest.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function getItemsV2(string $userId, ?string $since = null, int $limit = 7): WidgetItems {
 		$pressing = array_filter(
@@ -83,7 +81,7 @@ class DueWidget implements IAPIWidgetV2, IIconWidget {
 
 	/**
 	 * Named as the notification names it; the state is a word beside the colour, never the colour
-	 * alone (docs/ui.md).
+	 * alone (docs/ui.md#details-that-decide-whether-it-feels-easy).
 	 *
 	 * @param array<string, mixed> $reminder in its wire form, as `due()` answers it
 	 */

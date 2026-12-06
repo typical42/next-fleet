@@ -16,16 +16,16 @@ use OCA\NextFleet\Db\ReminderReceipt;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\UnitChange;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Reminders\UserZone;
+use OCA\NextFleet\Service\Units\UnitChange;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
@@ -566,7 +566,7 @@ class ReminderMailTest extends TestCase {
 			\OCP\Server::get(LoggerInterface::class),
 			\OCP\Server::get(IUserManager::class),
 		);
-		(new ReminderJob($clock, $notifications, $this->mailAt($moment, $mailer), $this->createMock(\OCA\NextFleet\Service\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
+		(new ReminderJob($clock, $notifications, $this->mailAt($moment, $mailer), $this->createMock(\OCA\NextFleet\Service\Reminders\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
 	}
 
 	/** The digest alone, on a clock set to that moment in UTC. */

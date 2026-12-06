@@ -609,7 +609,8 @@ trait SchemaExpectations {
 			'fleet_rcp_veh_user_uniq' => 'unique(vehicle_id, user_id)',
 		], $this->indexes('fleet_reminder_recipients'));
 
-		// A vehicle's notice list; no doubles index, for the reason the migration gives.
+		// A vehicle's notice list; no doubles index: a null is distinct on some databases and not
+		// on others, so the service keeps doubles out under the vehicle's hold.
 		$this->assertSame([
 			'fleet_brc_uuid_uniq' => 'unique(uuid)',
 			'fleet_brc_veh_idx' => 'index(vehicle_id)',

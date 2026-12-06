@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\TimelineController;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\TimelineService;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

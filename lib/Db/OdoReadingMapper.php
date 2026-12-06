@@ -25,8 +25,6 @@ class OdoReadingMapper extends BaseMapper {
 
 	/**
 	 * Whether the main counter holds any Reading, deleted ones included (UnitRows).
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hasMain(int $vehicleId): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -48,7 +46,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, true>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function mainAmong(array $vehicleIds): array {
 		return $this->vehiclesWhere($vehicleIds, fn (IQueryBuilder $qb) => $this->onCounter($qb, OdoReading::MAIN));
@@ -61,7 +58,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * odometer as a list, and a rule that compares Readings reads findChain() instead.
 	 *
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAllForVehicle(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -77,7 +73,6 @@ class OdoReadingMapper extends BaseMapper {
 
 	/**
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBetween(int $vehicleId, int $from, int $to): array {
 		return $this->findEntities($this->between('read_at', $vehicleId, $from, $to));
@@ -90,7 +85,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findChain(int $vehicleId, string $counter): array {
 		$qb = $this->db->getQueryBuilder();
@@ -112,7 +106,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return array<int, list<OdoReading>> a vehicle without a Reading there is missing
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findMainWithin(array $vehicleIds, int $from, int $to): array {
 		if ($vehicleIds === []) {
@@ -146,7 +139,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * where the counter stood just before it was replaced.
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findNewestStanding(int $vehicleId, string $counter, int $readAt, ?int $beforeId = null): ?OdoReading {
 		$qb = $this->standing($vehicleId, $counter);
@@ -171,7 +163,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * Reading at or after `$readAt` that the chain does not question.
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOldestStanding(int $vehicleId, string $counter, int $readAt): ?OdoReading {
 		$qb = $this->standing($vehicleId, $counter);
@@ -189,7 +180,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findResets(int $vehicleId, string $counter, int $from, int $to): array {
 		$qb = $this->live($vehicleId, $counter);
@@ -234,7 +224,6 @@ class OdoReadingMapper extends BaseMapper {
 		return $qb;
 	}
 
-	/** @throws \OCP\DB\Exception */
 	private function first(IQueryBuilder $qb): ?OdoReading {
 		$qb->setMaxResults(1);
 		try {
@@ -263,8 +252,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * chain rather than edited, so the write checks no token: the caller holds the vehicle and has
 	 * just read the row. It moves the token all the same, so a sync sends the rows whose flag
 	 * changed and no others (docs/architecture.md#concurrency).
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function flag(OdoReading $reading, bool $flagged): void {
 		$now = max($this->time->getTime(), $reading->getUpdatedAt() + 1);
@@ -287,7 +274,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * show every trip twice.
 	 *
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findEntriesBefore(int $vehicleId, int $at, int $id, int $limit): array {
 		$qb = $this->pageBefore('read_at', $vehicleId, $at, $id, $limit);
@@ -304,7 +290,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * @param OdoReading::TRIP|OdoReading::ENERGY|OdoReading::MAINTENANCE $sourceType
 	 * @param list<int> $sourceIds
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findForSources(int $vehicleId, string $sourceType, array $sourceIds): array {
 		if ($sourceIds === []) {
@@ -332,7 +317,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * @param OdoReading::TRIP|OdoReading::ENERGY|OdoReading::MAINTENANCE $sourceType
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOfSourceType(int $vehicleId, string $sourceType, string $counter): array {
 		$qb = $this->live($vehicleId, $counter);
@@ -348,7 +332,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * Reading outlives its Entry only as a tombstone, which names it still.
 	 *
 	 * @param list<OdoReading> $readings
-	 * @throws \OCP\DB\Exception
 	 */
 	public function nameSources(array $readings): void {
 		$byId = [];
@@ -386,7 +369,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param OdoReading::ENERGY|OdoReading::MAINTENANCE $sourceType
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyForSource(int $vehicleId, string $sourceType, int $sourceId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -405,7 +387,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * `occ nextfleet:check` holds against the Entries (rule 5).
 	 *
 	 * @return list<OdoReading>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyFromEntries(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -427,7 +408,6 @@ class OdoReadingMapper extends BaseMapper {
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 * @param string|null $stated the Entry's column that states the counter; null where every Entry does, as a trip does `main`
 	 * @return list<string> their uuids, by id
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findUnreadEntries(int $vehicleId, string $sourceType, string $entries, string $counter, ?string $stated): array {
 		$qb = $this->db->getQueryBuilder();
@@ -460,8 +440,6 @@ class OdoReadingMapper extends BaseMapper {
 	/**
 	 * The one Reading a trip left on the counter (rule 5), deleted or not: the caller voids it with
 	 * its trip and brings it back with it.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyForTrip(int $vehicleId, int $tripId): ?OdoReading {
 		$qb = $this->db->getQueryBuilder();
@@ -484,7 +462,6 @@ class OdoReadingMapper extends BaseMapper {
 	 *
 	 * @param OdoReading::MAIN|OdoReading::SECOND $counter
 	 * @param ?int $except a Reading that is not a candidate: the one being restated
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findNewestAtOrBefore(int $vehicleId, string $counter, int $readAt, ?int $except = null): ?OdoReading {
 		$qb = $this->db->getQueryBuilder();

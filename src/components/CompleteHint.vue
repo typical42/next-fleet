@@ -11,11 +11,11 @@ import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { may } from '../utils/access.js'
 import { missingFrom } from '../utils/complete.js'
-import { fieldWords, nameOf } from '../utils/format.js'
+import { fieldWords, nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle[]>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>} */
 	vehicles: { type: Array, required: true },
 })
 
@@ -59,7 +59,7 @@ const answering = ref(false)
  * Switch the mode on and count that as the answer, so a vehicle switched off later is not asked
  * again. Only the switch and the token travel: an edit sheet open elsewhere keeps its fields.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - the vehicle to keep a logbook with
+ * @param {import('../services/api.types.js').Vehicle} vehicle - the vehicle to keep a logbook with
  */
 function switchOn(vehicle) {
 	return answer(async () => {

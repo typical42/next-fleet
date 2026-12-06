@@ -45,7 +45,7 @@ const BLOCKED = { ...APPROVAL, may: ['view', 'log'] }
 /** Built from a local wall clock, so the expectations hold in whatever zone the run is in. */
 const FRIDAY_ONE_TWENTY = new Date(2026, 9, 2, 13, 20)
 
-/** @type {import('../services/api.js').Booking} */
+/** @type {import('../services/api.types.js').Booking} */
 const MINE = /** @type {any} */ ({
 	uuid: 'b-1',
 	updated_at: 1790000000,
@@ -65,7 +65,7 @@ const MINE = /** @type {any} */ ({
 /**
  * Anna's, Friday 10:00–12:00 in Berlin, as a 409 names it.
  *
- * @type {import('../services/api.js').BookingHeld}
+ * @type {import('../services/api.types.js').BookingHeld}
  */
 const ANNAS = { uuid: 'b-2', user_id: 'anna', user_name: 'Anna', starts_at: Date.UTC(2026, 9, 2, 8) / 1000, starts_at_off: 120, ends_at: Date.UTC(2026, 9, 2, 10) / 1000, ends_at_off: 120, state: 'booked', approval: null }
 
@@ -133,13 +133,13 @@ describe('taking the car', () => {
 	/** The counter stated is a value in the counter unit, which ends a unit change's undo (store.measured()). */
 	it('ends the undo of a unit change with the counter it states', async () => {
 		vi.mocked(checkOut).mockResolvedValue({ ...MINE, state: /** @type {const} */ ('out') })
-		useVehiclesStore().reunited = { vehicle: 'v-1' }
+		useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1' }
 		const wrapper = sheet()
 
 		await button(wrapper, 'Take the car').vm.$emit('click')
 		await flushPromises()
 
-		expect(useVehiclesStore().reunited).toBeNull()
+		expect(useVehiclesStore().offer).toBeNull()
 	})
 
 	/** The owner or a manager taking someone else's booking is not the one who drives. */

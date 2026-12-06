@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
+use OCA\NextFleet\Service\Support\Field;
 
 /**
  * One source row, read by the name of the value a column holds rather than by position. A cell
@@ -57,7 +57,8 @@ final class Cells {
 	}
 
 	/**
-	 * Which header became which field and which became nothing, as IImporter::columns() answers.
+	 * Which header became which field and which became nothing. A header it cannot place is named,
+	 * never guessed into a field.
 	 *
 	 * @param list<string> $header
 	 * @param array<string, int> $positions from positions()
@@ -173,7 +174,7 @@ final class Cells {
 	 * @param string $unit the one the file counts in
 	 */
 	public function count(string $value, string $dimension, string $unit): ?int {
-		return $this->blaming($value, fn (string $cell): ?int => $this->counted($value, $cell, $dimension, $unit));
+		return $this->blaming($value, fn (string $cell): ?int => $this->storedCount($value, $cell, $dimension, $unit));
 	}
 
 	/**
@@ -186,7 +187,7 @@ final class Cells {
 			[$number, $mark] = Values::money($cell);
 			$this->vehicleCurrency($mark);
 
-			return $this->counted($value, $number, 'money', 'major');
+			return $this->storedCount($value, $number, 'money', 'major');
 		});
 		if ($cents !== null && !$this->coded()) {
 			throw new UnreadableCellException('currency');
@@ -237,7 +238,7 @@ final class Cells {
 		return $this->currency === null || Field::isCurrency($this->currency);
 	}
 
-	private function counted(string $value, string $cell, string $dimension, string $unit): ?int {
+	private function storedCount(string $value, string $cell, string $dimension, string $unit): ?int {
 		$decimal = Values::decimal($cell, $this->marks[$value] ?? null);
 		if ($decimal === null) {
 			return null;

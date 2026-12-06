@@ -14,13 +14,15 @@ import { computed, ref } from 'vue'
 import { ConflictError, previewUnits, RefusedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
-import { counterUnitWord, formatCount, formatCounter, formatDate, formatDecimal, formatEnergyAmount, gasUnitWord, unitNoun, volumeUnitWord } from '../utils/format.js'
+import { formatDate } from '../utils/dates.js'
+import { formatCount, formatDecimal } from '../utils/numbers.js'
+import { counterUnitName, formatCounter, formatEnergyAmount, gasUnitName, unitInSentence, volumeUnitName } from '../utils/unitWords.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { hasFactor, unitsOf, unitsUsed } from '../utils/units.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/** Opened from the hint, which proposes the owner's defaults. */
 	fromHint: { type: Boolean, default: false },
@@ -32,7 +34,7 @@ const store = useVehiclesStore()
 const preferences = usePreferencesStore()
 
 /** @type {Record<string, (unit: string) => string>} */
-const WORDS = { odo_unit: counterUnitWord, volume_unit: volumeUnitWord, gas_unit: gasUnitWord }
+const WORDS = { odo_unit: counterUnitName, volume_unit: volumeUnitName, gas_unit: gasUnitName }
 
 /** @type {Record<string, () => string>} */
 const LABELS = {
@@ -78,7 +80,7 @@ const changing = computed(() => used
 const answered = computed(() => changing.value.length > 0
 	&& changing.value.every(({ column, converts }) => answers.value[column] === 'relabel' || (converts && answers.value[column] === 'convert')))
 
-/** @return {import('../services/api.js').UnitsAsked} what the preview and the change are asked */
+/** @return {import('../services/api.types.js').UnitsAsked} what the preview and the change are asked */
 function asked() {
 	return {
 		...Object.fromEntries(changing.value.map(({ column, to }) => [column, to])),
@@ -108,7 +110,7 @@ function pick(column, option) {
 }
 
 const step = ref(/** @type {'question'|'preview'} */ ('question'))
-/** @type {import('vue').Ref<import('../services/api.js').UnitPreview|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').UnitPreview|null>} */
 const preview = ref(null)
 const busy = ref(false)
 const failure = ref('')
@@ -154,7 +156,7 @@ async function run() {
 	busy.value = true
 	failure.value = ''
 	try {
-		await store.reunit(props.vehicle.uuid, asked())
+		await store.changeUnits(props.vehicle.uuid, asked())
 		emit('changed')
 	} catch (error) {
 		failure.value = refusal(error)
@@ -253,7 +255,7 @@ const rows = computed(() => {
 							:name="`units-${column}`"
 							:disabled="busy"
 							@update:model-value="answers[column] = $event">
-							{{ t('nextfleet', 'The numbers are already {unit}', { unit: unitNoun(one.to) }) }}
+							{{ t('nextfleet', 'The numbers are already {unit}', { unit: unitInSentence(one.to) }) }}
 						</NcCheckboxRadioSwitch>
 						<NcCheckboxRadioSwitch :model-value="answers[column] ?? ''"
 							type="radio"
@@ -261,7 +263,7 @@ const rows = computed(() => {
 							:name="`units-${column}`"
 							:disabled="busy || !one.converts"
 							@update:model-value="answers[column] = $event">
-							{{ t('nextfleet', 'The numbers are {unit}: convert them', { unit: unitNoun(from) }) }}
+							{{ t('nextfleet', 'The numbers are {unit}: convert them', { unit: unitInSentence(from) }) }}
 						</NcCheckboxRadioSwitch>
 						<!-- The cubic metre is the one unit with no factor (src/utils/units.js). Logbook Mode
 						     says why once, above the rows. -->
@@ -288,8 +290,8 @@ const rows = computed(() => {
 					<ul class="units__list">
 						<li v-for="(unit, column) in preview.units" :key="column">
 							{{ unit.convert
-								? t('nextfleet', '{from} → {to}: converted', { from: WORDS[column](unit.from), to: unitNoun(unit.to) })
-								: t('nextfleet', '{from} → {to}: the numbers stay', { from: WORDS[column](unit.from), to: unitNoun(unit.to) }) }}
+								? t('nextfleet', '{from} → {to}: converted', { from: WORDS[column](unit.from), to: unitInSentence(unit.to) })
+								: t('nextfleet', '{from} → {to}: the numbers stay', { from: WORDS[column](unit.from), to: unitInSentence(unit.to) }) }}
 						</li>
 					</ul>
 					<dl class="units__table">

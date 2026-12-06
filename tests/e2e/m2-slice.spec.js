@@ -33,13 +33,14 @@ test('a trip is entered as a counter or as a distance, and the vehicle follows e
 
 	// The sheet opens on the trip, and neither counter is filled in for the driver: the one it set
 	// off on is a claim about what the dashboard read, not a copy of the vehicle's own counter
-	// (docs/ui.md).
+	// (docs/ui.md#the-entry-sheet-in-detail).
 	await page.getByRole('button', { name: 'New entry' }).click()
 	const entry = page.getByRole('dialog', { name: 'New entry' })
 	await expect(entry.getByRole('textbox', { name: 'Odometer at departure' })).toHaveValue('')
 	await entry.getByRole('textbox', { name: 'Odometer at departure' }).fill(String(starting))
 	await entry.getByRole('textbox', { name: 'Odometer at arrival' }).fill(ended)
-	// A combobox, not a textbox: each offers this vehicle's earlier words (docs/ui.md).
+	// A combobox, not a textbox: each offers this vehicle's earlier words
+	// (docs/ui.md#the-entry-sheet-in-detail).
 	await entry.getByRole('combobox', { name: 'Purpose' }).fill('Kundentermin')
 	await entry.getByRole('combobox', { name: 'Destination' }).fill('Augsburg')
 	await categorise(page, entry)
@@ -67,8 +68,8 @@ test('a trip is entered as a counter or as a distance, and the vehicle follows e
 
 /**
  * One timeline of everything that happened to the vehicle, which is the question people actually
- * ask (docs/ui.md). Trips and counter readings are two tables and one list, merged by the server
- * (docs/architecture.md#the-timeline).
+ * ask (docs/ui.md#one-timeline-not-a-tab-per-table). Trips and counter readings are two tables and
+ * one list, merged by the server (docs/architecture.md#the-timeline).
  */
 test('the timeline lists both kinds of entry, and the chips narrow it to one', async ({ page }) => {
 	const plate = `${plates}${Date.now()}`
@@ -122,7 +123,7 @@ test('a trip refused leaves the sheet open with every value in it', async ({ pag
 	await entry.getByRole('combobox', { name: 'Purpose' }).fill('Kundentermin')
 	await categorise(page, entry)
 	// Neither a counter nor a distance: the journey leaves the counter with nothing to say, so the
-	// sheet asks before it sends (docs/ui.md).
+	// sheet asks before it sends (docs/ui.md#the-entry-sheet-in-detail).
 	await entry.getByRole('button', { name: 'Save' }).click()
 
 	await expect(entry).toBeVisible()
@@ -237,9 +238,9 @@ test('Logbook mode is switched on with one gesture and off with an answer', asyn
 })
 
 /**
- * The month is a sticky header (docs/ui.md), which is a statement about where an element is while
- * the list moves under it - so it is measured rather than looked at. One major: the answer is CSS
- * and there is one copy of it.
+ * The month is a sticky header (docs/ui.md#one-timeline-not-a-tab-per-table), which is a statement
+ * about where an element is while the list moves under it - so it is measured rather than looked
+ * at. One major: the answer is CSS and there is one copy of it.
  */
 test.describe('the month above the rows', { tag: '@nc35' }, () => {
 	// Short, so the list is longer than the window it is read through without writing enough rows
@@ -352,7 +353,7 @@ test('the logbook opens from Reports for a vehicle and a year', async ({ page })
 	expect(served.headers()['content-type']).toContain('text/html')
 })
 
-/** The overview is one click away from every screen, with no reload (docs/ui.md). */
+/** The overview is one click away from every screen, with no reload. */
 test('the navigation leads back to the overview', async ({ page }) => {
 	const plate = `${plates}back-${Date.now()}`
 	await add(page, plate, starting)
@@ -374,8 +375,9 @@ test('the navigation leads back to the overview', async ({ page }) => {
 })
 
 /**
- * The timeline is rows rather than cards to survive dark mode and 320 px (docs/ui.md). One major:
- * the answer is CSS and there is one copy of it.
+ * The timeline is rows rather than cards to survive dark mode and 320 px
+ * (docs/ui.md#details-that-decide-whether-it-feels-easy). One major: the answer is CSS and there is
+ * one copy of it.
  */
 test.describe('at 320 x 640, in the dark', { tag: '@nc35' }, () => {
 	test.use({ viewport: { width: 320, height: 640 }, colorScheme: 'dark' })

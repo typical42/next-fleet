@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\StatisticsService;
+use OCA\NextFleet\Service\Figures\StatisticsService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\DataResponse;

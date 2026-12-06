@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller\Ocs;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\Ocs\SyncController;
-use OCA\NextFleet\Service\SyncService;
+use OCA\NextFleet\Service\Account\SyncService;
 use OCP\AppFramework\Http;
 use OCP\IRequest;
 use OCP\IUser;

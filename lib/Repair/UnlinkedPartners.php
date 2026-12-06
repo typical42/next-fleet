@@ -12,8 +12,8 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\PartnerLinks;
-use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Pool\PartnerLinks;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\TTransactional;
 use OCP\IAppConfig;
@@ -69,7 +69,6 @@ class UnlinkedPartners implements IRepairStep {
 
 	/**
 	 * @return int the trips it linked
-	 * @throws \OCP\DB\Exception
 	 */
 	private function link(int $vehicleId): int {
 		$this->vehicles->hold($vehicleId);

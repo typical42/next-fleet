@@ -8,8 +8,8 @@ declare(strict_types=1);
 
 /*
  * Moves one vehicle's `created_at` back to the instant given in seconds, so its page takes it for a
- * vehicle made before vehicles named their units and asks its owner about them (docs/ui.md,
- * "Changing units"):
+ * vehicle made before vehicles named their units and asks its owner about them
+ * (docs/ui.md#changing-units):
  *
  *   php custom_apps/nextfleet/tests/e2e/age.php <vehicle uuid> 1767225600
  *

@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConflictError, RefusedError, createVehicle, deleteVehicle, getPreferences, getVehicle, listCostCentres, listReminders, recordReading, reminderTemplates, savePreferences, updateEntry, updateVehicle } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
-import { formatDay } from '../utils/format.js'
+import { formatDay } from '../utils/dates.js'
 import { REGISTRATION_HELP } from '../utils/registration.js'
 import BookingRecipients from './BookingRecipients.vue'
 import InspectionSticker from './InspectionSticker.vue'
@@ -142,7 +142,7 @@ function toggle(wrapper, label) {
 
 /**
  * The sheet's own button, whatever it says at the moment: the last of the two the dialog's actions
- * hold, because a failed save renames it (docs/ui.md).
+ * hold, because a failed save renames it (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @param {import('@vue/test-utils').VueWrapper} wrapper - the mounted sheet
  * @return {any} the button that writes
@@ -209,7 +209,7 @@ function labels(part) {
 		.filter(Boolean)
 }
 
-/** @return {import('../services/api.js').Settings} the settings of an owner whose locale is en_US */
+/** @return {import('../services/api.types.js').Settings} the settings of an owner whose locale is en_US */
 function american() {
 	return {
 		preferences: { jurisdiction: 'generic', odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'kg', consumption_unit: 'mpg_us', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
@@ -411,7 +411,10 @@ describe('the vehicle sheet, editing', () => {
 		await flushPromises()
 	})
 
-	/** Everything prefilled, including what the create sheet never asked (docs/ui.md). */
+	/**
+	 * Everything prefilled, including what the create sheet never asked
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
+	 */
 	it('shows the vehicle it was given', async () => {
 		const wrapper = await sheet(VEHICLE)
 
@@ -1630,7 +1633,7 @@ describe('the vehicle sheet, editing', () => {
 
 		expect(deleteVehicle).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-1', updated_at: 1700000000 }))
 		expect(store.list).toEqual([])
-		expect(store.deleted?.updated_at).toBe(1700000800)
+		expect(store.offer).toMatchObject({ kind: 'vehicle', deleted: { updated_at: 1700000800 } })
 		expect(wrapper.emitted('saved')).toBeUndefined()
 	})
 
@@ -1663,13 +1666,13 @@ describe('the vehicle sheet, editing', () => {
 			'This vehicle was changed somewhere else while you had it open. Deleting again removes it as it now stands.',
 		)
 		expect(wrapper.findComponent(NcNoteCard).props('type')).toBe('warning')
-		expect(useVehiclesStore().deleted).toBeNull()
+		expect(useVehiclesStore().offer).toBeNull()
 
 		await button(wrapper, 'Delete vehicle').vm.$emit('click')
 		await flushPromises()
 
 		expect(deleteVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700009999 }))
-		expect(useVehiclesStore().deleted?.uuid).toBe('v-1')
+		expect(useVehiclesStore().offer).toMatchObject({ kind: 'vehicle', deleted: { uuid: 'v-1' } })
 	})
 })
 

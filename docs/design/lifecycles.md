@@ -42,6 +42,7 @@ stateDiagram-v2
     done --> open : takeBack of the close that did it, it does not recur
 ```
 
+The close steps are `ReminderCloses`'s.
 `closeBy` is a maintenance record that names the reminder.
 `restoreBy` is the undo of its delete: it starts the occurrence after the one the record closed, at the due that close set (`ReminderEngine::reclose`).
 It counts the due from the record's own day and counter for a record from before, and on an axis the reminder now recurs by where a one-off close set none (`ReminderEngine::recurred`).

@@ -9,12 +9,12 @@ import { computed, ref } from 'vue'
 
 import { usePreferencesStore } from '../store/preferences.js'
 import { may } from '../utils/access.js'
-import { unitNoun } from '../utils/format.js'
+import { unitInSentence } from '../utils/unitWords.js'
 import { t } from '../utils/l10n.js'
 import { unitsInQuestion } from '../utils/units.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -28,7 +28,7 @@ const failure = ref('')
 /**
  * The units worth asking about. A vehicle created before vehicles named their units took
  * kilometres and litres whatever its owner measured in, so only such a vehicle is asked about
- * (docs/ui.md, "Changing units"). Empty until the preferences arrive: an unread dismissal is not
+ * (docs/ui.md#changing-units). Empty until the preferences arrive: an unread dismissal is not
  * an absent one.
  */
 const asked = computed(() => {
@@ -42,7 +42,7 @@ const asked = computed(() => {
 })
 
 const words = computed(() => asked.value
-	.map((one) => t('nextfleet', '{from} instead of {to}', { from: unitNoun(one.from), to: unitNoun(one.to) }))
+	.map((one) => t('nextfleet', '{from} instead of {to}', { from: unitInSentence(one.from), to: unitInSentence(one.to) }))
 	.join(', '))
 
 /** "Keep" answers the question for good, on every machine. */

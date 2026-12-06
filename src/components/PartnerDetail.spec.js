@@ -38,7 +38,7 @@ const BY_COUNTER = { uuid: 't-1', started_at: 1772438400, started_at_off: 60, en
 /** 2026-05-04, 3 hours by distance on the tractor. */
 const BY_DISTANCE = { uuid: 't-2', started_at: 1777888800, started_at_off: 120, ended_at: 1777899600, ended_at_off: 120, start_odo: null, end_odo: null, distance: 3, from_label: null, to_label: 'Field 4', purpose: null, partner: 'Müller GmbH', partner_uuid: 'p-1', category: 'business', reconciled: false }
 
-/** @type {import('../services/api.js').PartnerTrips} */
+/** @type {import('../services/api.types.js').PartnerTrips} */
 const TRIPS = {
 	partner: MUELLER,
 	trips: [{ vehicle_uuid: 'v-1', distance: 120, per: 'km', trip: BY_COUNTER }, { vehicle_uuid: 'v-2', distance: 3, per: 'h', trip: BY_DISTANCE }],

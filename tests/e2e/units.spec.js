@@ -17,7 +17,7 @@ import { createdAt } from './server.js'
  */
 
 /**
- * How each unit reads on an English screen (src/utils/format.js), as patterns that find it in a
+ * How each unit reads on an English screen (src/utils/unitWords.js), as patterns that find it in a
  * screen's text. A unit a vehicle does not have must not be found on its screens.
  *
  * @type {Record<string, RegExp[]>}

@@ -13,6 +13,7 @@ It uses the public `OCP` API only, as the app store asks.
   Controller → Service → QBMapper → Entity.
   Controllers are thin.
   Every rule lives in a service.
+  `lib/Service` has one sub-namespace per area ([services by area](design/components.md#services-by-area)).
 - **Frontend.**
   Vue 3, Vite, Pinia and `@nextcloud/vue`.
   One bundle runs on Nextcloud 31 to 35.
@@ -251,7 +252,7 @@ That erases nothing: an LDAP backend briefly out of reach says "no such user" fo
 
 **Both finish, whatever fails.**
 Nothing asks again once the event has passed.
-So each job is marked pending in the app config before it starts (`Service\Pending`) and unmarked when done.
+So each job is marked pending in the app config before it starts (`Service\Account\Pending`) and unmarked when done.
 The hourly `PendingJob` runs a marked one again, and `occ nextfleet:pending --finish` runs it now.
 A second run changes only what the first left.
 
@@ -430,6 +431,9 @@ Two browser tabs are the case today, and sync stands on the same rule.
 - **A create may arrive twice** ([retried creates](api.md#retried-creates)).
   `Once` looks up the `client_uuid` before validation and again under the vehicle's hold.
   The unique `uuid` index catches twins that the hold does not order.
+- **A write under a hold is retried on a deadlock** (`atomicRetry`).
+  A deadlock the hold does not order would otherwise be a 500 that loses the write.
+  The replay runs the whole step again and builds fresh rows.
 - **A new name in an owner's list waits for the owner's hold** (`VehicleMapper::holdOwner()`, their first vehicle's row).
   Two drivers who type one new partner at once on two vehicles then make one record: the second looks again under the hold and finds the first's.
   No unique index does this, because a MariaDB server set to a case-blind collation would merge names that differ in case.
@@ -799,7 +803,7 @@ It drops the link only in these cases:
 - The delete changed nothing, and the app did not yet store `took_back` when it was made.
 - The reminder is gone for good.
 
-Later deletes on a live reminder do not count, as the undo undoes them newest first and deletes them again oldest first (`ReminderService::replay()`); under a deleted reminder they do, and so does one made before `took_back` was stored.
+Later deletes on a live reminder do not count, as the undo undoes them newest first and deletes them again oldest first (`ReminderCloses::replay()`); under a deleted reminder they do, and so does one made before `took_back` was stored.
 If one of them, or the record itself, would drop its link, the record is restored alone.
 
 **Who is told.**
@@ -882,7 +886,7 @@ The strongest row wins, and no row narrows another.
   A list asks `reachable`, one query instead of one per row.
 - Without `costs`, a reader still sees the amounts they entered (`VehicleAccess::mayCost`).
   `CostsShown` takes the rest off each door: others' fill-up and record amounts null, others' expenses dropped, every sum null ([API](api.md#costs)).
-- An Entry route asks `log`, then `VehicleService::change`: `edit` or `delete`, or `log` alone for the caller's own Entry.
+- An Entry route asks `log`, then `VehicleGate::change`: `edit` or `delete`, or `log` alone for the caller's own Entry.
   A booking does the same with the booker in the author's place (`VehicleAccess::mayBooking`).
   A document takes the rule of the row it hangs on.
 - The vehicle JSON carries `may`, and each timeline row its own `edit` and `delete`.

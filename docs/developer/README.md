@@ -71,7 +71,7 @@ Mailpit shows the sent mail at <http://localhost:8025>.
 | Folder | Holds |
 |---|---|
 | `lib/Controller/` | The routes of the web UI and the OCS API. Thin: they call a service. |
-| `lib/Service/` | The rules. Every write goes through a service. |
+| `lib/Service/` | The rules. Every write goes through a service. One folder per area ([services by area](../design/components.md#services-by-area)). |
 | `lib/Db/` | Entities and mappers, one per table. |
 | `lib/Migration/` | Database migrations. Never change one after a release. |
 | `lib/Jurisdiction/` | Country rules: logbook, inspection, rates, reports. |
@@ -102,18 +102,25 @@ Report a security problem privately, as [SECURITY.md](../../SECURITY.md) says.
 
 ## The reading path
 
-Read these in order.
-Each one ends with a link to the next.
+Read these in order: the map first, then the rules.
+From Architecture on, each one ends with a link to the next.
 
-1. [Architecture](../architecture.md): layers, data model, the counter rules, the figures, reminders, access.
-2. [Interface and languages](../ui.md): the screens and the rules for English and German.
-3. [The OCS API](../api.md): what a client is built against.
-4. [Security](../security.md): the threat model and its rules.
-5. [Licensing and legal](../legal.md): the licence, trademarks and data protection.
-6. [Contributing](../contributing.md): how to add a country, an importer or a report.
-7. [Development](../development.md): testing, CI, the dev stack and the release.
-8. [Design diagrams](../design/README.md) and the [decision records](../adr/).
+1. [Components](../design/components.md): which part calls which, and one request through all of them.
+2. [Flows](../design/flows.md): the key requests and jobs, step by step.
+3. [Architecture](../architecture.md): layers, data model, the counter rules, the figures, reminders, access.
+4. [Interface and languages](../ui.md): the screens and the rules for English and German.
+5. [The OCS API](../api.md): what a client is built against.
+6. [Security](../security.md): the threat model and its rules.
+7. [Licensing and legal](../legal.md): the licence, trademarks and data protection.
+8. [Contributing](../contributing.md): how to add a country, an importer or a report.
+9. [Development](../development.md): testing, CI, the dev stack and the release.
+10. The other [design diagrams](../design/README.md) and the [decision records](../adr/).
+
+To follow one trip through the code:
+`src/components/EntrySheet.vue` → `src/store/index.js` → `src/services/api.js`,
+then `lib/Controller/TripController.php` → `lib/Service/Entries/TripService.php`,
+which writes the trip, and `lib/Service/Entries/OdometerService.php`, which writes its Reading.
 
 The [features](../features.md) page holds the prior art and the backlog.
 
-Next: [Architecture](../architecture.md)
+Next: [Components](../design/components.md)

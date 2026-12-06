@@ -89,7 +89,7 @@ class Energy extends BaseEntity implements \JsonSerializable, CostCentred {
 	}
 
 	/**
-	 * The three booleans are nullable in the database for the reason `flagged` is on a Reading,
+	 * The three booleans are nullable in the database, as Nextcloud refuses a NOT NULL boolean,
 	 * and false is what an untouched column means.
 	 */
 	public function getFullTank(): bool {

@@ -17,10 +17,10 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\BookingConflictException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IDBConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -475,7 +475,7 @@ class BookingTest extends TestCase {
 		$this->bookings->checkOut(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER);
 	}
 
-	/** `odo_below`, as BookingService::flags() reads it; a Reading after check-out flags nothing. */
+	/** `odo_below` is worked out on every read; a Reading after check-out flags nothing. */
 	public function testACounterThatRunsBackwardsIsFlaggedNotRefused(): void {
 		$uuid = $this->vehicle->getUuid();
 		$odometer = \OCP\Server::get(OdometerService::class);

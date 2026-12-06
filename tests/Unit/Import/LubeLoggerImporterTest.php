@@ -333,7 +333,8 @@ class LubeLoggerImporterTest extends TestCase {
 		$proposals = $this->importer->propose('fuel', $header, $rows, ['units' => ['distance' => 'km', 'volume' => 'l'], 'energy' => 'diesel', 'tz' => 'UTC']);
 
 		$this->assertFalse($proposals->all[0]->fields['full_tank']);
-		// The entry sheet's default too (docs/ui.md): most fill-ups are to the brim.
+		// The entry sheet's default too (docs/ui.md#the-entry-sheet-in-detail): most fill-ups are
+		// to the brim.
 		$this->assertTrue($proposals->all[1]->fields['full_tank']);
 		$this->assertFalse($proposals->all[1]->fields['missed_previous']);
 		$this->assertArrayNotHasKey('odo', $proposals->all[1]->fields);

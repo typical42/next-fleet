@@ -18,12 +18,13 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Repair\StrangerRecipients;
-use OCA\NextFleet\Service\Names;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\Sharable;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\Sharable;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
@@ -201,7 +202,7 @@ class RecipientTest extends TestCase {
 		$racing = new RecipientService(
 			\OCP\Server::get(ReminderRecipientMapper::class),
 			\OCP\Server::get(BookingRecipientMapper::class),
-			$this->vehicles,
+			\OCP\Server::get(VehicleGate::class),
 			\OCP\Server::get(VehicleMapper::class),
 			$users,
 			\OCP\Server::get(IGroupManager::class),

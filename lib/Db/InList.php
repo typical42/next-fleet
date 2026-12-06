@@ -32,7 +32,8 @@ final class InList {
 	}
 
 	/**
-	 * `$column NOT IN (…)`, bounded as in() is.
+	 * `$column NOT IN (…)`, for a list whose length the caller bounds: the databases cap a
+	 * statement's parameters at about 65 000.
 	 *
 	 * @param non-empty-list<int>|non-empty-list<string> $values
 	 * @param IQueryBuilder::PARAM_INT_ARRAY|IQueryBuilder::PARAM_STR_ARRAY $type

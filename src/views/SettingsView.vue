@@ -13,7 +13,9 @@ import { computed, onMounted, ref } from 'vue'
 
 import CostCentreList from '../components/CostCentreList.vue'
 import { getPreferences, readInbox, savePreferences } from '../services/api.js'
-import { consumptionUnitWord, counterUnitWord, gasUnitWord, jurisdictionWord, parseWhole, volumeUnitWord } from '../utils/format.js'
+import { parseWhole } from '../utils/numbers.js'
+import { consumptionUnitName, counterUnitName, gasUnitName, volumeUnitName } from '../utils/unitWords.js'
+import { jurisdictionWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
 import { placeDropdown } from '../utils/dropdown.js'
@@ -24,7 +26,10 @@ const offered = ref([])
 /** The stored key, which is not always one of the offered ones. */
 const chosen = ref('')
 const reclaimVat = ref(false)
-/** The owner's default for their vehicles' bookings, and whether it is for anything (docs/ui.md). */
+/**
+ * The owner's default for their vehicles' bookings, and whether it is for anything
+ * (docs/ui.md#the-edit-sheets-sections).
+ */
 const bookingApproval = ref(false)
 const ownsShared = ref(false)
 /** The owner's switch for cost centres and budgets on vehicles they share with nobody. */
@@ -44,12 +49,12 @@ const selected = computed(() => options.value.find((option) => option.id === cho
 /** The units a new vehicle takes, as the server holds them: chosen, or from the locale. */
 const units = ref({ odo_unit: '', volume_unit: '', gas_unit: '', consumption_unit: '' })
 
-// The counter of hours is no default: it comes with a machine (lib/Service/UnitDefaults.php).
+// The counter of hours is no default: it comes with a machine (lib/Service/Units/UnitDefaults.php).
 const unitFields = computed(() => [
-	{ field: 'odo_unit', label: t('nextfleet', 'Counter unit'), options: unitsOf(DISTANCE).map((id) => ({ id, label: counterUnitWord(id) })) },
-	{ field: 'volume_unit', label: t('nextfleet', 'Volume unit'), options: unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitWord(id) })) },
-	{ field: 'gas_unit', label: t('nextfleet', 'Gas unit'), options: unitsOf(GAS).map((id) => ({ id, label: gasUnitWord(id) })) },
-	{ field: 'consumption_unit', label: t('nextfleet', 'Consumption unit'), options: unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitWord(id) })) },
+	{ field: 'odo_unit', label: t('nextfleet', 'Counter unit'), options: unitsOf(DISTANCE).map((id) => ({ id, label: counterUnitName(id) })) },
+	{ field: 'volume_unit', label: t('nextfleet', 'Volume unit'), options: unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitName(id) })) },
+	{ field: 'gas_unit', label: t('nextfleet', 'Gas unit'), options: unitsOf(GAS).map((id) => ({ id, label: gasUnitName(id) })) },
+	{ field: 'consumption_unit', label: t('nextfleet', 'Consumption unit'), options: unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitName(id) })) },
 ])
 
 const grid = ref('')
@@ -104,7 +109,7 @@ const inboxWords = computed(() => {
 	return inboxPath.value ?? t('nextfleet', 'The folder is gone, or no longer yours alone')
 })
 
-/** @param {import('../services/api.js').Settings} settings - the server's answer */
+/** @param {import('../services/api.types.js').Settings} settings - the server's answer */
 function hold(settings) {
 	offered.value = settings.jurisdictions
 	chosen.value = settings.preferences.jurisdiction

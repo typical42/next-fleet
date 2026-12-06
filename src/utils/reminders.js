@@ -5,10 +5,12 @@
 
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
-import { formatCounter, formatDay, nameOf, parseDay } from './format.js'
+import { formatDay, parseDay } from './dates.js'
+import { formatCounter } from './unitWords.js'
+import { nameOf } from './words.js'
 import { t } from './l10n.js'
 
-/** @typedef {import('../services/api.js').Reminder} Reminder */
+/** @typedef {import('../services/api.types.js').Reminder} Reminder */
 
 /**
  * The open states, most urgent first.
@@ -79,13 +81,13 @@ export function openByUrgency(reminders) {
 }
 
 /**
- * The overview's order (docs/ui.md): a laid-up vehicle below the ones still driven, then by its most
- * urgent open reminder as `openByUrgency` ranks one, a vehicle with none after every state, then
- * by the name it is shown under, the plate. A copy; neither list is reordered.
+ * The overview's order (docs/ui.md#screens): a laid-up vehicle below the ones still driven, then by
+ * its most urgent open reminder as `openByUrgency` ranks one, a vehicle with none after every
+ * state, then by the name it is shown under, the plate. A copy; neither list is reordered.
  *
- * @param {import('../services/api.js').Vehicle[]} vehicles - as the overview lists them
+ * @param {import('../services/api.types.js').Vehicle[]} vehicles - as the overview lists them
  * @param {Array<Reminder & {vehicle: string}>} reminders - the fleet's, as the list answered
- * @return {Array<{vehicle: import('../services/api.js').Vehicle, next: Reminder|null}>} each
+ * @return {Array<{vehicle: import('../services/api.types.js').Vehicle, next: Reminder|null}>} each
  *   vehicle beside its most urgent open reminder
  */
 export function fleetByUrgency(vehicles, reminders) {
@@ -95,7 +97,7 @@ export function fleetByUrgency(vehicles, reminders) {
 	}))
 	/** @param {Reminder|null} next - a vehicle's most urgent reminder */
 	const rank = (next) => next === null ? URGENCY.length : URGENCY.indexOf(next.state)
-	/** @param {import('../services/api.js').Vehicle} vehicle - one listed */
+	/** @param {import('../services/api.types.js').Vehicle} vehicle - one listed */
 	const parked = (vehicle) => vehicle.lifecycle === 'laid_up' ? 1 : 0
 
 	return rows.sort((a, b) => parked(a.vehicle) - parked(b.vehicle)
@@ -158,7 +160,7 @@ export function inspectionOf(reminders) {
 }
 
 /**
- * The kind of work each template is (MAINTENANCE_TYPES, src/utils/format.js).
+ * The kind of work each template is (MAINTENANCE_TYPES, src/utils/words.js).
  *
  * @type {Record<string, string>}
  */

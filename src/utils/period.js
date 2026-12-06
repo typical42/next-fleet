@@ -7,7 +7,10 @@ import { t } from './l10n.js'
 
 /** @typedef {[number, number, number]} Day year, month from 0, day - as `new Date()` takes them */
 
-/** The periods the vehicle header offers, the default first (docs/ui.md). */
+/**
+ * The periods the vehicle header offers, the default first
+ * (docs/ui.md#one-timeline-not-a-tab-per-table).
+ */
 export const PERIODS = ['last-12', 'this-year', 'last-year', 'month']
 
 /**

@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Command;
 
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\OdometerService;
+use OCA\NextFleet\Service\Entries\OdometerService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;

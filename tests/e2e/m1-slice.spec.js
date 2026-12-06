@@ -60,11 +60,11 @@ test('a vehicle and a reading of its counter both reach the list', async ({ page
 	await page.getByRole('button', { name: 'New entry' }).click()
 	const entry = page.getByRole('dialog', { name: 'New entry' })
 	// The sheet opens on a trip, which is what a logbook is for; the counter on its own is the
-	// escape hatch beside it (docs/ui.md).
+	// escape hatch beside it (docs/ui.md#the-entry-sheet-in-detail).
 	await choice(entry, 'Odometer').click()
 
 	// A counter is whole, so `7,2` is a question for the driver rather than a number to round
-	// (docs/ui.md). The sheet stays open with the value it was given.
+	// (docs/ui.md#the-entry-sheet-in-detail). The sheet stays open with the value it was given.
 	await entry.getByRole('textbox', { name: 'Counter reading' }).fill('7,2')
 	await entry.getByRole('button', { name: 'Save' }).click()
 	await expect(entry.getByText('That is not a counter reading.')).toBeVisible()
@@ -147,7 +147,8 @@ test('a vehicle is edited from its own screen, and disposing of it takes it off 
 	await sheet.getByRole('textbox', { name: 'VIN' }).fill('W0L000051T2123456')
 	await sheet.getByLabel('First registration').fill('2019-03-07')
 
-	// The country belongs to the vehicle, not to whoever edits it (docs/ui.md).
+	// The country belongs to the vehicle, not to whoever edits it
+	// (docs/ui.md#details-that-decide-whether-it-feels-easy).
 	await sheet.getByRole('combobox', { name: 'Country' }).click()
 	await option(page, 'Generic').click()
 
@@ -238,7 +239,8 @@ test('a deleted vehicle comes back from the undo toast', async ({ page }) => {
 	await page.goto(appPage)
 	await open(page, plate)
 
-	// Nothing asks "are you sure?": the way back is the toast (docs/ui.md).
+	// Nothing asks "are you sure?": the way back is the toast
+	// (docs/ui.md#the-entry-sheet-in-detail).
 	await page.getByRole('button', { name: 'Edit vehicle' }).click()
 	await page.getByRole('dialog', { name: 'Edit vehicle' })
 		.getByRole('button', { name: 'Delete vehicle' }).click()
@@ -301,7 +303,8 @@ test('an unfinished vehicle is asked about until the hint is answered', async ({
 	await page.goto(appPage)
 
 	// Creating a vehicle asks for four fields, so the ones the sheet never asked for are what the
-	// overview asks about, by the labels the edit sheet answers them under (docs/ui.md).
+	// overview asks about, by the labels the edit sheet answers them under
+	// (docs/ui.md#details-that-decide-whether-it-feels-easy).
 	await expect(hint(page, asked)).toContainText('Still missing: VIN, First registration')
 
 	// Every row says "Dismiss", so the one that answers this vehicle is named by its own label.
@@ -314,8 +317,9 @@ test('an unfinished vehicle is asked about until the hint is answered', async ({
 	await expect(hint(page, other)).toBeVisible()
 	await expect(hint(page, asked)).toHaveCount(0)
 
-	// A dismissal is kept for the user and not for the browser (docs/ui.md), so a session that has
-	// never seen this fleet is the proof it did not go into this page's own storage.
+	// A dismissal is kept for the user and not for the browser
+	// (docs/ui.md#details-that-decide-whether-it-feels-easy), so a session that has never seen this
+	// fleet is the proof it did not go into this page's own storage.
 	const elsewhere = await browser.newContext({ baseURL: new URL(page.url()).origin })
 	const second = await elsewhere.newPage()
 	await login(second)

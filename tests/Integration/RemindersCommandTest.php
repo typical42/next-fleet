@@ -16,12 +16,12 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
@@ -228,7 +228,7 @@ class RemindersCommandTest extends TestCase {
 			\OCP\Server::get(IFactory::class),
 			\OCP\Server::get(IUserManager::class),
 			// BudgetWarningTest's; a real one here would check the whole instance's budgets.
-			$this->createMock(\OCA\NextFleet\Service\BudgetWarnings::class),
+			$this->createMock(\OCA\NextFleet\Service\Reminders\BudgetWarnings::class),
 		));
 	}
 

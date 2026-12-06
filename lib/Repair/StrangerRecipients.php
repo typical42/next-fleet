@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Repair;
 
 use OCA\NextFleet\AppInfo\Application;
-use OCA\NextFleet\Service\RecipientService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\IAppConfig;
 use OCP\Migration\IOutput;
 use OCP\Migration\IRepairStep;

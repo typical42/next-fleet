@@ -106,8 +106,8 @@ class Trip extends BaseEntity implements \JsonSerializable, CostCentred {
 	}
 
 	/**
-	 * True only of a Reconciliation Trip - one created to close a Gap. Nullable in the database
-	 * for the reason `flagged` is on a Reading, and false is what an untouched column means.
+	 * True only of a Reconciliation Trip - one created to close a Gap. Nullable in the database,
+	 * as Nextcloud refuses a NOT NULL boolean, and false is what an untouched column means.
 	 */
 	public function getReconciled(): bool {
 		return (bool)$this->reconciled;

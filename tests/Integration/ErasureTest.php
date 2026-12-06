@@ -28,24 +28,24 @@ use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Repair\ErasedPseudonyms;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\LookalikeNotices;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\Pending;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\SyncEpoch;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
+use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
@@ -370,7 +370,7 @@ class ErasureTest extends TestCase {
 		$this->assertSame([self::OWNER], array_column($this->recipients->list(self::OWNER, $vehicle->getUuid()), 'user_id'));
 	}
 
-	/** And the booking list: a row renamed to a pseudonym would wait for nobody. */
+	/** A row on the booking list renamed to a pseudonym would wait for nobody. */
 	public function testADeletedAccountLeavesTheBookingList(): void {
 		$vehicle = $this->vehicle(self::OWNER, 'B-XY 123');
 		$this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::DRIVER, 'user');

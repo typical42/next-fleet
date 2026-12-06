@@ -15,13 +15,13 @@ use OCA\NextFleet\Db\BudgetMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\MileageClaimExport;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -120,7 +120,7 @@ class SeedAccessTest extends TestCase {
 		$this->assertFalse($this->passatOf(self::OWNER)->needsApproval());
 	}
 
-	/** And the owner booked it for the second account, who has not pressed Seen yet. */
+	/** The owner booked the Volvo for the second account, who has not pressed Seen yet. */
 	public function testTheOwnerBookedTheVolvoForTheSecondAccount(): void {
 		$bookings = \OCP\Server::get(BookingService::class)->list(self::OWNER, $this->volvoOf(self::OWNER)->getUuid(), []);
 		$made = array_values(array_filter($bookings, static fn (array $one): bool => $one['user_id'] === self::SECOND));
@@ -219,7 +219,10 @@ class SeedAccessTest extends TestCase {
 		$this->assertSame(80, BudgetWarnings::share($budgets[0]->getAmount(), $warnings->spent($passat, $budgets[0])));
 	}
 
-	/** And one booking of theirs, tomorrow 09:00 to 12:00 by Berlin's clock, which the owner sees. */
+	/**
+	 * The account has one booking of its own, tomorrow 09:00 to 12:00 by Berlin's clock, which the
+	 * owner sees.
+	 */
 	public function testTheAccountHasBookedThePassatTomorrowMorning(): void {
 		$bookings = \OCP\Server::get(BookingService::class)
 			->list(self::OWNER, $this->passatOf(self::OWNER)->getUuid(), []);

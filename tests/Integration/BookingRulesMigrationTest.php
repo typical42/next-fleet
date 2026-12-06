@@ -14,7 +14,7 @@ use OCA\NextFleet\Db\BookingRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Migration\Version000011Date20261104000000;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\ISchemaWrapper;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -116,7 +116,8 @@ class BookingRulesMigrationTest extends TestCase {
 	}
 
 	/**
-	 * The wrapper MigrationService hands a step, for the reason SchemaTest::serverWrapper() gives.
+	 * The wrapper MigrationService itself hands a step. OCP has none to build, and a fixture
+	 * cannot stand in: the interface's signatures and the table type it returns differ by major.
 	 *
 	 * @psalm-suppress UndefinedClass, InvalidReturnType, InvalidReturnStatement
 	 */

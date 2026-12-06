@@ -9,8 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\RefusedException;
-use OCA\NextFleet\Service\Units;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * The answers every importer reads (IImporter::propose()), each checked before any row: a wrong

@@ -17,6 +17,6 @@ A category pre-fills the type where the match is plain (M1 is a car), and the pe
 When the two disagree, the type wins.
 
 Only EU codes (Reg. (EU) 2018/858, 168/2013 and 167/2013), no national lists, no free text.
-The server checks the codes (`lib/Service/Registration.php`).
+The server checks the codes (`lib/Service/Entries/Registration.php`).
 The frontend holds their words (`src/utils/registration.js`).
 A new class for the rules, such as a bus, is a change to `VEHICLE_TYPES` and the jurisdictions, not to the codes.

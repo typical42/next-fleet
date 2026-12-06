@@ -42,7 +42,7 @@ class Budget extends BaseEntity implements \JsonSerializable {
 		$this->addType('warned', Types::SMALLINT);
 	}
 
-	/** Nullable in the database for the reason `flagged` is on a Reading; false is gross. */
+	/** Nullable in the database, as Nextcloud refuses a NOT NULL boolean; false is gross. */
 	public function getNet(): bool {
 		return (bool)$this->net;
 	}

@@ -176,7 +176,7 @@ describe('the unit sheet', () => {
 		await flushPromises()
 
 		expect(changeUnits).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-1', updated_at: 1700000000 }), { odo_unit: 'mi', convert: ['odo_unit'] })
-		expect(useVehiclesStore().reunited).toEqual({ vehicle: 'v-1' })
+		expect(useVehiclesStore().offer).toEqual({ kind: 'units', vehicle: 'v-1' })
 		expect(wrapper.emitted('changed')).toHaveLength(1)
 	})
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { formatCount } from './format.js'
+import { formatCount } from './numbers.js'
 import { t } from './l10n.js'
 
 /**

@@ -25,7 +25,6 @@ class BudgetMapper extends BaseMapper {
 	 * One vehicle's live budgets, by year.
 	 *
 	 * @return list<Budget>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOf(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -41,8 +40,6 @@ class BudgetMapper extends BaseMapper {
 
 	/**
 	 * Whether the vehicle has a live budget. A deleted one does not count: no undo brings it back.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hasMoney(int $vehicleId): bool {
 		return $this->findOf($vehicleId) !== [];
@@ -50,8 +47,6 @@ class BudgetMapper extends BaseMapper {
 
 	/**
 	 * The vehicle's live budget for the year, if it has one.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findYear(int $vehicleId, int $year): ?Budget {
 		foreach ($this->findOf($vehicleId) as $budget) {
@@ -68,7 +63,6 @@ class BudgetMapper extends BaseMapper {
 	 *
 	 * @param non-empty-list<int> $years
 	 * @return list<Budget>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findArmed(array $years, int $below): array {
 		$qb = $this->db->getQueryBuilder();
@@ -87,8 +81,6 @@ class BudgetMapper extends BaseMapper {
 	 * Stores the share the warning has told. The token stays: the share is no field of the
 	 * budget's answer, so a client holds nothing it changed, and an edit open meanwhile is not
 	 * refused as stale for it.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function warn(Budget $budget, int $warned): void {
 		$budget->setWarned($warned);

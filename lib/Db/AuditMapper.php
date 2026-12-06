@@ -52,8 +52,6 @@ class AuditMapper extends BaseMapper {
 	/**
 	 * A transfer's diff names the owners it moved the vehicle between, so the uid goes there
 	 * too. Rewriting a row of an append-only trail is what an erasure is; nothing else does it.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function pseudonymise(string $uid, string $pseudonym): int {
 		$changed = parent::pseudonymise($uid, $pseudonym);
@@ -75,21 +73,18 @@ class AuditMapper extends BaseMapper {
 	}
 
 	/**
-	 * A transfer that moved a vehicle to or from the account as well, for the reason
-	 * pseudonymise() gives. That reads every transfer row, which an admin writes rarely.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * A transfer that moved a vehicle to or from the account as well: its diff names the owners
+	 * it moved the vehicle between. That reads every transfer row, which an admin writes rarely.
 	 */
 	public function names(string $uid): bool {
 		return parent::names($uid) || $this->transfersNaming($uid) !== [];
 	}
 
 	/**
-	 * A transfer that moved a vehicle to or from the account as well, for the reason
-	 * pseudonymise() gives.
+	 * A transfer that moved a vehicle to or from the account as well: its diff names the owners
+	 * it moved the vehicle between.
 	 *
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findNaming(string $uid): array {
 		$rows = [...parent::findNaming($uid), ...$this->transfersNaming($uid)];
@@ -100,7 +95,6 @@ class AuditMapper extends BaseMapper {
 
 	/**
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function transfersNaming(string $uid): array {
 		$qb = $this->db->getQueryBuilder();
@@ -125,7 +119,6 @@ class AuditMapper extends BaseMapper {
 	 * table has it.
 	 *
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findForEntity(string $entity, int $entityId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -145,7 +138,6 @@ class AuditMapper extends BaseMapper {
 	 *
 	 * @param int $since only rows written at or after this instant
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findForVehicle(int $vehicleId, int $since = 0): array {
 		// One query per table, not one OR across joins: each has its index, the OR would scan.
@@ -178,10 +170,9 @@ class AuditMapper extends BaseMapper {
 	/**
 	 * Up to `$limit` rows one author wrote after the row `$id`, on anything but a vehicle, oldest
 	 * first. A unit change writes its vehicle's row first and each converted row's after it, in one
-	 * transaction, so its undo finds them in the first pages here (Service\UnitChange).
+	 * transaction, so its undo finds them in the first pages here (Service\Units\UnitChange).
 	 *
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAfter(int $id, string $createdBy, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
@@ -202,7 +193,6 @@ class AuditMapper extends BaseMapper {
 	 *
 	 * @param list<int> $entityIds
 	 * @return list<Audit>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findForEntities(string $entity, array $entityIds): array {
 		$rows = [];

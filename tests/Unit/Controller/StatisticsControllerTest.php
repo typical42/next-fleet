@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\StatisticsController;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\StatisticsService;
+use OCA\NextFleet\Service\Figures\StatisticsService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

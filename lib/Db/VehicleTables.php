@@ -46,7 +46,6 @@ class VehicleTables {
 	 * foreign keys to stop one.
 	 *
 	 * @return list<array{table: string, uuid: string, vehicle_id: int}>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function orphans(): array {
 		$orphans = [];

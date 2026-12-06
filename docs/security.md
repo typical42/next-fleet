@@ -129,7 +129,7 @@ Our signature goes on whatever we merge.
 
 - No raw SQL: QueryBuilder with bound parameters.
   No `exec`, no `eval`.
-- **Every input has a bound** (`lib/Service/Field.php`), refused with a 400 that names the field, never cut or clamped.
+- **Every input has a bound** (`lib/Service/Support/Field.php`), refused with a 400 that names the field, never cut or clamped.
   Free text 10 000 characters, money 10^12 cents, counters 10^9, years up to
   9999. Text that is not UTF-8 is refused: it would break every JSON answer that carries it.
         `BoundsTest` fails for a writable column without a bound.

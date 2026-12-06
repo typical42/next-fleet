@@ -14,7 +14,7 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\UserMigration\FleetMigrator;
 use OCP\IL10N;
 use OCP\IUser;

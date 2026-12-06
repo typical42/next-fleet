@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller\Ocs;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\Ocs\KpiController;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\KpiService;
+use OCA\NextFleet\Service\Figures\KpiService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\OCS\OCSForbiddenException;

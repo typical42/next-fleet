@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\BackgroundJob;
 
 use OCA\NextFleet\AppInfo\Application;
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\GrantService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
 use OCP\BackgroundJob\QueuedJob;

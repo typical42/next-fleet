@@ -30,7 +30,7 @@ const cadence = defineModel('cadence', { type: String, default: 'weekly' })
  * The list as the server last answered, or null while unread or refused. The vehicle sheet mounts
  * this only for `edit`; a refusal is a fault then, so it is said, and the cadence stays.
  *
- * @type {import('vue').Ref<import('../services/api.js').Recipient[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Recipient[]|null>}
  */
 const recipients = ref(null)
 const { found, search } = latestSearch(searchUsers)
@@ -40,7 +40,7 @@ const failure = ref('')
 const unread = ref('')
 
 /**
- * @param {import('../services/api.js').Recipient} one - an account
+ * @param {import('../services/api.types.js').Recipient} one - an account
  * @return {{ id: string, displayName: string, subname: string, user: string }} it as the picker
  *   shows it; the account is the subname, as the picker filters on what it shows and a display
  *   name need not contain what was typed

@@ -5,7 +5,7 @@
 
 /**
  * The only place on the screen that knows a conversion factor, the same table as
- * lib/Service/Units.php (docs/adr/0014-a-measured-value-keeps-its-unit.md). A stored value is
+ * lib/Service/Units/Units.php (docs/adr/0014-a-measured-value-keeps-its-unit.md). A stored value is
  * never converted; only a worked-out figure passes through here.
  */
 
@@ -78,14 +78,14 @@ export function convert(value, kind, from, to) {
 	return value * factor(kind, from) / factor(kind, to)
 }
 
-/** The vehicle columns a unit change changes, each with its kind (lib/Service/UnitChange.php). */
+/** The vehicle columns a unit change changes, each with its kind (lib/Service/Units/UnitChange.php). */
 export const UNIT_COLUMNS = { odo_unit: DISTANCE, volume_unit: VOLUME, gas_unit: GAS }
 
 /**
  * The units a unit change may change on a vehicle: the counter unless it counts hours, which have
  * no other unit of their kind, the volume if it takes a liquid, the gas unit if it takes CNG.
  *
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @return {{column: string, kind: string, from: string}[]} each with its kind and current unit
  */
 export function unitsUsed(vehicle) {
@@ -105,7 +105,7 @@ export function unitsUsed(vehicle) {
 /**
  * The units of unitsUsed() that differ from the owner's defaults.
  *
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @param {{odo_unit: string, volume_unit: string, gas_unit: string}|null} defaults - the owner's, null until read
  * @return {{column: string, kind: string, from: string, to: string}[]} the units to ask about
  */
@@ -126,7 +126,7 @@ export function unitsInQuestion(vehicle, defaults) {
  *
  * @param {Partial<Record<keyof UNIT_COLUMNS, string|null>>} vehicle - the vehicle as the sheet read it
  * @param {(keyof UNIT_COLUMNS)[]} columns - the unit columns the write's numbers count in
- * @return {{units?: import('../services/api.js').ShownUnits}} the field, or nothing when no number has a unit
+ * @return {{units?: import('../services/api.types.js').ShownUnits}} the field, or nothing when no number has a unit
  */
 export function shownUnits(vehicle, columns) {
 	const units = Object.fromEntries(columns

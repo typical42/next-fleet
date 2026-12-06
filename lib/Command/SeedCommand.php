@@ -11,20 +11,20 @@ namespace OCA\NextFleet\Command;
 use OCA\NextFleet\Db\Budget;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Notification\VehicleWords;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetService;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IUserManager;
 use Symfony\Component\Console\Command\Command;
@@ -145,7 +145,7 @@ class SeedCommand extends Command {
 			],
 			// One business trip for the mileage claim to value and one private trip it leaves out.
 			// The first sets off where the fill-up left the counter and the second where the first
-			// ended, so the logbook shows no Gap (lib/Service/Gaps.php).
+			// ended, so the logbook shows no Gap (lib/Service/Figures/Gaps.php).
 			'trips' => [
 				['days' => 12, 'minutes' => 75, 'start_odo' => 112050, 'end_odo' => 112140, 'category' => 'business', 'from_label' => 'Stuttgart, Büro', 'to_label' => 'Pforzheim, Müller Maschinenbau', 'purpose' => 'Kundentermin', 'partner' => 'Müller Maschinenbau GmbH'],
 				['days' => 8, 'minutes' => 30, 'start_odo' => 112140, 'end_odo' => 112165, 'category' => 'private', 'from_label' => 'Stuttgart, Büro', 'to_label' => 'Stuttgart, Wochenmarkt', 'purpose' => 'Einkauf'],
@@ -696,14 +696,14 @@ class SeedCommand extends Command {
 	private const HOME = 'Europe/Berlin';
 
 	/**
-	 * And every vehicle says so rather than taking the seeding account's own setting: the plates,
-	 * the VAT rates and the HU/AU the reminders name are one country's, and a profile with no
-	 * inspection scheme offers no `hu_au` to write.
+	 * The country every vehicle states, rather than taking the seeding account's own setting: the
+	 * plates, the VAT rates and the HU/AU the reminders name are one country's, and a profile with
+	 * no inspection scheme offers no `hu_au` to write.
 	 */
 	private const HOME_COUNTRY = 'de';
 
 	/**
-	 * Likewise the units its fill-ups are written in, which are not the seeding account's
+	 * The units the fill-ups are written in, which are not the seeding account's
 	 * defaults either (UnitDefaults). Each vehicle states its counter, and one that measures
 	 * otherwise states the rest of its units too.
 	 */
@@ -717,7 +717,7 @@ class SeedCommand extends Command {
 
 	public function __construct(
 		private IUserManager $users,
-		private VehicleService $fleet,
+		private VehicleService $vehicleService,
 		private OdometerService $odometer,
 		private EnergyService $energy,
 		private MaintenanceService $maintenance,
@@ -792,7 +792,7 @@ class SeedCommand extends Command {
 		$handed = [];
 		foreach (self::FLEET as $entry) {
 			$plate = $entry['vehicle']['plate'];
-			$vehicle = $this->fleet->create($userId, $this->fields($entry) + (isset($named[$plate]) ? ['cost_centre_uuid' => $named[$plate]] : []));
+			$vehicle = $this->vehicleService->create($userId, $this->fields($entry) + (isset($named[$plate]) ? ['cost_centre_uuid' => $named[$plate]] : []));
 			$uuid = $vehicle->getUuid();
 			$vehicles[(string)$vehicle->getPlate()] = $vehicle;
 			// Readings first: a cost row's counter lands between them, and a derived Reading
@@ -878,7 +878,7 @@ class SeedCommand extends Command {
 			}
 		}
 		// Before any booking, so the pool car's request waits for an answer.
-		$this->fleet->approveByDefault($userId, true);
+		$this->vehicleService->approveByDefault($userId, on: true);
 		$this->recipients->addBooking($userId, $pool, $userId, 'user', Vehicle::NOTICES);
 		foreach ($drivers as $driver) {
 			$this->recipients->addBooking($userId, $pool, $driver, 'user', self::POOL['heard']);
@@ -914,7 +914,6 @@ class SeedCommand extends Command {
 	 * trip among them: the amount is read off them.
 	 *
 	 * @return int the year
-	 * @throws \OCP\DB\Exception
 	 */
 	private function budget(string $userId, Vehicle $vehicle): int {
 		$year = $this->warnings->currentYear($vehicle);
@@ -935,7 +934,6 @@ class SeedCommand extends Command {
 	 *
 	 * @return ?string the first one's uuid, the Passat's default; null while the owner keeps it
 	 *                 archived, since no vehicle takes an archived one as a new default
-	 * @throws \OCP\DB\Exception
 	 */
 	private function costCentres(string $userId): ?string {
 		$own = array_values(array_filter(
@@ -964,16 +962,14 @@ class SeedCommand extends Command {
 	 * trash, and only the plates this command writes are touched, so a real vehicle parked next
 	 * to the demo one survives. Only the account's own: the list holds the vehicles another run
 	 * gave it access to, which are that owner's to keep.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	private function retire(string $userId): int {
 		$plates = array_column(array_column(self::FLEET, 'vehicle'), 'plate');
 
 		$retired = 0;
-		foreach ($this->fleet->list($userId) as $vehicle) {
+		foreach ($this->vehicleService->list($userId) as $vehicle) {
 			if ($vehicle->getUserId() === $userId && in_array($vehicle->getPlate(), $plates, true)) {
-				$this->fleet->delete($userId, $vehicle->getUuid(), $vehicle->getUpdatedAt());
+				$this->vehicleService->delete($userId, $vehicle->getUuid(), $vehicle->getUpdatedAt());
 				$retired++;
 			}
 		}
@@ -1056,7 +1052,6 @@ class SeedCommand extends Command {
 	 * two counters.
 	 *
 	 * @param Handover $handover
-	 * @throws \OCP\DB\Exception
 	 */
 	private function handOver(string $userId, string $uuid, array $handover): void {
 		$now = $this->time->getTime();
@@ -1075,7 +1070,7 @@ class SeedCommand extends Command {
 	/**
 	 * One reminder as the sheet would send it: what the fleet states is when it is due, counted
 	 * from the moment the command runs - in days, or to the end of the month a sticker would
-	 * name (docs/ui.md).
+	 * name (docs/ui.md#one-timeline-not-a-tab-per-table).
 	 *
 	 * @param array<string, mixed> $row with `due_in_days` or `due_in_months`, or a due counter
 	 * @return array<string, mixed>

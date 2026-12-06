@@ -13,8 +13,8 @@ use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Import\Values;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\UserZone;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
@@ -67,7 +67,8 @@ class ImportCommand extends Command {
 		$asked = (string)$input->getArgument('user');
 		$vehicleUuid = (string)$input->getArgument('vehicle');
 		try {
-			// The uid as stored, for the reason SeedCommand gives.
+			// The uid as stored: a backend may find `Anna` for `anna`, and grants compare the
+			// stored one.
 			$userId = $this->users->get($asked)?->getUID()
 				?? throw new \InvalidArgumentException('No such user: ' . $asked);
 			$fields = $this->request($input, $userId);

@@ -177,7 +177,7 @@ Rules for all five:
 
 - Everything that can be prefilled **is**, and every prefilled value is visibly editable.
 - Decimal fields take `7,2`, `7.2` and a receipt's `1.234,56` ([languages](#languages)).
-- **A money field takes the decimals of the vehicle's currency** (`moneyDigits()` in `src/utils/format.js`, from `Intl`).
+- **A money field takes the decimals of the vehicle's currency** (`moneyDigits()` in `src/utils/numbers.js`, from `Intl`).
   None for JPY, so `5000,5` is refused in words that name the currency, and `5,000` groups as Intl writes it.
   A field that still shows its stored amount saves it unchanged, even a fraction of a yen from an import.
   Three for KWD, so `1.234` is a dinar and not a thousand: the column keeps cents, so the third decimal rounds half up, and the field shows *Saved as …* under it before the save.
@@ -341,7 +341,7 @@ A vehicle type picked there never changes a frozen counter unit; the sheet says 
 1. **The question**, once for each unit that changes.
    From the hint, each unit is preset to the owner's default; from the edit sheet, to the vehicle's own, so changing one unit asks nothing about the others.
    "The numbers are already miles" relabels; "The numbers are kilometres: convert them" converts.
-   A unit inside a sentence is lower case in English (`unitNoun()`); the dropdowns keep their capitals.
+   A unit inside a sentence is lower case in English (`unitInSentence()`); the dropdowns keep their capitals.
    Under Logbook Mode, and for a unit with no factor, the conversion is offered greyed, with a line that says why only the relabel is left.
 2. **The preview**: the last Reading, fill-up and tank before and after, how many values change, and each trip whose converted distance no longer fits its Readings.
 3. **The change**: the result is the undo toast, until an entry with a value in a unit ([architecture](architecture.md#the-unit-change)).
@@ -415,7 +415,7 @@ Access through a group cannot be left: the screen names the group instead.
 - **Never sum across currencies, nor across units unconverted.**
   Only Statistics and Partners convert, to the reader's units under *My units*.
   Labels come from the vehicle: `€/100 km`, `$/100 mi`, `€/h`.
-  A unit word comes from `src/utils/format.js`, never from a component.
+  A unit word comes from `src/utils/unitWords.js`, never from a component.
   It is Intl's where Intl has the unit, so a US gallon is `gal`, and `US gal` in British English; the same for `mpg` and `mpg US`.
   The litre and the hour keep `l` and `h`, where Intl writes `L` and `hr` in some locales, so kilometres per litre are `km/l`.
   Intl has no UK gallon, so the catalogue names it and its `UK mpg`.

@@ -17,26 +17,26 @@ import HandoverSheet from './HandoverSheet.vue'
 import { answerBooking, cancelBooking, ConflictError, documentUrl, listBookings, readEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { formatSpan } from '../utils/format.js'
+import { formatSpan } from '../utils/dates.js'
 import { t } from '../utils/l10n.js'
 import { savePaper } from '../utils/papers.js'
 import { refusalWords } from '../utils/pool.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The vehicle's papers, as the documents section read them (src/views/VehicleView.vue). Those
 	 * linked to a booking are its handover photos; they are added in that section.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Document[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Document[]>}
 	 */
 	papers: { type: Array, default: () => [] },
 })
 
 /** Each booking's papers, by its uuid. */
 const papersOf = computed(() => {
-	/** @type {Map<string, import('../services/api.js').Document[]>} */
+	/** @type {Map<string, import('../services/api.types.js').Document[]>} */
 	const linked = new Map()
 	for (const paper of props.papers) {
 		if (paper.linked_type === 'booking' && paper.linked_uuid !== null) {
@@ -55,7 +55,7 @@ const emit = defineEmits(['log', 'open', 'changed'])
 /**
  * The list as the server last answered: from a week ago on, by start. Null until it is read.
  *
- * @type {import('vue').Ref<import('../services/api.js').Booking[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Booking[]|null>}
  */
 const bookings = ref(null)
 const failure = ref('')
@@ -67,14 +67,14 @@ const books = computed(() => may(props.vehicle, 'book'))
 /**
  * The sheet: `true` to book, a booking to change it, or null when none is open.
  *
- * @type {import('vue').Ref<import('../services/api.js').Booking|true|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Booking|true|null>}
  */
 const sheet = ref(null)
 /**
  * The handover sheet: a booking to take or give the car back under, `true` to take it now, or
  * null when none is open.
  *
- * @type {import('vue').Ref<import('../services/api.js').Booking|true|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Booking|true|null>}
  */
 const handover = ref(null)
 /**
@@ -115,7 +115,7 @@ async function ask(uuid, back = '') {
  * Whether a booking is behind the reader: over, and not a car still out past its end, which has not
  * been given back and is what anyone waiting for it plans around.
  *
- * @param {import('../services/api.js').Booking} booking - as listed
+ * @param {import('../services/api.types.js').Booking} booking - as listed
  * @return {boolean} it belongs under the last week's
  */
 function past(booking) {
@@ -133,7 +133,7 @@ const groups = computed(() => [
 
 /**
  * The counter the car last came back at, for the handover sheet to prefill: the newest return's whose
- * trip is not logged yet, as BookingMapper::findCountersAtOut() reads it - a logged trip is the record.
+ * trip is not logged yet, which no Reading holds - a logged trip is the record.
  */
 const lastIn = computed(() => (bookings.value ?? [])
 	.filter((one) => one.state === 'returned' && one.trip_uuid === null && one.in_odo !== null && one.in_at !== null)
@@ -209,7 +209,7 @@ watch(() => props.vehicle.uuid, () => {
  * handover sheet may have written even when closed unsaved: taking it now books before it checks out.
  * A car just given back asks for its trip, prefilled from the handover.
  *
- * @param {import('../services/api.js').Booking} [booking] - what the sheet wrote, when it says
+ * @param {import('../services/api.types.js').Booking} [booking] - what the sheet wrote, when it says
  */
 function saved(booking) {
 	sheet.value = null
@@ -244,8 +244,8 @@ async function showTrip(tripUuid) {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - the row the paper hangs on
- * @param {import('../services/api.js').Document} paper - one whose file is listed
+ * @param {import('../services/api.types.js').Booking} booking - the row the paper hangs on
+ * @param {import('../services/api.types.js').Document} paper - one whose file is listed
  * @return {Promise<void>} when it is saved, or the reason is on the row
  */
 async function save(booking, paper) {
@@ -254,7 +254,7 @@ async function save(booking, paper) {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - the one to cancel, as read
+ * @param {import('../services/api.types.js').Booking} booking - the one to cancel, as read
  * @return {Promise<void>} when it is cancelled, or the refusal is on screen
  */
 async function cancel(booking) {
@@ -277,7 +277,7 @@ async function cancel(booking) {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - as listed
+ * @param {import('../services/api.types.js').Booking} booking - as listed
  * @return {string} when it is, as its row says it
  */
 function spanOf(booking) {
@@ -285,7 +285,7 @@ function spanOf(booking) {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - as listed
+ * @param {import('../services/api.types.js').Booking} booking - as listed
  * @return {boolean} the reader booked it
  */
 function mine(booking) {
@@ -297,7 +297,7 @@ function mine(booking) {
  * booker has seen it yet, as an approver reads it while the car is still to be taken. Nothing
  * waits on it either way (docs/architecture.md#booking-for-a-driver).
  *
- * @param {import('../services/api.js').Booking} booking - as listed
+ * @param {import('../services/api.types.js').Booking} booking - as listed
  * @return {string} the words, or empty for a booking its booker made
  */
 function madeFor(booking) {
@@ -315,7 +315,7 @@ function madeFor(booking) {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - as listed
+ * @param {import('../services/api.types.js').Booking} booking - as listed
  * @return {string} where it stands, in words
  */
 function stateWord(booking) {
@@ -341,7 +341,8 @@ function stateWord(booking) {
 }
 
 /**
- * Opens or closes a row's answers, as ask() does its cancel question.
+ * Opens or closes a row's answers, and moves focus to the first or back to the button that
+ * opened them: the buttons are swapped out from under a keyboard or screen reader user otherwise.
  *
  * @param {string} uuid - the booking to answer, or empty to close
  * @param {string} [back] - the booking whose Answer button takes focus back
@@ -356,7 +357,7 @@ async function openAnswer(uuid, back = '') {
 }
 
 /**
- * @param {import('../services/api.js').Booking} booking - the one to answer, as read
+ * @param {import('../services/api.types.js').Booking} booking - the one to answer, as read
  * @param {'approve'|'ask'|'decline'} answer - which of the three
  * @return {Promise<void>} when it is answered, or the refusal is on screen
  */
@@ -637,7 +638,7 @@ async function sendAnswer(booking, answer) {
 
 .bookings__papers a {
 	display: inline-flex;
-	/* A finger's worth of target around a small icon (docs/ui.md). */
+	/* A finger's worth of target around a small icon. */
 	min-width: var(--default-clickable-area);
 	min-height: var(--default-clickable-area);
 	align-items: center;

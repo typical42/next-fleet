@@ -12,7 +12,7 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\OdometerController;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\OdometerService;
+use OCA\NextFleet\Service\Entries\OdometerService;
 use OCP\AppFramework\Http;
 use OCP\IRequest;
 use OCP\IUser;

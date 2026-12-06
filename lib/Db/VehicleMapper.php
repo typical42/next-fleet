@@ -42,7 +42,7 @@ class VehicleMapper extends BaseMapper {
 		return $vehicle;
 	}
 
-	/** Reads the vehicle's owner's default again, as storedOwnerApproval() does. */
+	/** Reads the vehicle's owner's default again, from the database rather than IConfig's cache. */
 	public function refreshOwnerApproval(Vehicle $vehicle): void {
 		$vehicle->setOwnerApproval($this->storedOwnerApproval($vehicle->getUserId()));
 	}
@@ -51,8 +51,6 @@ class VehicleMapper extends BaseMapper {
 	 * The owner's default, read from the database itself. IConfig keeps what it read once for the
 	 * rest of the request, so a caller that holds a vehicle would otherwise miss the owner changing
 	 * the default meanwhile (VehicleService::approveByDefault()).
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function storedOwnerApproval(string $owner): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -85,8 +83,6 @@ class VehicleMapper extends BaseMapper {
 	 * (docs/architecture.md#odometer-rules), so it is not what a client edited and must not move
 	 * the row's concurrency token: a recompute that did would refuse every sheet that happened
 	 * to be open when it ran.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function cacheOdoValue(int $vehicleId, ?int $value): void {
 		$qb = $this->db->getQueryBuilder();
@@ -98,8 +94,6 @@ class VehicleMapper extends BaseMapper {
 
 	/**
 	 * cacheOdoValue() for the hour chain, into `second_value`, and for the same reasons.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function cacheSecondValue(int $vehicleId, ?int $value): void {
 		$qb = $this->db->getQueryBuilder();
@@ -116,8 +110,6 @@ class VehicleMapper extends BaseMapper {
 	 * waits and then sees the first one's answer. It works because Nextcloud runs its database at
 	 * READ COMMITTED (.docker/compose.yml), and an UPDATE is the lock `OCP` offers on every major
 	 * this app supports: `forUpdate()` is not in NC 31's query builder.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function hold(int $vehicleId): void {
 		$qb = $this->db->getQueryBuilder();
@@ -133,7 +125,6 @@ class VehicleMapper extends BaseMapper {
 	 * would mean another (docs/architecture.md#the-unit-change).
 	 *
 	 * @throws DoesNotExistException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function holdUnits(Vehicle $vehicle): void {
 		$this->hold((int)$vehicle->getId());
@@ -158,7 +149,6 @@ class VehicleMapper extends BaseMapper {
 	 * either committed or not begun (TransferService holds it too).
 	 *
 	 * @throws DoesNotExistException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function ownerOf(int $vehicleId): string {
 		$qb = $this->db->getQueryBuilder();
@@ -176,10 +166,8 @@ class VehicleMapper extends BaseMapper {
 	}
 
 	/**
-	 * The default cost centre the vehicle names as the database has it now, as ownerOf() reads the
-	 * owner: a transfer moves the default with the owner.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * The default cost centre the vehicle names as the database has it now, not as the entity was
+	 * read: a transfer moves the default with the owner.
 	 */
 	public function costCentreOf(int $vehicleId): ?int {
 		$qb = $this->db->getQueryBuilder();
@@ -204,8 +192,6 @@ class VehicleMapper extends BaseMapper {
 	 *
 	 * Asked again once held: a transfer that committed meanwhile can have moved the first vehicle
 	 * away.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function holdOwner(string $userId): void {
 		$held = null;
@@ -221,10 +207,7 @@ class VehicleMapper extends BaseMapper {
 	 *
 	 * An account with no vehicle has nothing to hold, so two such writes to it at once can each
 	 * add the same name, and the owner merges the two. A transfer that moves the account's first vehicle
-	 * away meanwhile can break the id order; the database breaks that deadlock, as holdOwner()
-	 * says.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * away meanwhile can break the id order; the database breaks that deadlock.
 	 */
 	public function holdBeside(int $vehicleId, string $userId): void {
 		$first = $this->firstOf($userId);
@@ -238,7 +221,6 @@ class VehicleMapper extends BaseMapper {
 		$this->holdOwner($userId);
 	}
 
-	/** @throws \OCP\DB\Exception */
 	private function firstOf(string $userId): ?int {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select($qb->func()->min('id'))
@@ -260,7 +242,6 @@ class VehicleMapper extends BaseMapper {
 	 * @param bool $lists false for a caller that reads each list again under the vehicle's hold:
 	 *                    the lists come back empty, and the vehicle rows once each
 	 * @return list<array{Vehicle, list<string>}> by vehicle id, the list in the order it was made
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findReminded(bool $lists = true): array {
 		$qb = $this->db->getQueryBuilder();
@@ -311,7 +292,6 @@ class VehicleMapper extends BaseMapper {
 	 * (ErasureService::erase()) and holds them in this order.
 	 *
 	 * @return list<Vehicle>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyOwnedBy(string $userId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -331,7 +311,6 @@ class VehicleMapper extends BaseMapper {
 	 * @param string|null $owner null for every owner
 	 * @param bool|null $deleted the trash, the live ones, or null for both
 	 * @return list<Vehicle> by owner, then plate
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findForAdmin(?string $owner, ?bool $deleted): array {
 		$qb = $this->db->getQueryBuilder();
@@ -353,11 +332,10 @@ class VehicleMapper extends BaseMapper {
 	/**
 	 * The vehicles one user reaches: the ones they own, and the ones they were granted, which
 	 * VehicleAccess has already resolved to ids. Ordering is the overview's business - it sorts
-	 * by urgency, which is not a column (docs/ui.md) - so this only makes the order stable.
+	 * by urgency, which is not a column (docs/ui.md#screens) - so this only makes the order stable.
 	 *
 	 * @param list<int> $grantedIds
 	 * @return list<Vehicle>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAllVisible(string $userId, array $grantedIds): array {
 		$qb = $this->db->getQueryBuilder();

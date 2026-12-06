@@ -14,18 +14,18 @@ import { computed, onMounted, ref } from 'vue'
 
 import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { formatSpan, formatWhen } from '../utils/format.js'
+import { formatSpan, formatWhen } from '../utils/dates.js'
 import { t } from '../utils/l10n.js'
 import { refusalWords, spanFault, waiting } from '../utils/pool.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The booking to change, or null to book.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Booking|null>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Booking|null>}
 	 */
 	booking: { type: Object, default: null },
 })
@@ -49,7 +49,7 @@ const failure = ref('')
 /**
  * The booking that holds part of the span, as the refusal named it, or null.
  *
- * @type {import('vue').Ref<import('../services/api.js').BookingHeld|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').BookingHeld|null>}
  */
 const clash = ref(null)
 /** The save was refused because the booking moved on; the next one reads it back first. */
@@ -158,7 +158,10 @@ function fields() {
 	}
 }
 
-/** One attempt. A refusal leaves the sheet open with every value intact (docs/ui.md). */
+/**
+ * One attempt. A refusal leaves the sheet open with every value intact
+ * (docs/ui.md#the-entry-sheet-in-detail).
+ */
 async function save() {
 	saving.value = true
 	failure.value = ''
@@ -186,7 +189,7 @@ async function save() {
  * The booking under the token that is current. After a refused write it is read back from the
  * list, since there is no read of one booking alone.
  *
- * @return {Promise<import('../services/api.js').Booking|null>} the booking, or null for a new one
+ * @return {Promise<import('../services/api.types.js').Booking|null>} the booking, or null for a new one
  */
 async function current() {
 	if (stale.value && held.value !== null) {
