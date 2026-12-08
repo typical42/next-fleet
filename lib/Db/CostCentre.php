@@ -42,7 +42,7 @@ class CostCentre extends BaseEntity {
 
 	/**
 	 * No longer offered, but kept on the entries that name it and in Statistics. Nullable in the
-	 * database for the reason `flagged` is on a Reading, and false is what an untouched column
+	 * database, as Nextcloud refuses a NOT NULL boolean, and false is what an untouched column
 	 * means.
 	 */
 	public function getArchived(): bool {

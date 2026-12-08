@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Tests\Country\De;
 
 use OCA\NextFleet\Jurisdiction\De;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
+use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Tests\Country\JurisdictionTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -39,6 +40,8 @@ class ProfileTest extends JurisdictionTestCase {
 
 		$template = $scheme->template($type);
 		$this->assertSame('hu_au', $template->key);
+		// The sticker names a month, and the car may run to its end.
+		$this->assertTrue(Jurisdictions::endsMonth($template->key));
 		$this->assertSame($cadence, $template->recurMonths);
 		$this->assertSame($first, $scheme->firstDueMonths($type));
 	}

@@ -19,4 +19,13 @@ class RefusedException extends \InvalidArgumentException {
 	) {
 		parent::__construct($message);
 	}
+
+	/**
+	 * The 400's body.
+	 *
+	 * @return array{message: string, reason: string, ended?: string}
+	 */
+	public function answer(): array {
+		return ['message' => $this->getMessage(), 'reason' => $this->reason];
+	}
 }

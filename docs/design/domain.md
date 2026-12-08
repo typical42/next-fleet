@@ -14,7 +14,9 @@ The diagrams leave those out.
 A vehicle's counters are chains of `OdoReading`s.
 Each Entry with a counter writes its Reading, and the vehicle caches the newest value ([odometer rules](../architecture.md#odometer-rules)).
 An Odometer Entry is a Reading with `source_type` `manual`.
-The audit trail points at a trip or a vehicle by `entity` and `entity_id`, not by a key.
+The audit trail points by `entity` and `entity_id`, not by a key: at a vehicle, a trip, or a row a unit change converts.
+The diagram shows those among its classes; the [data model](data-model.md#the-audit-trail) lists all.
+Only a vehicle's own rows hold the vehicle's id.
 
 ```mermaid
 classDiagram
@@ -30,6 +32,9 @@ classDiagram
         odo_value
         second_unit
         second_value
+        volume_unit
+        gas_unit
+        consumption_unit
         currency
         jurisdiction
         logbook_mode
@@ -92,8 +97,11 @@ classDiagram
     Trip "1" --> "1" OdoReading : writes
     Energy "1" --> "0..2" OdoReading : writes one per counter
     Maintenance "1" --> "0..2" OdoReading : writes one per counter
-    Vehicle "1" --> "*" Audit : mode, plate, jurisdiction, currency, type, owner
-    Trip "1" --> "*" Audit : revisions under Logbook Mode
+    Vehicle "1" --> "*" Audit : mode, plate, jurisdiction, currency, type, owner, units
+    Trip "1" --> "*" Audit : revisions under Logbook Mode, conversions
+    OdoReading "1" --> "*" Audit : conversions
+    Energy "1" --> "*" Audit : conversions
+    Maintenance "1" --> "*" Audit : conversions
 ```
 
 ## Reminders
@@ -101,6 +109,7 @@ classDiagram
 A reminder comes from a `ReminderTemplate` or has its own title.
 `ReminderEngine` is static: it reads a reminder and the counter and answers the state and the newest warning point, and moves an occurrence on or back ([the reminder engine](../architecture.md#reminder-engine), [lifecycles](lifecycles.md#a-reminder)).
 A `ClosedDue` is what a maintenance record kept of the reminder it closed, and the due its close set; the engine reads it to take that close back, to move it, or to tell whether the record above follows it.
+A `Snooze` is a day and the snoozer's offset; it ends at that day's midnight there ([time](../architecture.md#time)).
 A `ReminderReceipt` records each point sent, and the due it was sent for.
 The recipients belong to the vehicle, not to a reminder.
 
@@ -148,7 +157,7 @@ classDiagram
         firstDueMonths(vehicleType)
     }
     class ReminderEngine {
-        evaluate(reminder, today, odo)$
+        evaluate(reminder, now, odo)$
         advance(reminder, fromDay, fromOdo)$
         moved(was, is)$
         byKm(point)$
@@ -175,9 +184,17 @@ classDiagram
         keptOccurrence
         nextDay
         nextOdo
+        snoozedOff
+        snooze()
         returnsTo()
         handedFrom(below)
         took(below)
+    }
+    class Snooze {
+        until
+        off
+        endsAt()
+        later(one, other)$
     }
     Vehicle "1" --> "*" Reminder
     Vehicle "1" --> "*" ReminderRecipient : tells
@@ -188,6 +205,8 @@ classDiagram
     IInspectionScheme --> ReminderTemplate
     ReminderEngine ..> Reminder : reads, advances, retreats, closes again, moves
     ReminderEngine ..> ClosedDue : what a record kept
+    ReminderEngine ..> Snooze : ends at
+    ClosedDue ..> Snooze : kept
 ```
 
 ## Access and sharing
@@ -213,7 +232,6 @@ classDiagram
         mayBooking(userId, vehicle, bookerId)
         mayCost(userId, vehicle, createdBy)
         mayApprove(userId, vehicle)
-        mayTakeNow(userId, vehicle)
         holders(vehicle, operation)
         mayCompareDrivers(userId, vehicle)
         reachable(userId)
@@ -289,7 +307,7 @@ classDiagram
     Trip "1" --> "1" OdoReading : writes
     Booking "1" --> "*" Document : handover photos
     BookingService --> Booking : books, answers, hands over
-    BookingService ..> VehicleAccess : mayBooking, mayApprove, mayTakeNow, holders
+    BookingService ..> VehicleAccess : may, mayBooking, mayApprove, holders
     BookingService ..> BookingNotices : after the commit
     BookingNotices ..> BookingRecipient : the rows that hear the event
     BookingNotices ..> VehicleAccess : view, edit
@@ -439,11 +457,11 @@ A part a jurisdiction lacks is null, and a report that needs it is unavailable (
 classDiagram
     class Jurisdictions {
         get(key)
+        endsMonth(templateKey)$
     }
     class IJurisdiction {
         <<interface>>
         key()
-        odoUnit()
         currency()
     }
     class ILogbookRules {
@@ -456,6 +474,7 @@ classDiagram
         vatRateAt(when)
         emissionFactorAt(energy, when)
         mileageRateAt(vehicleType, when)
+        mileageUnit()
     }
     class IReportRenderer {
         <<interface>>

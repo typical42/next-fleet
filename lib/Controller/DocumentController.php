@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\DocumentService;
+use OCA\NextFleet\Service\Entries\DocumentService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -41,6 +41,11 @@ class DocumentController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** DocumentService does not say whether the vehicle or its paper is gone. */
+	private function missing(): string {
+		return 'No such vehicle or document';
 	}
 
 	#[NoAdminRequired]

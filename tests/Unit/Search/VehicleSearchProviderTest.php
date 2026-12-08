@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Search;
 
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Search\VehicleSearchProvider;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Tests\Fixture\SharedCases;
 use OCP\IL10N;
 use OCP\IURLGenerator;
@@ -20,7 +20,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A result is titled and sub-lined as the screen names a vehicle: src/utils/format.spec.js reads the
+ * A result is titled and sub-lined as the screen names a vehicle: src/utils/words.spec.js reads the
  * same cases. tests/Integration/SearchTest.php covers finding over real rows.
  */
 class VehicleSearchProviderTest extends TestCase {

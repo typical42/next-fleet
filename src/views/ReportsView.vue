@@ -12,16 +12,18 @@ import { computed, onMounted, ref } from 'vue'
 
 import { getPreferences, logbookUrl, mileageClaimUrl } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { nameOf } from '../utils/format.js'
+import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
+import { DISTANCE, hasFactor } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/**
 	 * The whole fleet, sold vehicles included: a logbook is kept for years after its vehicle is
 	 * gone (docs/architecture.md#logbook-mode).
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 })
@@ -35,17 +37,17 @@ const failure = ref('')
 
 /**
  * Whether the vehicle's country prints a logbook, and whether a claim: each route answers 404
- * where there is none, and the claim also for a vehicle not counting kilometres, which no
- * kilometre rate values. The claim puts money on the trips, so it needs the costs.
+ * where there is none, and the claim also for a vehicle counting hours, which no rate per
+ * distance values. The claim puts money on the trips, so it needs the costs.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - one of the fleet
+ * @param {import('../services/api.types.js').Vehicle} vehicle - one of the fleet
  * @return {{ logbook: boolean, claim: boolean }} which pages it has
  */
 function pagesOf(vehicle) {
 	const country = vehicle.jurisdiction ?? ''
 	return {
 		logbook: printing.value.includes(country),
-		claim: claiming.value.includes(country) && vehicle.odo_unit === 'km' && may(vehicle, 'costs'),
+		claim: claiming.value.includes(country) && hasFactor(DISTANCE, vehicle.odo_unit) && may(vehicle, 'costs'),
 	}
 }
 
@@ -80,7 +82,7 @@ onMounted(async () => {
 		claiming.value = settings.jurisdictions.filter((one) => one.mileage_claim).map((one) => one.key)
 		loaded.value = true
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 })
 </script>

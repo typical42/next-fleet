@@ -21,16 +21,17 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\CostsShown;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OwnFiles;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\CostsShown;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OwnFiles;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
@@ -424,6 +425,24 @@ class DocumentTest extends TestCase {
 		$this->assertSame([], $this->documents->detach(self::DRIVER, $vehicle->getUuid(), $listed[0]['uuid']));
 	}
 
+	/**
+	 * A detach sent again after its answer was lost is answered with the list, as the first was
+	 * (docs/api.md#retried-deletes). To whom the gate refuses the detach it refuses the retry too.
+	 */
+	public function testADetachSentAgainAnswersTheListAndAStrangerStillNothing(): void {
+		$vehicle = $this->vehicle(self::OWNER);
+		$this->grant($vehicle, self::DRIVER, 'driver');
+		$kept = $this->documents->attach(self::OWNER, $vehicle->getUuid(), ['file_id' => $this->file(self::OWNER, 'Fahrzeugschein.pdf'), 'kind' => 'registration'])[0]['uuid'];
+		$gone = array_values(array_diff(array_column($this->documents->attach(self::OWNER, $vehicle->getUuid(), ['file_id' => $this->file(self::OWNER, 'Police.pdf'), 'kind' => 'insurance']), 'uuid'), [$kept]))[0];
+
+		$first = $this->documents->detach(self::OWNER, $vehicle->getUuid(), $gone);
+
+		$this->assertSame([$kept], array_column($first, 'uuid'));
+		$this->assertSame($first, $this->documents->detach(self::OWNER, $vehicle->getUuid(), $gone));
+		$this->expectException(AccessDeniedException::class);
+		$this->documents->detach(self::DRIVER, $vehicle->getUuid(), $gone);
+	}
+
 	/** Somebody else's entry is theirs, or a manager's, to file papers on. */
 	public function testADriverAttachesNothingToSomebodyElsesEntry(): void {
 		$vehicle = $this->vehicle(self::OWNER);
@@ -687,7 +706,7 @@ class DocumentTest extends TestCase {
 		$files->method('mine')->willThrowException(new \OCP\DB\Exception('connection lost'));
 		$documents = new DocumentService(
 			\OCP\Server::get(DocumentMapper::class),
-			\OCP\Server::get(VehicleService::class),
+			\OCP\Server::get(VehicleGate::class),
 			\OCP\Server::get(VehicleMapper::class),
 			\OCP\Server::get(EnergyMapper::class),
 			\OCP\Server::get(MaintenanceMapper::class),

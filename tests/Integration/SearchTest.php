@@ -13,7 +13,7 @@ use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Search\VehicleSearchProvider;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\App\IAppManager;
 use OCP\Http\Client\IClientService;
 use OCP\IDBConnection;
@@ -108,7 +108,7 @@ class SearchTest extends TestCase {
 		$this->assertGreaterThan(0, $outside);
 	}
 
-	/** Named as the screen names it (src/utils/format.js `nameOf`): the make when there is no plate. */
+	/** Named as the screen names it (src/utils/words.js `nameOf`): the make when there is no plate. */
 	public function testAVehicleWithoutAPlateIsNamedByItsMake(): void {
 		$this->vehicles->create(self::OWNER, ['manufacturer' => 'Volkswagen', 'model' => 'Golf']);
 
@@ -193,7 +193,7 @@ class SearchTest extends TestCase {
 	}
 
 	/**
-	 * A disposed vehicle has left the navigation (docs/ui.md), so its link would open the
+	 * A disposed vehicle has left the navigation (docs/ui.md#screens), so its link would open the
 	 * overview instead. A laid-up one is still there.
 	 */
 	public function testADisposedVehicleIsNotFound(): void {

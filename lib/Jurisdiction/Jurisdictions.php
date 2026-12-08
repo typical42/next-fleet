@@ -15,25 +15,38 @@ use Psr\Container\ContainerInterface;
  * line here, and nothing else in the core learns its name.
  */
 class Jurisdictions {
-	/**
-	 * What a vehicle takes when the user has stated no preference - a statement about this
-	 * release, not about Germany: naming another country here leaves `de` registered and every
-	 * vehicle already carrying it untouched.
-	 */
-	public const DEFAULT = 'de';
-
 	/** The profile every key nobody has written resolves to. */
 	public const FALLBACK = 'generic';
 
 	/**
-	 * One line per country (docs/contributing.md), keys spelled out: a registration is not the
-	 * place to learn which of them this release defaults to.
+	 * One line per country (docs/contributing.md). A country's key is its ISO 3166 region code in
+	 * lower case, which is how the region of a user's locale finds it (ofRegion()).
 	 *
 	 * @var array<string, class-string<IJurisdiction>>
 	 */
 	private const PROFILES = [
 		'de' => De\Profile::class,
 		'generic' => Generic\Profile::class,
+	];
+
+	/**
+	 * A language whose locale without a region counts as one country, by that country's key. Only
+	 * a language spoken in one country above all others: English names none.
+	 *
+	 * @var array<string, key-of<self::PROFILES>>
+	 */
+	private const LANGUAGES = [
+		'de' => 'de',
+	];
+
+	/**
+	 * The template keys due by the end of a month, not on a day: an inspection sticker names only
+	 * a month, and the vehicle may run to its end. A key names one template wherever it is used
+	 * (`ReminderWords` titles it without a vehicle), so the reminder engine asks by key alone.
+	 * A reminder keeps the rule when its vehicle changes jurisdiction: it is still that inspection.
+	 */
+	public const MONTH_END = [
+		De\InspectionScheme::KEY,
 	];
 
 	/**
@@ -53,6 +66,25 @@ class Jurisdictions {
 	public function get(string $key): IJurisdiction {
 		/** @var IJurisdiction */
 		return $this->container->get(self::PROFILES[$key] ?? self::PROFILES[self::FALLBACK]);
+	}
+
+	/**
+	 * The key a new vehicle takes in a region: the country registered for it, else the generic
+	 * profile. A region is no guess at a country that has no profile.
+	 */
+	public function ofRegion(?string $region): string {
+		$key = strtolower($region ?? '');
+
+		return $key !== self::FALLBACK && isset(self::PROFILES[$key]) ? $key : self::FALLBACK;
+	}
+
+	public static function endsMonth(?string $templateKey): bool {
+		return in_array($templateKey, self::MONTH_END, true);
+	}
+
+	/** The region a locale without one counts as, from its language alone, or null. */
+	public function regionOfLanguage(string $language): ?string {
+		return isset(self::LANGUAGES[$language]) ? strtoupper(self::LANGUAGES[$language]) : null;
 	}
 
 	/**

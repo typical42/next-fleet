@@ -12,7 +12,7 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\ReminderController;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;
@@ -112,9 +112,9 @@ class ReminderControllerTest extends TestCase {
 	}
 
 	public function testSnoozeAndDismissAreCheckedAgainstTheToken(): void {
-		$this->params = ['updated_at' => '1750000000', 'until' => '2036-05-01'];
+		$this->params = ['updated_at' => '1750000000', 'until' => '2036-05-01', 'off' => '-300'];
 		$this->service->expects($this->once())->method('snooze')
-			->with('alice', self::UUID, self::REMINDER, 1750000000, '2036-05-01')->willReturn(['state' => 'snoozed']);
+			->with('alice', self::UUID, self::REMINDER, 1750000000, '2036-05-01', '-300')->willReturn(['state' => 'snoozed']);
 		$this->service->expects($this->once())->method('dismiss')
 			->with('alice', self::UUID, self::REMINDER, 1750000000)->willReturn(['state' => 'dismissed']);
 

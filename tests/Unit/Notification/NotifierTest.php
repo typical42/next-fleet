@@ -21,11 +21,12 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Notification\Notifier;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\LookalikeNotices;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IConfig;
 use OCP\IL10N;
@@ -156,6 +157,20 @@ class NotifierTest extends TestCase {
 		$this->notifier(reminder: self::reminder(null, 1500), unit: 'h')->prepare($notification, 'en');
 
 		$this->assertSame('B-XY 123: Oil change is due at 1500 h', $parsed);
+	}
+
+	public function testALeadInMilesNamesTheMiles(): void {
+		$parsed = null;
+		$notification = $this->notification('odo', null, 10000);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(reminder: self::reminder(null, 10000), unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame('B-XY 123: Oil change is due at 10000 mi', $parsed);
 	}
 
 	/** What the notice said when it rang stays, though the plate changed and a name came since. */
@@ -450,6 +465,65 @@ class NotifierTest extends TestCase {
 		$this->assertSame('erased-x returned B-XY 123 at 812 h', $parsed);
 	}
 
+	/** @return array<string, array{array<string, int|null>, string}> */
+	public static function returnsInMiles(): array {
+		return [
+			'with a level' => [['odo' => 52140, 'level' => 75], 'Dave returned B-XY 123 at 52140 mi, tank or battery at 75%'],
+			'without' => [['odo' => 52140, 'level' => null], 'Dave returned B-XY 123 at 52140 mi'],
+		];
+	}
+
+	/**
+	 * @param array<string, int|null> $p
+	 */
+	#[DataProvider('returnsInMiles')]
+	public function testAReturnInMilesNamesTheMiles(array $p, string $expected): void {
+		$booking = new Booking();
+		$booking->setUserId('dave');
+		$parsed = null;
+		$notification = $this->eventNotice('returned', $p);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(null, $booking, unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame($expected, $parsed);
+	}
+
+	/** @return array<string, array{array<string, int|string|null>, string}> */
+	public static function returnsAfterAUnitChange(): array {
+		return [
+			'sent with its unit' => [['odo' => 52140, 'level' => null, 'odo_unit' => 'km'], 'Dave returned B-XY 123 at 52140 km'],
+			'sent before notices named it' => [['odo' => 52140, 'level' => null], 'Dave returned B-XY 123 at 52140 mi'],
+		];
+	}
+
+	/**
+	 * A conversion since changes the booking's counter, not the notice: it reads in the unit it
+	 * was sent in.
+	 *
+	 * @param array<string, int|string|null> $p
+	 */
+	#[DataProvider('returnsAfterAUnitChange')]
+	public function testAReturnReadsInTheUnitItWasSentIn(array $p, string $expected): void {
+		$booking = new Booking();
+		$booking->setUserId('dave');
+		$parsed = null;
+		$notification = $this->eventNotice('returned', $p);
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(null, $booking, unit: 'mi')->prepare($notification, 'en');
+
+		$this->assertSame($expected, $parsed);
+	}
+
 	public function testABookingEventTheReaderNoLongerSeesIsProcessed(): void {
 		$booking = new Booking();
 		$booking->setUserId('dave');
@@ -686,7 +760,7 @@ class NotifierTest extends TestCase {
 	}
 
 	/**
-	 * @param array<string, int|null> $p
+	 * @param array<string, int|string|null> $p
 	 * @return INotification&\PHPUnit\Framework\MockObject\MockObject
 	 */
 	private function eventNotice(string $event, array $p): INotification {
@@ -793,7 +867,7 @@ class NotifierTest extends TestCase {
 		$budgets = $this->createMock(BudgetMapper::class);
 		$budgets->method('findAnyById')->willReturnCallback(static fn (): Budget => $budget ?? throw new DoesNotExistException('gone'));
 
-		return new Notifier($factory, $this->createMock(IConfig::class), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets);
+		return new Notifier(new Catalogues($factory, $this->createMock(IConfig::class)), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets);
 	}
 
 	/** @return INotification&\PHPUnit\Framework\MockObject\MockObject */

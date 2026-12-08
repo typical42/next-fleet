@@ -44,7 +44,6 @@ abstract class BaseMapper extends QBMapper {
 	 * `cost_centre_uuid`.
 	 *
 	 * @return list<T>
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function findEntities(IQueryBuilder $query): array {
 		$entities = parent::findEntities($query);
@@ -57,7 +56,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function findEntity(IQueryBuilder $query): Entity {
 		$entity = parent::findEntity($query);
@@ -68,10 +66,10 @@ abstract class BaseMapper extends QBMapper {
 
 	/**
 	 * Hangs on each row the uuid of the cost centre it names, one query per InList chunk. A live
-	 * record only, as NamesCostCentre::linkCostCentre() names one.
+	 * record only: a deleted one, which only an erasure of its owner leaves, stays linked by id,
+	 * but no answer names it any more.
 	 *
 	 * @param list<Entity> $entities
-	 * @throws \OCP\DB\Exception
 	 */
 	private function nameCostCentres(array $entities): void {
 		$byCentre = [];
@@ -105,7 +103,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @param T $entity
 	 * @return T
 	 * @throws \InvalidArgumentException if the row has no author
-	 * @throws \OCP\DB\Exception
 	 */
 	public function insert(Entity $entity): Entity {
 		if ($entity->getCreatedBy() === '') {
@@ -136,8 +133,6 @@ abstract class BaseMapper extends QBMapper {
 	 * insert, so nobody asks after it; the trigger keeps an id it is given. The naming rule is
 	 * written out because the platform that knows it is behind getDatabasePlatform(), deprecated
 	 * since NC 30; the Oracle stack's SchemaTest fails if the two part.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	private function takeOracleId(Entity $entity): void {
 		if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_ORACLE) {
@@ -155,8 +150,6 @@ abstract class BaseMapper extends QBMapper {
 	/**
 	 * The prefix itself, which prefixTableName() leaves as `*PREFIX*`. Core swaps that anywhere
 	 * in a statement, a literal too; asking keeps IConfig out of every mapper's constructor.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	private function tablePrefix(): string {
 		if (self::$tablePrefix === null) {
@@ -176,13 +169,28 @@ abstract class BaseMapper extends QBMapper {
 	 * Identity and provenance - `uuid`, `created_at`, `created_by` - are not writable here,
 	 * however dirty the entity is.
 	 *
+	 * A row deleted or purged since it was read is gone, as it is to an edit read after the
+	 * delete: the gate reads a live row, and a delete may commit before this statement runs.
+	 *
 	 * @param T $entity
 	 * @param int $expectedUpdatedAt the `updated_at` the client read
 	 * @return T
-	 * @throws StaleUpdateException if the row has changed, or has been soft-deleted, since
-	 * @throws \OCP\DB\Exception
+	 * @throws StaleUpdateException if the row has changed since
+	 * @throws DoesNotExistException if it has been deleted since
 	 */
 	public function updateChecked(BaseEntity $entity, int $expectedUpdatedAt): BaseEntity {
+		return $this->written($entity, $expectedUpdatedAt, gone: true);
+	}
+
+	/**
+	 * updateChecked(), with a row deleted since a 412 where `$gone` is false.
+	 *
+	 * @param T $entity
+	 * @return T
+	 * @throws StaleUpdateException
+	 * @throws DoesNotExistException
+	 */
+	private function written(BaseEntity $entity, int $expectedUpdatedAt, bool $gone): BaseEntity {
 		$id = $entity->getId();
 		if ($id === null) {
 			throw new \InvalidArgumentException('Entity which should be updated has no id');
@@ -208,6 +216,9 @@ abstract class BaseMapper extends QBMapper {
 		$qb->andWhere($qb->expr()->isNull('deleted_at'));
 
 		if ($qb->executeStatement() === 0) {
+			if ($gone && !$this->isLive((int)$id)) {
+				throw new DoesNotExistException($this->tableName . ' row ' . $id . ' is gone');
+			}
 			throw new StaleUpdateException(
 				$this->tableName . ' row ' . $id . ' has changed since it was read',
 			);
@@ -216,6 +227,18 @@ abstract class BaseMapper extends QBMapper {
 		$entity->resetUpdatedFields();
 
 		return $entity;
+	}
+
+	private function isLive(int $id): bool {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('deleted_at')
+			->from($this->tableName)
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+		$result = $qb->executeQuery();
+		$row = $result->fetch();
+		$result->closeCursor();
+
+		return is_array($row) && $row['deleted_at'] === null;
 	}
 
 	/**
@@ -287,7 +310,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByUuid(string $uuid): BaseEntity {
 		$qb = $this->byUuid($uuid);
@@ -299,11 +321,12 @@ abstract class BaseMapper extends QBMapper {
 	/**
 	 * The row in any state, for a restore: it is after the row findByUuid() passes over, and a row
 	 * somebody already brought back has to answer "not as you read it" rather than "no such thing".
+	 * For a delete too, which answers a row deleted already as it stands
+	 * (docs/api.md#retried-deletes).
 	 *
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyByUuid(string $uuid): BaseEntity {
 		return $this->findEntity($this->byUuid($uuid));
@@ -317,7 +340,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOnVehicle(int $vehicleId, string $uuid): BaseEntity {
 		$qb = $this->byUuid($uuid);
@@ -328,12 +350,11 @@ abstract class BaseMapper extends QBMapper {
 	}
 
 	/**
-	 * findAnyByUuid() under findOnVehicle()'s condition, for a restore.
+	 * findAnyByUuid() under findOnVehicle()'s condition, for a restore or a delete.
 	 *
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyOnVehicle(int $vehicleId, string $uuid): BaseEntity {
 		$qb = $this->byUuid($uuid);
@@ -348,7 +369,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @return T
 	 * @throws DoesNotExistException
 	 * @throws MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyById(int $id): BaseEntity {
 		$qb = $this->db->getQueryBuilder();
@@ -363,7 +383,6 @@ abstract class BaseMapper extends QBMapper {
 	 * One vehicle's live rows, in the order they were made. For every table but the vehicles'.
 	 *
 	 * @return list<T>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByVehicle(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -428,7 +447,6 @@ abstract class BaseMapper extends QBMapper {
 	 * where "all of it" starts. With `$createdBy`, only that author's rows.
 	 *
 	 * @param list<int> $vehicleIds
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function earliest(string $instant, array $vehicleIds, ?string $createdBy = null): ?int {
 		if ($vehicleIds === []) {
@@ -461,7 +479,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @param list<int> $whole vehicles whose live rows all come
 	 * @param list<int> $held vehicles whose rows come when changed after `$since`
 	 * @return list<T>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findChanged(array $whole, array $held, int $since, int $afterAt, ?int $afterId, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
@@ -508,8 +525,6 @@ abstract class BaseMapper extends QBMapper {
 	 * passed those stamps by more than SyncService::SETTLE still finds them changed. The caller
 	 * holds the vehicle since `$since`, so the rows are its own - but for one committed in that
 	 * same second before the hold, whose next save is then refused as stale.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function restamp(int $vehicleId, int $since, int $now): void {
 		$qb = $this->db->getQueryBuilder();
@@ -537,7 +552,6 @@ abstract class BaseMapper extends QBMapper {
 	 * edited the row, and a moved token would refuse every open client's next save.
 	 *
 	 * @return int how many rows it rewrote
-	 * @throws \OCP\DB\Exception
 	 */
 	public function pseudonymise(string $uid, string $pseudonym): int {
 		$changed = 0;
@@ -557,8 +571,6 @@ abstract class BaseMapper extends QBMapper {
 	 * erasure skips a table that has nothing to rewrite. Every large table indexes `created_by`;
 	 * the other account columns sit on tables that stay small (vehicles, grants, recipients,
 	 * receipts, bookings).
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function names(string $uid): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -579,7 +591,6 @@ abstract class BaseMapper extends QBMapper {
 	 * rewrite, for the personal data export.
 	 *
 	 * @return list<T>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findNaming(string $uid): array {
 		$qb = $this->db->getQueryBuilder();
@@ -608,7 +619,6 @@ abstract class BaseMapper extends QBMapper {
 	 * old erasure left, for the upgrade to rename (ErasureService::renameOld()).
 	 *
 	 * @return list<string>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function accountsStartingWith(string $prefix): array {
 		$found = [];
@@ -625,7 +635,6 @@ abstract class BaseMapper extends QBMapper {
 
 	/**
 	 * @return list<string>
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function accounts(IQueryBuilder $qb): array {
 		$result = $qb->executeQuery();
@@ -642,7 +651,6 @@ abstract class BaseMapper extends QBMapper {
 	 *
 	 * @param list<int> $ids
 	 * @return array<int, T>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyByIds(int $vehicleId, array $ids): array {
 		if ($ids === []) {
@@ -663,26 +671,22 @@ abstract class BaseMapper extends QBMapper {
 	}
 
 	/**
-	 * How many of one vehicle's rows named by uuid are live.
+	 * The rows these uuids name, on any vehicle and deleted ones too: the uuid's unique index
+	 * counts them all.
 	 *
 	 * @param list<string> $uuids
-	 * @throws \OCP\DB\Exception
+	 * @return list<T>
 	 */
-	public function countLive(int $vehicleId, array $uuids): int {
+	public function findAnyByUuids(array $uuids): array {
 		if ($uuids === []) {
-			return 0;
+			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select($qb->func()->count('id'))
+		$qb->select('*')
 			->from($this->tableName)
-			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->isNull('deleted_at'))
-			->andWhere(InList::in($qb, 'uuid', $uuids, IQueryBuilder::PARAM_STR_ARRAY));
-		$result = $qb->executeQuery();
-		$count = (int)$result->fetchOne();
-		$result->closeCursor();
+			->where(InList::in($qb, 'uuid', $uuids, IQueryBuilder::PARAM_STR_ARRAY));
 
-		return $count;
+		return $this->findEntities($qb);
 	}
 
 	/**
@@ -690,7 +694,6 @@ abstract class BaseMapper extends QBMapper {
 	 * fetched at most. A deleted row counts: an undo brings it back as it was.
 	 *
 	 * @param non-empty-list<string> $columns
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function anySet(int $vehicleId, array $columns): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -707,6 +710,47 @@ abstract class BaseMapper extends QBMapper {
 		}
 	}
 
+	/**
+	 * anySet() for many vehicles in one query: those of `$vehicleIds` with such a row.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @param non-empty-list<string> $columns
+	 * @return array<int, true>
+	 */
+	protected function anySetAmong(array $vehicleIds, array $columns): array {
+		return $this->vehiclesWhere(
+			$vehicleIds,
+			static fn (IQueryBuilder $qb) => $qb->expr()->orX(...array_map(static fn (string $column) => $qb->expr()->isNotNull($column), $columns)),
+		);
+	}
+
+	/**
+	 * Those of `$vehicleIds` with a row, deleted ones too, that `$where` takes: one query for the
+	 * whole list.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @param \Closure(IQueryBuilder): (string|\OCP\DB\QueryBuilder\ICompositeExpression) $where
+	 * @return array<int, true>
+	 */
+	protected function vehiclesWhere(array $vehicleIds, \Closure $where): array {
+		if ($vehicleIds === []) {
+			return [];
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where(InList::in($qb, 'vehicle_id', $vehicleIds, IQueryBuilder::PARAM_INT_ARRAY))
+			->andWhere($where($qb));
+		$result = $qb->executeQuery();
+		$ids = [];
+		while (($id = $result->fetchOne()) !== false) {
+			$ids[(int)$id] = true;
+		}
+		$result->closeCursor();
+
+		return $ids;
+	}
+
 	private function byUuid(string $uuid): IQueryBuilder {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')
@@ -718,18 +762,19 @@ abstract class BaseMapper extends QBMapper {
 
 	/**
 	 * Deleting is stamping `deleted_at`: the row stays for the trash and for a retention period
-	 * to purge, and the write is checked like any other.
+	 * to purge, and the write is checked like any other. A row another delete stamped first is a
+	 * 412, not gone: read again, it is the row a retried delete answers
+	 * (docs/api.md#retried-deletes).
 	 *
 	 * @param T $entity
 	 * @param int $expectedUpdatedAt the `updated_at` the client read
 	 * @return T
 	 * @throws StaleUpdateException if the row has changed, or has been soft-deleted, since
-	 * @throws \OCP\DB\Exception
 	 */
 	public function softDelete(BaseEntity $entity, int $expectedUpdatedAt): BaseEntity {
 		$entity->setDeletedAt($this->time->getTime());
 
-		return $this->updateChecked($entity, $expectedUpdatedAt);
+		return $this->written($entity, $expectedUpdatedAt, gone: false);
 	}
 
 	/**
@@ -743,7 +788,6 @@ abstract class BaseMapper extends QBMapper {
 	 * @param int $expectedUpdatedAt the `updated_at` the delete answered with
 	 * @return T
 	 * @throws StaleUpdateException if the row has changed since, or was never deleted
-	 * @throws \OCP\DB\Exception
 	 */
 	public function restoreChecked(BaseEntity $entity, int $expectedUpdatedAt): BaseEntity {
 		$id = $entity->getId();

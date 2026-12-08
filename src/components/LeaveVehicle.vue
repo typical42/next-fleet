@@ -7,14 +7,15 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import { computed, nextTick, ref, watch } from 'vue'
 
-import { readHeld } from '../services/api.js'
+import { ForbiddenError, NotFoundError, readHeld } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { roleWord } from '../utils/format.js'
+import { roleWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
+import { failureReason } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -27,7 +28,7 @@ const store = useVehiclesStore()
  * What the session holds on the vehicle, or null while unread, refused, or for the owner, who
  * holds no grant: then nothing shows, since an offer the server would refuse is worse than none.
  *
- * @type {import('vue').Ref<import('../services/api.js').Held|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Held|null>}
  */
 const held = ref(null)
 /** Whether the question stands: leaving has no undo, only the owner grants again. */
@@ -53,7 +54,7 @@ async function ask(open) {
 const groups = computed(() => (held.value?.groups ?? []).map((one) => one.display_name).join(', '))
 
 /**
- * @param {import('../services/api.js').Holder} one - who reads the vehicle
+ * @param {import('../services/api.types.js').Holder} one - who reads the vehicle
  * @return {string} their name, a group said as one, and their role
  */
 function holderWords(one) {
@@ -86,17 +87,6 @@ async function read() {
 watch(() => props.vehicle.uuid, read, { immediate: true })
 
 /**
- * The refusals of a leave whose grant was revoked meanwhile, by the server's English words: 403
- * without another way in, 404 with one or once the vehicle is gone. The rest show as sent.
- *
- * @type {Record<string, () => string>}
- */
-const REFUSALS = {
-	'Not yours': () => t('nextfleet', 'You have no access of your own to give back any more.'),
-	'No such vehicle': () => t('nextfleet', 'You have no access of your own to give back any more.'),
-}
-
-/**
  * Without a group still reaching it the vehicle leaves the store, and this screen with it
  * (src/App.vue).
  */
@@ -113,7 +103,11 @@ async function leave() {
 			root.value?.querySelector('.leave__group')?.focus()
 		}
 	} catch (error) {
-		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'You could not leave: {reason}', { reason: error.message })
+		// The grant was revoked meanwhile: 403 without another way in, 404 with one or once the
+		// vehicle is gone.
+		failure.value = error instanceof ForbiddenError || error instanceof NotFoundError
+			? t('nextfleet', 'You have no access of your own to give back any more.')
+			: t('nextfleet', 'You could not leave: {reason}', { reason: failureReason(error) })
 	} finally {
 		leaving.value = false
 	}

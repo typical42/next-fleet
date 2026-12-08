@@ -35,7 +35,6 @@ class PartnerMapper extends BaseMapper {
 	 * hands back every spelling it counts as one, and a variant spelling is its own record.
 	 *
 	 * @param string $name as Partner::nameOf() gives it
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByName(string $userId, string $name): ?Partner {
 		$qb = $this->db->getQueryBuilder();
@@ -56,14 +55,13 @@ class PartnerMapper extends BaseMapper {
 	}
 
 	/**
-	 * Deletes the owner's whole list as PartnerService::delete() takes one record: the name, the
+	 * Deletes the owner's whole list, each record as a partner's delete takes it: the name, the
 	 * address and the note go, and the rows stay as tombstones that each trip keeps as its mark
 	 * (Trip::linkPartner()). The trips themselves are not touched, as an erasure moves no token
 	 * (BaseMapper::pseudonymise()). The records' tokens need not pass the old ones either: the
 	 * erasure renames these rows, so every sync starts over (ErasureService::erase()).
 	 *
 	 * @return int how many live records it deleted
-	 * @throws \OCP\DB\Exception
 	 */
 	public function eraseListOf(string $userId): int {
 		$now = $this->time->getTime();
@@ -92,7 +90,6 @@ class PartnerMapper extends BaseMapper {
 	 *
 	 * @param list<int> $ids
 	 * @return array<int, Partner>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyOf(array $ids): array {
 		$byId = [];
@@ -113,7 +110,6 @@ class PartnerMapper extends BaseMapper {
 	 * The owner's live list, by name.
 	 *
 	 * @return list<Partner>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOf(string $userId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -133,7 +129,6 @@ class PartnerMapper extends BaseMapper {
 	 *
 	 * @param list<string> $userIds
 	 * @return list<Partner>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findChangedOf(array $userIds, ?int $since): array {
 		if ($userIds === []) {
@@ -157,7 +152,6 @@ class PartnerMapper extends BaseMapper {
 	 * vehicles may read them, and the address and the note are the owner's alone.
 	 *
 	 * @return array<int, string> by record id
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findNamesOf(string $userId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -180,11 +174,11 @@ class PartnerMapper extends BaseMapper {
 	/**
 	 * The live record in the owner's list that the latest live trip with one of these texts links:
 	 * a spelling the record lost to a rename or a merge still finds it. The text and the owner
-	 * match byte for byte, for the reason findByName() gives. The trips come in pages: the driver
-	 * buffers a whole result, and a renamed record may keep thousands of them.
+	 * match byte for byte: a case- or accent-blind collation hands back every spelling it counts
+	 * as one. The trips come in pages: the driver buffers a whole result, and a renamed record may
+	 * keep thousands of them.
 	 *
 	 * @param non-empty-list<string> $texts
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLinkedByText(string $userId, array $texts): ?Partner {
 		$qb = $this->db->getQueryBuilder();

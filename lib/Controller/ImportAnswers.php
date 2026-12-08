@@ -46,8 +46,9 @@ trait ImportAnswers {
 	}
 
 	/**
-	 * And the one only the import meets: a file that is no longer the one its preview read.
-	 * Kept apart from reading() so the preview's type does not promise a 409 it cannot give.
+	 * The refusals of the import itself: reading()'s, and a 409 for a file that is no longer the
+	 * one its preview read. Kept apart from reading() so the preview's type does not promise a 409
+	 * it cannot give.
 	 *
 	 * @template T of DataResponse
 	 * @param \Closure(): T $call

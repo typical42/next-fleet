@@ -24,6 +24,9 @@ This takes about five minutes.
    The vehicle page opens.
    The **Odometer** tile shows your reading.
 
+The vehicle gets the units of your Nextcloud locale, for example miles and US gallons for **English (United States)**.
+To use other units, see [Settings](settings.md).
+
 All fields are optional.
 You can add the rest later with **Edit vehicle**.
 Without an engine, you cannot record fuel or charging yet.
@@ -32,7 +35,7 @@ Without an engine, you cannot record fuel or charging yet.
 
 1. On the vehicle page, click **New entry**.
 2. In **Entry type**, click **Energy**.
-3. Type the **Amount (l)** and the **Total price**.
+3. Type the **Amount** and the **Total price**.
 4. In **Counter reading**, type the reading on the dashboard.
 5. Click **Save**.
 
@@ -46,7 +49,8 @@ After the second full tank, NextFleet shows the consumption.
 |---|---|
 | Entry | One record on a vehicle: a trip, an energy entry, a maintenance record, an expense or a counter reading. |
 | Energy entry | A fill-up of fuel or a charge of the battery. |
-| Counter | The odometer in kilometres, or the hour meter in engine hours. |
+| Counter | The odometer in kilometres or miles, or the hour meter in engine hours. |
+| Units | The counter unit, the volume unit, the gas unit and the consumption unit of a vehicle. Each vehicle keeps the units that you record its values in. |
 | Timeline | All entries of a vehicle, newest first. |
 | Owner | The user who added the vehicle. |
 | Partner | The business partner that a trip names. Each owner has one list of partners for all of their vehicles. |

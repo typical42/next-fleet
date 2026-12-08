@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\PartnerService;
+use OCA\NextFleet\Service\Pool\PartnerService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -100,7 +100,8 @@ class PartnerController extends Controller {
 	}
 
 	/**
-	 * The same as a CSV file to save. No CSRF token and a rate limit, as ReportController::csv().
+	 * The partner's trips as a CSV file to save. No CSRF token, since a download is a navigation
+	 * and carries none; rate-limited like every export (docs/security.md).
 	 *
 	 * @param string $record the partner's uuid
 	 */

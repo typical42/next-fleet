@@ -10,9 +10,9 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
@@ -151,6 +151,74 @@ class TakeNowTest extends TestCase {
 		$this->vehicles->update(self::OWNER, $this->vehicle->getUuid(), $read->getUpdatedAt(), ['booking_approval_rule' => Vehicle::APPROVAL_NEVER]);
 
 		$this->assertNull($this->bookings->book(self::DRIVER, $this->vehicle->getUuid(), $this->now())['approval']);
+	}
+
+	/**
+	 * A take-now its driver moves, as the handover sheet's retry does after a lost answer, is still
+	 * taken now while the car is back by midnight. Kept past the day, it asks.
+	 */
+	public function testATakeNowMovedWithinTheDayStillAsksNobody(): void {
+		$this->grant(self::DRIVER, 'user');
+		$taken = $this->bookings->book(self::DRIVER, $this->vehicle->getUuid(), $this->now());
+
+		$moved = $this->move(self::DRIVER, $taken, $taken['starts_at'], $taken['ends_at'] + 60);
+		$this->assertNull($moved['approval'], 'a take-now moved within the day became a request');
+		$this->assertContains('check_out', $moved['may']);
+
+		$kept = $this->move(self::DRIVER, $moved, $moved['starts_at'], $moved['starts_at'] + 86400);
+		$this->assertSame(Booking::REQUESTED, $kept['approval']);
+	}
+
+	/**
+	 * A booking asked back and moved to now is the booker's answer, so it asks again: what was
+	 * asked is answered, not taken back.
+	 */
+	public function testABookingAskedBackAndMovedToNowAsksAgain(): void {
+		$this->grant(self::DRIVER, 'user');
+		$ahead = $this->now();
+		$requested = $this->bookings->book(self::DRIVER, $this->vehicle->getUuid(), ['starts_at' => $ahead['starts_at'] + 3600, 'ends_at' => $ahead['ends_at'] + 3600] + $ahead);
+		$asked = $this->bookings->answer(self::OWNER, $this->vehicle->getUuid(), $requested['uuid'], $requested['updated_at'], Booking::ASKED, ['comment' => 'Why?']);
+
+		$now = $this->now();
+		$moved = $this->move(self::DRIVER, $asked, $now['starts_at'], $now['ends_at']);
+		$this->assertSame([Booking::REQUESTED, null], [$moved['approval'], $moved['approval_by']], 'a question moved to now was taken back');
+	}
+
+	/** A driver the owner blocked asks when they move a booking to now, as a take-now of theirs does. */
+	public function testABlockedDriverMovingABookingToNowAsks(): void {
+		$this->grant(self::DRIVER, 'user', ['take_now' => false]);
+		$ahead = $this->now();
+		$requested = $this->bookings->book(self::DRIVER, $this->vehicle->getUuid(), ['starts_at' => $ahead['starts_at'] + 3600, 'ends_at' => $ahead['ends_at'] + 3600] + $ahead);
+		$approved = $this->bookings->answer(self::OWNER, $this->vehicle->getUuid(), $requested['uuid'], $requested['updated_at'], Booking::APPROVED, []);
+
+		$now = $this->now();
+		$this->assertSame(Booking::REQUESTED, $this->move(self::DRIVER, $approved, $now['starts_at'], $now['ends_at'])['approval']);
+	}
+
+	/** An approved booking its driver moves to now stands as taken now; its answer stays on record. */
+	public function testAnApprovedBookingMovedToNowStands(): void {
+		$this->grant(self::DRIVER, 'user');
+		$ahead = $this->now();
+		$asked = $this->bookings->book(self::DRIVER, $this->vehicle->getUuid(), ['starts_at' => $ahead['starts_at'] + 3600, 'ends_at' => $ahead['ends_at'] + 3600] + $ahead);
+		$approved = $this->bookings->answer(self::OWNER, $this->vehicle->getUuid(), $asked['uuid'], $asked['updated_at'], Booking::APPROVED, []);
+
+		$now = $this->now();
+		$moved = $this->move(self::DRIVER, $approved, $now['starts_at'], $now['ends_at']);
+		$this->assertSame([Booking::APPROVED, self::OWNER], [$moved['approval'], $moved['approval_by']]);
+		$this->assertContains('check_out', $moved['may']);
+	}
+
+	/**
+	 * @param array<string, mixed> $booking as the service answered it
+	 * @return array<string, mixed> the booking as moved
+	 */
+	private function move(string $userId, array $booking, int $start, int $end): array {
+		return $this->bookings->change($userId, $this->vehicle->getUuid(), $booking['uuid'], $booking['updated_at'], [
+			'starts_at' => $start,
+			'starts_at_off' => $booking['starts_at_off'],
+			'ends_at' => $end,
+			'ends_at_off' => $booking['ends_at_off'],
+		]);
 	}
 
 	/**

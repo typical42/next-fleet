@@ -9,8 +9,9 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Jurisdiction;
 
 /**
- * What one country answers about a vehicle registered in it: how it is named, and what a vehicle
- * created under it takes for the fields the create sheet does not ask for (docs/ui.md).
+ * What one country answers about a vehicle registered in it: how it is named, its currency, and
+ * the law the vehicle keeps. Never a unit: the vehicle names its own
+ * (docs/adr/0014-a-measured-value-keeps-its-unit.md), and a rate names the unit it pays for.
  *
  * Internal seam, not a public API - see docs/contributing.md. A profile that cannot answer says so
  * rather than guessing, and every caller has to tolerate that.
@@ -28,13 +29,6 @@ interface IJurisdiction {
 	 * screen's concern into the seam.
 	 */
 	public function displayName(): string;
-
-	/**
-	 * The `odo_unit` a new vehicle takes - `km` or `h`, never a display unit. Miles are a
-	 * rendering of kilometres, not a second way to store them
-	 * (docs/contributing.md#rules-that-keep-the-seam-honest).
-	 */
-	public function odoUnit(): string;
 
 	/**
 	 * ISO 4217, or null where the jurisdiction has none and the vehicle states its own. Null is

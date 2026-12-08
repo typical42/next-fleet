@@ -17,16 +17,78 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<Booking>
  */
 class BookingMapper extends BaseMapper {
+	/** The columns that hold a value on the counter: the handovers'. */
+	private const COUNTED = ['out_odo', 'in_odo'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_bookings', Booking::class);
 	}
 
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
 	/**
-	 * The booker as well as the author: a booking names the person who plans to drive, and the
-	 * one who answered it.
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
+	}
+
+	/**
+	 * The booker as well as the author: a booking names the person who plans to drive, the one
+	 * who answered it, and who handed the car over and took it back.
 	 */
 	protected function accountColumns(): array {
-		return ['user_id', 'created_by', 'approval_by'];
+		return ['user_id', 'created_by', 'approval_by', 'out_by', 'in_by'];
+	}
+
+	/**
+	 * Every vehicle the account has a booking on that is not yet back, for an erasure to hold
+	 * (ErasureService::erase()).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsOf(string $userId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+			->andWhere($qb->expr()->orX(
+				$qb->expr()->eq('state', $qb->createNamedParameter(Booking::BOOKED)),
+				$qb->expr()->eq('state', $qb->createNamedParameter(Booking::OUT)),
+			))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
+	}
+
+	/**
+	 * Every vehicle, trashed ones too, with a `booked` booking not over at `now`: what lapse() could
+	 * cancel (LapsedBookings).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsBooked(int $now): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('state', $qb->createNamedParameter(Booking::BOOKED)))
+			->andWhere($qb->expr()->gt('ends_at', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
 	}
 
 	/**
@@ -36,7 +98,6 @@ class BookingMapper extends BaseMapper {
 	 * logged, however long ago it ended.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findSpanning(int $vehicleId, int $from, ?int $to): array {
 		$qb = $this->db->getQueryBuilder();
@@ -65,9 +126,7 @@ class BookingMapper extends BaseMapper {
 
 	/**
 	 * The booking the vehicle is out under, if any. Check-out refuses a second, so there is one at
-	 * most; the caller holds the vehicle for the same reason findLiveOverlapping()'s does.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * most. The caller holds the vehicle, or two check-outs at once could both find none.
 	 */
 	public function findOut(int $vehicleId): ?Booking {
 		$qb = $this->db->getQueryBuilder();
@@ -95,7 +154,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param list<Booking> $bookings
 	 * @return array<int, int> by booking id; one not taken, or with neither to go by, is left out
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findCountersAtOut(array $bookings): array {
 		$ids = [];
@@ -114,7 +172,8 @@ class BookingMapper extends BaseMapper {
 		$counters = [];
 		foreach ($instants as $at) {
 			$id = $at['id'];
-			// Rows sharing an instant come by id, so the last one read wins, as it does there.
+			// Rows sharing an instant come by id, so the last one read wins: the newest by the
+			// order of OdoReadingMapper::findNewestAtOrBefore().
 			$reading = end($readings[$id]);
 			$return = end($returns[$id]);
 			if ($reading !== false || $return !== false) {
@@ -131,7 +190,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param non-empty-list<int> $ids
 	 * @return list<array{id: int, vehicle_id: int, read_at: ?int, in_at: ?int}>
-	 * @throws \OCP\DB\Exception
 	 */
 	private function instantsAtOut(array $ids): array {
 		$qb = $this->db->getQueryBuilder();
@@ -181,7 +239,6 @@ class BookingMapper extends BaseMapper {
 	 * @param 'read_at'|'in_at' $instant
 	 * @param list<array{id: int, vehicle_id: int, read_at: ?int, in_at: ?int}> $bookings
 	 * @return array<int, list<int>> every booking id, its list empty when nothing stood there
-	 * @throws \OCP\DB\Exception
 	 */
 	private function atInstants(string $table, string $instant, array $bookings): array {
 		$found = array_fill_keys(array_column($bookings, 'id'), []);
@@ -232,7 +289,6 @@ class BookingMapper extends BaseMapper {
 	 * by start: the ones still to be answered.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findWaiting(int $vehicleId, int $now): array {
 		$qb = $this->waiting();
@@ -246,7 +302,6 @@ class BookingMapper extends BaseMapper {
 	 * Every vehicle's bookings that waited for an answer until their end came, by start.
 	 *
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findWaitingEnded(int $now): array {
 		$qb = $this->waiting();
@@ -275,7 +330,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findPooled(array $vehicleIds, string $userId, int $now, int $until): array {
 		if ($vehicleIds === []) {
@@ -310,7 +364,6 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @param int|null $exceptId the booking being changed, which cannot collide with itself
 	 * @return list<Booking>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLiveOverlapping(int $vehicleId, int $from, int $to, int $now, ?int $exceptId = null): array {
 		$qb = $this->db->getQueryBuilder();

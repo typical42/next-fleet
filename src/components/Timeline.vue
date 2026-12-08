@@ -15,17 +15,19 @@ import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRe
 import { closeGap, ConflictError, readGaps, readTimeline, RefusedError, resetReading } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { formatCount, formatMonth, fullMoment, monthKey } from '../utils/format.js'
+import { formatMonth, fullMoment, monthKey } from '../utils/dates.js'
+import { formatCounter } from '../utils/unitWords.js'
 import TimelineRow from './TimelineRow.vue'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The vehicle's documents; those linked to an entry show on its row.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Document[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Document[]>}
 	 */
 	papers: { type: Array, default: () => [] },
 })
@@ -48,7 +50,7 @@ const WINDOW = 4
  * Every page read so far, in order. Rows are marked raw: a row is replaced, never changed in
  * place, so Vue need not watch every field of thousands.
  *
- * @type {import('vue').ShallowRef<import('../services/api.js').Entry[][]>}
+ * @type {import('vue').ShallowRef<import('../services/api.types.js').Entry[][]>}
  */
 const pages = shallowRef([])
 /** The first page on screen. */
@@ -66,7 +68,7 @@ const unread = ref(true)
  * The vehicle's Gaps, whole rather than paged, or null until read. Read only under Logbook Mode
  * (docs/architecture.md#logbook-mode).
  *
- * @type {import('vue').Ref<import('../services/api.js').Gap[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Gap[]|null>}
  */
 const gaps = ref(null)
 
@@ -83,7 +85,7 @@ const chips = computed(() => [
 
 /**
  * The rows under their months. Grouped here, not by the server, because the month's words are the
- * reader's locale (src/utils/format.js). The list is ordered, so one pass groups it.
+ * reader's locale (src/utils/dates.js). The list is ordered, so one pass groups it.
  */
 const groups = computed(() => {
 	// A Gap belongs to the month of the trip whose claim opened it, which is where that trip's row is.
@@ -94,7 +96,7 @@ const groups = computed(() => {
 		unaccounted.set(key, (unaccounted.get(key) ?? 0) + gap.distance)
 	}
 
-	/** @type {{key: string, month: string, gap: string, rows: import('../services/api.js').Entry[]}[]} */
+	/** @type {{key: string, month: string, gap: string, rows: import('../services/api.types.js').Entry[]}[]} */
 	const months = []
 	for (const entry of rows.value) {
 		const key = monthKey(entry.occurred_at, entry.occurred_at_off)
@@ -103,7 +105,7 @@ const groups = computed(() => {
 			months.push({
 				key,
 				month: formatMonth(entry.occurred_at, entry.occurred_at_off),
-				gap: distance === undefined ? '' : `${formatCount(distance)} ${props.vehicle.odo_unit}`,
+				gap: distance === undefined ? '' : formatCounter(distance, props.vehicle.odo_unit),
 				rows: [],
 			})
 		}
@@ -127,7 +129,7 @@ function entryKey(type, uuid) {
 
 /** Each entry's linked documents. */
 const papersOf = computed(() => {
-	/** @type {Map<string, import('../services/api.js').Document[]>} */
+	/** @type {Map<string, import('../services/api.types.js').Document[]>} */
 	const linked = new Map()
 	for (const paper of props.papers) {
 		if (paper.linked_uuid !== null) {
@@ -142,7 +144,7 @@ const papersOf = computed(() => {
 /**
  * The Gap the driver is being asked about, or null when no question is open.
  *
- * @type {import('vue').Ref<import('../services/api.js').Gap|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Gap|null>}
  */
 const closing = ref(null)
 const closingFailure = ref('')
@@ -158,7 +160,7 @@ const question = computed(() => {
 	}
 
 	return t('nextfleet', 'Record {distance} driven between {from} and {to} as one private trip?', {
-		distance: `${formatCount(gap.distance)} ${props.vehicle.odo_unit}`,
+		distance: formatCounter(gap.distance, props.vehicle.odo_unit),
 		from: fullMoment(gap.from_at, gap.from_at_off),
 		to: fullMoment(gap.to_at, gap.to_at_off),
 	})
@@ -221,9 +223,11 @@ onMounted(reload)
 
 // Each starts the list over from the top. A chip: the previous chip's cursor names a place in an
 // order the narrower list lacks (docs/architecture.md#the-timeline). A vehicle: the shell swaps it
-// under one screen (src/App.vue). Logbook Mode switched on: its Gaps were never read. An open Gap
-// question belongs to the list it was asked from.
-watch([chip, () => props.vehicle.uuid, () => props.vehicle.logbook_mode === true], () => {
+// under one screen (src/App.vue). Logbook Mode switched on: its Gaps were never read. The
+// consumption unit: the server works each fill-up's figure out in it. A unit of the values: a
+// conversion elsewhere changed every row. An open Gap question belongs to the list it was asked from.
+const UNITS = ['consumption_unit', 'odo_unit', 'volume_unit', 'gas_unit']
+watch([chip, () => props.vehicle.uuid, () => props.vehicle.logbook_mode === true, () => UNITS.map((column) => props.vehicle[column]).join()], () => {
 	closing.value = null
 	reload()
 })
@@ -321,7 +325,7 @@ function scrollerOf(element) {
 
 /**
  * One page. A refusal keeps every row already on screen: the list is behind, not lost, and the
- * retry is the way on (docs/ui.md).
+ * retry is the way on.
  *
  * @param {number} question - the list this page was asked for
  * @return {Promise<void>} when the page is in, or the refusal is on screen
@@ -351,7 +355,7 @@ async function page(question) {
 		}
 	} catch (error) {
 		if (question === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	} finally {
 		// A superseded page leaves these to the one that replaced it, which is still reading.
@@ -363,7 +367,7 @@ async function page(question) {
 }
 
 /**
- * @param {import('../services/api.js').Gap} gap - the Gap a row offered to close
+ * @param {import('../services/api.types.js').Gap} gap - the Gap a row offered to close
  */
 function ask(gap) {
 	closing.value = gap
@@ -397,7 +401,7 @@ async function confirm() {
 			closingFailure.value = t('nextfleet', 'This gap has changed since it was read. The timeline shows it as it is now.')
 			await reload()
 		} else {
-			closingFailure.value = error.message
+			closingFailure.value = failureWords(error)
 		}
 	} finally {
 		writing.value = false
@@ -409,19 +413,19 @@ const rowFailure = ref('')
 
 /**
  * Voids a Reconciliation Trip a later trip overtook, with the way back the sheet's void has
- * (store.strike()). Read again either way: the voided row goes, or a moved one shows as it is now.
+ * (store.deleteEntry()). Read again either way: the voided row goes, or a moved one shows as it is now.
  *
- * @param {import('../services/api.js').Entry} entry - the row
+ * @param {import('../services/api.types.js').Entry} entry - the row
  * @return {Promise<void>} when it is voided and the list read again, or the refusal is on screen
  */
-async function strike(entry) {
+async function voidTrip(entry) {
 	rowFailure.value = ''
 	try {
-		await store.strike(props.vehicle.uuid, 'trip', entry.trip)
+		await store.deleteEntry(props.vehicle.uuid, 'trip', entry.trip)
 	} catch (error) {
 		rowFailure.value = error instanceof ConflictError
 			? t('nextfleet', 'This trip has changed since it was read. The timeline shows it as it is now.')
-			: error.message
+			: failureWords(error)
 	}
 	await reload()
 }
@@ -430,7 +434,7 @@ async function strike(entry) {
  * Answers a Reading in question with "the counter was replaced" (docs/architecture.md#odometer-rules,
  * rule 3). Read again either way: the answer moves the flags, the Gaps and the distances around it.
  *
- * @param {import('../services/api.js').Reading} reading - the Reading the row asked about
+ * @param {import('../services/api.types.js').Reading} reading - the Reading the row asked about
  * @return {Promise<void>} when it is answered and the list read again, or the refusal is on screen
  */
 async function answerReplaced(reading) {
@@ -443,7 +447,7 @@ async function answerReplaced(reading) {
 		} else if (error instanceof RefusedError && error.reason === 'not_in_question') {
 			rowFailure.value = t('nextfleet', 'This reading is no longer in question. The timeline shows it as it is now.')
 		} else {
-			rowFailure.value = error.message
+			rowFailure.value = failureWords(error)
 		}
 	}
 	await reload()
@@ -471,8 +475,9 @@ defineExpose({ reload })
 		<NcEmptyContent v-if="groups.length === 0 && !unread && failure === ''"
 			:name="t('nextfleet', 'Nothing recorded yet')"
 			:description="t('nextfleet', 'What happens to this vehicle is listed here, newest first.')">
-			<!-- Empty states do the teaching (docs/ui.md): the two ways to a first row. The import is
-			     the edit sheet's, so it asks what that sheet asks. -->
+			<!-- Empty states do the teaching
+			     (docs/ui.md#details-that-decide-whether-it-feels-easy): the two ways to a first
+			     row. The import is the edit sheet's, so it asks what that sheet asks. -->
 			<template #action>
 				<NcButton v-if="may(vehicle, 'log')" variant="primary" @click="$emit('new')">
 					{{ t('nextfleet', 'New entry') }}
@@ -491,7 +496,7 @@ defineExpose({ reload })
 
 		<div v-for="group in groups" :key="group.key" class="timeline__group">
 			<!-- Sticky, so a row's month stays on screen however far down one scrolls
-			     (docs/ui.md). -->
+			     (docs/ui.md#one-timeline-not-a-tab-per-table). -->
 			<h4 class="timeline__month">
 				{{ group.month }}
 				<span v-if="group.gap" class="timeline__gap">
@@ -508,7 +513,7 @@ defineExpose({ reload })
 					@close-gap="ask"
 					@open="$emit('open', $event)"
 					@reset="answerReplaced"
-					@void="strike" />
+					@void="voidTrip" />
 			</ul>
 		</div>
 

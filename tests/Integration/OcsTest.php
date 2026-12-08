@@ -10,22 +10,22 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\Ocs;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\InboxService;
-use OCA\NextFleet\Service\KpiService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\PreferencesService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\PreferencesService;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\InboxService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\KpiService;
+use OCA\NextFleet\Service\Figures\TimelineService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\AppFramework\OCS\OCSForbiddenException;
@@ -242,6 +242,12 @@ class OcsTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_PRECONDITION_FAILED, $stale->getStatus());
 		$this->assertSame(['message' => 'Changed since you read it', 'conflict' => true], $stale->getData());
+
+		// The offset reaches the service, which reads today where the caller is by it.
+		$unplaced = $reminders(['updated_at' => $reminder['updated_at'], 'until' => '2036-05-01', 'off' => 'evening'])->snooze($this->uuid, $reminder['uuid']);
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $unplaced->getStatus());
+		$this->assertSame(['message' => 'off is a UTC offset in minutes'], $unplaced->getData());
 	}
 
 	public function testRecipients(): void {
@@ -286,6 +292,29 @@ class OcsTest extends TestCase {
 
 		$this->assertSame(Http::STATUS_CONFLICT, $clash->getStatus());
 		$this->assertSame($booking['uuid'], self::data($clash)['booking']['uuid']);
+	}
+
+	/** A handover may carry the token it read; one that is no number is refused, not dropped. */
+	public function testAHandoverChecksTheTokenItCarries(): void {
+		$start = time() - time() % 60;
+		$span = ['starts_at' => $start, 'starts_at_off' => 120, 'ends_at' => $start + 3 * 3600, 'ends_at_off' => 120];
+		$booking = self::data($this->ocs(Ocs\BookingController::class, BookingService::class, $span)->create($this->uuid));
+		$handover = ['odo' => 1000, 'at_off' => 120];
+		$take = fn (array $token): DataResponse => $this->ocs(Ocs\BookingController::class, BookingService::class, $handover + $token)->checkOut($this->uuid, $booking['uuid']);
+
+		$this->assertSame(Http::STATUS_BAD_REQUEST, $take(['updated_at' => 'yesterday'])->getStatus());
+		$this->assertSame(Http::STATUS_PRECONDITION_FAILED, $take(['updated_at' => $booking['updated_at'] - 1])->getStatus());
+		$this->assertSame(Http::STATUS_OK, $take(['updated_at' => $booking['updated_at']])->getStatus());
+		$this->assertSame(Http::STATUS_PRECONDITION_FAILED, $take(['updated_at' => $booking['updated_at']])->getStatus());
+		// A form that sends the field empty sends none: the state decides.
+		foreach ([[], ['updated_at' => '']] as $none) {
+			$untokened = $take($none);
+			$this->assertSame(Http::STATUS_BAD_REQUEST, $untokened->getStatus());
+			$this->assertSame('only a booking not yet taken changes, is cancelled or is checked out', self::data($untokened)['message']);
+		}
+
+		$back = $this->ocs(Ocs\BookingController::class, BookingService::class, $handover + ['updated_at' => $booking['updated_at']])->checkIn($this->uuid, $booking['uuid']);
+		$this->assertSame(Http::STATUS_PRECONDITION_FAILED, $back->getStatus());
 	}
 
 	/** The owner is no account, so the only write here is one refused before anything is stored. */

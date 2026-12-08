@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\ExpenseService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -41,6 +41,11 @@ class ExpenseController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** ExpenseService does not say whether the vehicle or its expense is gone. */
+	private function missing(): string {
+		return 'No such vehicle or expense';
+	}
+
 	/**
 	 * Log an Expense
 	 *
@@ -49,6 +54,7 @@ class ExpenseController extends OCSController {
 	 * @param string $uuid the vehicle's uuid
 	 * @param int|null $spent_at required: when, unix seconds
 	 * @param int|null $spent_at_off required: its UTC offset in minutes
+	 * @param string|null $spent_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param int|null $amount required: cents paid
 	 * @param string|null $category insurance, tax, toll, parking, fine, lease or other
 	 * @param int|null $vat_rate basis points; null is not stated, never zero
@@ -70,6 +76,7 @@ class ExpenseController extends OCSController {
 		string $uuid,
 		mixed $spent_at = null,
 		mixed $spent_at_off = null,
+		mixed $spent_at_tz = null,
 		mixed $amount = null,
 		mixed $category = null,
 		mixed $vat_rate = null,
@@ -118,6 +125,7 @@ class ExpenseController extends OCSController {
 	 * @param int|null $updated_at required: the Expense's `updated_at` as the caller read it
 	 * @param int|null $spent_at required: when, unix seconds
 	 * @param int|null $spent_at_off required: its UTC offset in minutes
+	 * @param string|null $spent_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param int|null $amount required: cents paid
 	 * @param string|null $category insurance, tax, toll, parking, fine, lease or other
 	 * @param int|null $vat_rate basis points; null is not stated, never zero
@@ -139,6 +147,7 @@ class ExpenseController extends OCSController {
 		mixed $updated_at = null,
 		mixed $spent_at = null,
 		mixed $spent_at_off = null,
+		mixed $spent_at_tz = null,
 		mixed $amount = null,
 		mixed $category = null,
 		mixed $vat_rate = null,

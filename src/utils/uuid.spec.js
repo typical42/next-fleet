@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { newUuid } from './uuid.js'
 
-/** What the server takes as a `client_uuid`: version 4, lowercase (lib/Service/Once.php). */
+/** What the server takes as a `client_uuid`: version 4, lowercase (lib/Service/Entries/Once.php). */
 const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 describe('newUuid', () => {

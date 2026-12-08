@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -86,13 +86,16 @@ class VehicleController extends OCSController {
 	 * @param string|null $vehicle_type car, motorcycle, van, truck, trailer, tractor or generator
 	 * @param string|null $engine petrol, diesel, lpg, cng, electric or hybrid
 	 * @param list<string>|null $energy_types what it fills up with: petrol, diesel, lpg, cng, electric
-	 * @param int|null $tank_ml the tank in millilitres
+	 * @param int|null $tank_ml the tank in thousandths of volume_unit
 	 * @param int|null $battery_wh the battery in watt-hours
 	 * @param string|null $first_reg first registered, YYYY-MM-DD
 	 * @param string|null $disposed_at sold or scrapped, YYYY-MM-DD
 	 * @param string|null $vin the vehicle identification number
-	 * @param string|null $odo_unit km, or h for engine hours
-	 * @param string|null $second_unit h, for a vehicle that counts engine hours beside km
+	 * @param string|null $odo_unit km, mi, or h for engine hours; it stays once a counter value is recorded in it
+	 * @param string|null $volume_unit l, us_gal or uk_gal, what a liquid is filled in; it stays once a liquid fill-up or tank_ml is in it
+	 * @param string|null $gas_unit kg, m3 or gge, what CNG is filled in; it stays once a CNG fill-up is in it
+	 * @param string|null $consumption_unit l_100km, km_l, mpg_us or mpg_uk, how a liquid's consumption is shown; it changes at any time
+	 * @param string|null $second_unit h, for a vehicle that counts engine hours beside km or mi
 	 * @param int|null $purchase_price in cents
 	 * @param int|null $residual_est what it would sell for, in cents
 	 * @param string|null $currency an ISO 4217 code
@@ -136,6 +139,9 @@ class VehicleController extends OCSController {
 		mixed $disposed_at = null,
 		mixed $vin = null,
 		mixed $odo_unit = null,
+		mixed $volume_unit = null,
+		mixed $gas_unit = null,
+		mixed $consumption_unit = null,
 		mixed $second_unit = null,
 		mixed $purchase_price = null,
 		mixed $residual_est = null,
@@ -177,13 +183,16 @@ class VehicleController extends OCSController {
 	 * @param string|null $vehicle_type car, motorcycle, van, truck, trailer, tractor or generator
 	 * @param string|null $engine petrol, diesel, lpg, cng, electric or hybrid
 	 * @param list<string>|null $energy_types what it fills up with: petrol, diesel, lpg, cng, electric
-	 * @param int|null $tank_ml the tank in millilitres
+	 * @param int|null $tank_ml the tank in thousandths of volume_unit
 	 * @param int|null $battery_wh the battery in watt-hours
 	 * @param string|null $first_reg first registered, YYYY-MM-DD
 	 * @param string|null $disposed_at sold or scrapped, YYYY-MM-DD
 	 * @param string|null $vin the vehicle identification number
-	 * @param string|null $odo_unit km, or h for engine hours
-	 * @param string|null $second_unit h, for a vehicle that counts engine hours beside km
+	 * @param string|null $odo_unit km, mi, or h for engine hours; it stays once a counter value is recorded in it
+	 * @param string|null $volume_unit l, us_gal or uk_gal, what a liquid is filled in; it stays once a liquid fill-up or tank_ml is in it
+	 * @param string|null $gas_unit kg, m3 or gge, what CNG is filled in; it stays once a CNG fill-up is in it
+	 * @param string|null $consumption_unit l_100km, km_l, mpg_us or mpg_uk, how a liquid's consumption is shown; it changes at any time
+	 * @param string|null $second_unit h, for a vehicle that counts engine hours beside km or mi
 	 * @param int|null $purchase_price in cents
 	 * @param int|null $residual_est what it would sell for, in cents
 	 * @param string|null $currency an ISO 4217 code
@@ -227,6 +236,9 @@ class VehicleController extends OCSController {
 		mixed $disposed_at = null,
 		mixed $vin = null,
 		mixed $odo_unit = null,
+		mixed $volume_unit = null,
+		mixed $gas_unit = null,
+		mixed $consumption_unit = null,
 		mixed $second_unit = null,
 		mixed $purchase_price = null,
 		mixed $residual_est = null,

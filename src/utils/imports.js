@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { formatCount } from './format.js'
+import { formatCount } from './numbers.js'
 import { t } from './l10n.js'
 
 /**
@@ -13,6 +13,7 @@ import { t } from './l10n.js'
  * @property {string} importer - the importer's key
  * @property {string} recordType - one of its record types
  * @property {boolean} counter - whether the file carries a counter, whose unit the server then asks
+ * @property {boolean} [gas] - whether its CNG amounts come without a unit; Spritmonitor states kilograms
  */
 
 /**
@@ -22,7 +23,7 @@ import { t } from './l10n.js'
  * @type {Format[]}
  */
 export const FORMATS = [
-	{ importer: 'lubelogger', recordType: 'fuel', counter: true },
+	{ importer: 'lubelogger', recordType: 'fuel', counter: true, gas: true },
 	{ importer: 'lubelogger', recordType: 'service', counter: true },
 	{ importer: 'lubelogger', recordType: 'repair', counter: true },
 	{ importer: 'lubelogger', recordType: 'upgrade', counter: true },
@@ -95,6 +96,8 @@ export function reasonWord(reason, column) {
 		refund: () => t('nextfleet', 'A refund would be a negative cost.'),
 		duplicate: () => t('nextfleet', 'Already there.'),
 		cells: () => t('nextfleet', 'The row has more cells than the file has columns.'),
+		// Hours or cubic metres of gas from any other unit (lib/Import/Values.php stored()).
+		unit: () => t('nextfleet', '{column} is in a unit that cannot be converted to the unit of the vehicle.', named),
 	}
 
 	return words[reason]?.() ?? (column === null ? reason : `${column}: ${reason}`)
@@ -167,18 +170,22 @@ export function placedWord(field, recordType) {
 }
 
 /**
- * Which units the file does not say and the user must: the distance of a counter column, and the
- * volume of a fill-up unless every one is a charge, which is in kWh whatever the tool.
+ * Which units the file does not say and the user must: the distance of a counter column, the volume
+ * of a fill-up of a liquid, and the gas unit of CNG where the format leaves it unsaid. A charge is in
+ * kWh whatever the tool. A counter of hours converts to no other unit, so its file is read in hours
+ * and nothing is asked.
  *
  * @param {Format} format - one of FORMATS
- * @param {{energy_types?: string[]|null}} vehicle - what it takes
- * @return {string[]} `distance`, `volume`, or neither
+ * @param {{energy_types?: string[]|null, odo_unit?: string}} vehicle - what it takes and counts in
+ * @return {string[]} of `distance`, `volume` and `gas`
  */
 export function unitsAsked(format, vehicle) {
-	const fuels = (vehicle.energy_types ?? []).some((one) => one !== 'electric')
+	const energies = vehicle.energy_types ?? []
+	const fuel = format.recordType === 'fuel'
 
 	return [
-		...(format.counter ? ['distance'] : []),
-		...(format.recordType === 'fuel' && fuels ? ['volume'] : []),
+		...(format.counter && vehicle.odo_unit !== 'h' ? ['distance'] : []),
+		...(fuel && energies.some((one) => one !== 'electric' && one !== 'cng') ? ['volume'] : []),
+		...(fuel && format.gas && energies.includes('cng') ? ['gas'] : []),
 	]
 }

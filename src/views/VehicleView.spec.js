@@ -343,7 +343,10 @@ describe('the vehicle screen', () => {
 		expect(/** @type {any} */ (wrapper.findComponent(VehicleBookings)).props('papers')).toEqual(papers)
 	})
 
-	/** What is coming due, then who has the car when, then the papers (docs/ui.md). */
+	/**
+	 * What is coming due, then who has the car when, then the papers
+	 * (docs/ui.md#the-bookings-section).
+	 */
 	it('shows the vehicle\'s bookings between the due banner and the documents', () => {
 		const wrapper = screen()
 

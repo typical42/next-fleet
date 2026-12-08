@@ -15,17 +15,18 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\ExportService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\KpiService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\MileageClaimExport;
-use OCA\NextFleet\Service\SyncService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\SyncService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\ExportService;
+use OCA\NextFleet\Service\Figures\KpiService;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
@@ -304,11 +305,44 @@ class HiddenCostsTest extends TestCase {
 		$fill = ['filled_at' => self::AT, 'filled_at_off' => 120, 'energy' => 'diesel', 'amount' => 1000, 'client_uuid' => $rows['their fill-up']];
 		$record = ['done_at' => self::AT, 'done_at_off' => 120, 'title' => 'Wipers', 'client_uuid' => $rows['their record']];
 
-		$this->assertNull($this->replayed(fn () => \OCP\Server::get(EnergyService::class)->record(self::DRIVER, $vehicle->getUuid(), $fill))['total']);
+		$replayed = $this->replayed(fn () => \OCP\Server::get(EnergyService::class)->record(self::DRIVER, $vehicle->getUuid(), $fill));
+		$this->assertNull($replayed['total']);
+		// Flagged as the row is, as the timeline flags it: the total is hidden, not missing.
+		$this->assertNotContains(EnergyService::NO_PRICE, $replayed['flags']);
 		$this->assertNull($this->replayed(fn () => \OCP\Server::get(MaintenanceService::class)->record(self::DRIVER, $vehicle->getUuid(), $record))['cost']);
 		// Refused as every row this create would not have written is: whose it is stays unsaid.
 		$this->expectException(\InvalidArgumentException::class);
 		\OCP\Server::get(ExpenseService::class)->record(self::DRIVER, $vehicle->getUuid(), ['spent_at' => self::AT, 'spent_at_off' => 120, 'amount' => 1, 'client_uuid' => $rows['their expense']]);
+	}
+
+	/**
+	 * A driver who cannot see the vehicle's costs sends each create again under its client uuid:
+	 * the retry answers what the first try answered, amounts and flags alike.
+	 */
+	public function testARetriedCreateAnswersADriverWhatTheFirstTryDid(): void {
+		$vehicle = $this->vehicle(shared: false);
+		$uuid = $vehicle->getUuid();
+		$client = static fn (int $n): string => sprintf('0195e2f1-%04x-4000-8000-%012x', $n, random_int(0, 0xffffffffffff));
+		$creates = [
+			'trip' => fn (array $f) => \OCP\Server::get(TripService::class)->record(self::DRIVER, $uuid, $f + ['started_at' => self::AT, 'started_at_off' => 120, 'ended_at' => self::AT + 3600, 'ended_at_off' => 120, 'start_odo' => 900, 'end_odo' => 1000, 'category' => 'business']),
+			'fill-up' => fn (array $f) => \OCP\Server::get(EnergyService::class)->record(self::DRIVER, $uuid, $f + ['filled_at' => self::AT + 7200, 'filled_at_off' => 120, 'energy' => 'diesel', 'amount' => 42000, 'total' => 7350, 'odo' => 1100]),
+			'record' => fn (array $f) => \OCP\Server::get(MaintenanceService::class)->record(self::DRIVER, $uuid, $f + ['done_at' => self::AT + 9000, 'done_at_off' => 120, 'title' => 'Wipers', 'cost' => 2500, 'odo' => 1150]),
+			'expense' => fn (array $f) => \OCP\Server::get(ExpenseService::class)->record(self::DRIVER, $uuid, $f + ['spent_at' => self::AT + 9600, 'spent_at_off' => 120, 'amount' => 900, 'category' => 'parking']),
+			// Below the fill-up's counter, so the chain flags it.
+			'reading' => fn (array $f) => \OCP\Server::get(OdometerService::class)->record(self::DRIVER, $uuid, $f + ['read_at' => self::AT + 10800, 'read_at_off' => 120, 'value' => 1050]),
+		];
+
+		$body = static fn (mixed $answer): mixed => json_decode((string)json_encode($answer), true);
+		foreach (array_values($creates) as $n => $create) {
+			$fields = ['client_uuid' => $client($n)];
+			$first = $body($create($fields));
+			try {
+				$create($fields);
+				$this->fail(array_keys($creates)[$n] . ' wrote a row of its own');
+			} catch (AlreadyCreatedException $replay) {
+				$this->assertSame($first, $body($replay->answer), array_keys($creates)[$n]);
+			}
+		}
 	}
 
 	/**

@@ -8,7 +8,7 @@ A vehicle is named by its UUID; [`nextfleet:vehicles`](#nextfleetvehicles) finds
 `occ help <command>` lists all options.
 
 **Output.**
-`vehicles`, `check`, `recompute`, `access`, `audit`, `pending` and `reminders` print a table.
+`vehicles`, `check`, `recompute`, `access`, `audit`, `pending`, `reminders` and `units` print a table.
 `--output=json` or `--output=json_pretty` prints JSON.
 Errors go to stderr, so the JSON stays valid.
 
@@ -45,7 +45,7 @@ Usage: `occ nextfleet:access <vehicle> [--all] [--output <format>]`
 
 ### nextfleet:audit
 
-Lists the audit trail of a vehicle and its trips, oldest first, with each field before and after.
+Lists the audit trail of a vehicle, its trips and the other rows a unit change converted, oldest first, with each field before and after.
 
 Usage: `occ nextfleet:audit <vehicle> [--entry <uuid>] [--since <date>] [--output <format>]`
 
@@ -57,6 +57,7 @@ Usage: `occ nextfleet:audit <vehicle> [--entry <uuid>] [--since <date>] [--outpu
 ### nextfleet:reminders
 
 Lists the open reminders of an account, most urgent first.
+The `odo_unit` column says what `due_odo` counts: `km`, `mi` or `h`.
 
 Usage: `occ nextfleet:reminders [<uid>] [--send] [--output <format>]`
 
@@ -64,7 +65,7 @@ Usage: `occ nextfleet:reminders [<uid>] [--send] [--output <format>]`
 |---|---|
 | `--send` | Run the hourly reminder job now, for all accounts: the reminders, the budget warnings, then the mail digests. |
 
-If the hourly job runs at the same time as `--send`, an account can get the news in two mails.
+An account gets one mail a day, also when the hourly job runs at the same time as `--send`.
 A failed mail goes to the Nextcloud log.
 With `--send --output=json` and no account, it prints `{"sent":true}` or `{"sent":false}`.
 
@@ -138,6 +139,7 @@ Usage: `occ nextfleet:restore <vehicle>`
 Gives a live vehicle to another owner.
 The grants stay.
 The old owner keeps **Viewer**, if the account still exists.
+The old owner's bookings that are not taken yet are cancelled, unless another grant lets them book.
 Bookings need approval stays as it was: the vehicle is set to **Always** or **Never**.
 The partners on the vehicle's trips go into the new owner's partner list.
 A partner of the same name there is used; any other is copied with its address and note.
@@ -150,6 +152,30 @@ The old owner's list stays as it is.
 
 Usage: `occ nextfleet:transfer <vehicle> <owner>`
 
+### nextfleet:units
+
+Changes the counter, volume or gas unit of a vehicle, as the owner can on the vehicle page ([Change the units of a vehicle](../user/vehicles.md#change-the-units-of-a-vehicle)).
+It works on any vehicle, whoever owns it.
+A deleted vehicle must first come out of the trash with [`nextfleet:restore`](#nextfleetrestore).
+A unit that you only name is relabelled: the numbers stay, and they mean the new unit from now on.
+A unit that you also give to `--convert` is converted: each value changes once, rounded to the whole unit or thousandth it is stored in.
+Hours and cubic metres of CNG are only relabelled.
+A vehicle in Logbook mode takes no conversion, only relabels.
+A vehicle with trips from a time when Logbook mode was on takes no conversion of its counter.
+The audit rows name `occ:units` as the author.
+The command prints the newest reading and fill-up before and after, how many values change, and each trip whose distance no longer fits its reading.
+
+Usage: `occ nextfleet:units <vehicle> [--odo-unit <unit>] [--volume-unit <unit>] [--gas-unit <unit>] [--convert <units>] [--dry-run] [--undo] [--output <format>]`
+
+| Option | Description |
+|---|---|
+| `--odo-unit` | The counter unit: `km`, `mi` or `h`. |
+| `--volume-unit` | The volume unit: `l`, `us_gal` or `uk_gal`. |
+| `--gas-unit` | The CNG unit: `kg`, `m3` or `gge`. |
+| `--convert` | The units to convert, for example `odo_unit,volume_unit`. |
+| `--dry-run` | Show what changes and write nothing. |
+| `--undo` | Take back the newest unit change of the vehicle. This works until a value in one of its units changes, for example a new reading. It takes no unit, no `--convert` and no `--dry-run`. |
+
 ### nextfleet:import
 
 Imports a CSV file from an account's Files into one of its vehicles, as that account.
@@ -161,7 +187,7 @@ Usage: `occ nextfleet:import <user> <vehicle> <path> [options]`
 |---|---|
 | `--importer` | `lubelogger` or `spritmonitor`. |
 | `--record-type` | The record type, for example `fuel`. |
-| `--units` | Distance and volume of the file, for example `km,l` or `mi,us_gal`. |
+| `--units` | Distance, volume and CNG of the file, for example `km,l`, `mi,us_gal,gge` or `h,l`. A LubeLogger file without a CNG unit is read in kilograms. Each value is changed to the unit of the vehicle. A file in hours goes only into a vehicle that counts hours. |
 | `--date-order` | `dmy` or `mdy`, when the dates can be read both ways. |
 | `--energy` | The energy, when the vehicle takes more than one. |
 | `--map` | A cost category and what it becomes, for example `"Steuer:expense.tax"` or `"Wäsche:skip"`. Repeat it as needed. |
@@ -176,6 +202,6 @@ Usage: `occ nextfleet:seed <user> [--grant-to <uid>] [--grant-to <uid>]`
 
 | Option | Description |
 |---|---|
-| `--grant-to` | Give this account driver access to two vehicles: one with a trip and a booking of its own, and a pool car whose costs drivers do not see, with a booking of its own waiting for approval. Give it a second time to add a second driver to the pool car. The pool car shows each booking rule: approval for all vehicles, a driver who needs approval also for **Take it now**, notices per person, and a booking for a driver. This option turns on **Bookings need approval** in the settings of `<user>`, so all vehicles of `<user>` that follow that setting need approval, not only the demo ones. |
+| `--grant-to` | Give this account driver access to two vehicles: one with a trip and a booking of its own, and a pool car whose costs drivers do not see, with a booking of its own waiting for approval. Give it a second time to add a second driver to the pool car. The first account also drives the five vehicles that measure in their own units, each with a handover that `<user>` took. The pool car shows each booking rule: approval for all vehicles, a driver who needs approval also for **Take it now**, notices per person, and a booking for a driver. This option turns on **Bookings need approval** in the settings of `<user>`, so all vehicles of `<user>` that follow that setting need approval, not only the demo ones. |
 
 Next: [Troubleshooting](troubleshooting.md)

@@ -50,5 +50,11 @@ Ranked by value for the effort.
   Distance lookup only on request.
 - A public read-only link to a vehicle's maintenance history, for a sale ([security](security.md#things-that-are-visible-in-the-real-world)).
 - A server-side report renderer, if a scheduled report ever needs a file nobody is there to print ([ADR 0005](adr/0005-no-pdf-library.md)).
+- Tenths of a mile or a kilometre on the counter, and a stored third decimal of a currency such as the Kuwaiti dinar.
+  Both change how every value is stored, which is an API v2 ([ADR 0009](adr/0009-the-ocs-api-v1-is-the-public-contract.md)).
+  Today the counter keeps whole units, and the screen rounds a third decimal half up to the hundredths the column keeps.
+- Hydrogen as an energy, in kilograms.
+- A second tank capacity, for a vehicle with petrol and CNG.
+  Today the tank measures the liquid only, so a CNG fill-up is never flagged as overfilled.
 
 Back to the [developer guide](developer/README.md).

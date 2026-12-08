@@ -17,7 +17,9 @@ use OCA\NextFleet\Migration\Version000009Date20261011000000;
 use OCA\NextFleet\Tests\Fixture\SchemaWrapper;
 use OCA\NextFleet\Tests\MigrationSteps as Steps;
 use OCA\NextFleet\Tests\SchemaExpectations;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\ISchemaWrapper;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\Migration\IOutput;
 use PHPUnit\Framework\TestCase;
@@ -54,7 +56,7 @@ class SchemaTest extends TestCase {
 	}
 
 	private function runSteps(SchemaWrapper $schema): void {
-		$steps = Steps::inOrder($this->database(), $this->createMock(ReminderRecipientMapper::class), $this->createMock(PartnerBackfill::class));
+		$steps = Steps::inOrder($this->database(), $this->createMock(ReminderRecipientMapper::class), $this->createMock(PartnerBackfill::class), $this->createMock(IAppConfig::class), $this->createMock(ITimeFactory::class));
 		foreach ($steps as $step) {
 			$asked = false;
 			$returned = $step->changeSchema(

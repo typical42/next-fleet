@@ -9,15 +9,17 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, deletePartner, mergePartner, NotFoundError, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
+import { ConflictError, deletePartner, listPartners, mergePartner, NotFoundError, OfflineError, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
 import PartnerDetail from './PartnerDetail.vue'
 
 // The CSV's address stays real: which file the button saves is the point.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	deletePartner: vi.fn(),
+	listPartners: vi.fn(),
 	mergePartner: vi.fn(),
 	readPartnerTrips: vi.fn(),
 	updatePartner: vi.fn(),
@@ -37,10 +39,10 @@ const BY_COUNTER = { uuid: 't-1', started_at: 1772438400, started_at_off: 60, en
 /** 2026-05-04, 3 hours by distance on the tractor. */
 const BY_DISTANCE = { uuid: 't-2', started_at: 1777888800, started_at_off: 120, ended_at: 1777899600, ended_at_off: 120, start_odo: null, end_odo: null, distance: 3, from_label: null, to_label: 'Field 4', purpose: null, partner: 'Müller GmbH', partner_uuid: 'p-1', category: 'business', reconciled: false }
 
-/** @type {import('../services/api.js').PartnerTrips} */
+/** @type {import('../services/api.types.js').PartnerTrips} */
 const TRIPS = {
 	partner: MUELLER,
-	trips: [{ vehicle_uuid: 'v-1', distance: 120, trip: BY_COUNTER }, { vehicle_uuid: 'v-2', distance: 3, trip: BY_DISTANCE }],
+	trips: [{ vehicle_uuid: 'v-1', distance: 120, per: 'km', trip: BY_COUNTER }, { vehicle_uuid: 'v-2', distance: 3, per: 'h', trip: BY_DISTANCE }],
 	distance: [{ per: 'km', trips: 1, distance: 120 }, { per: 'h', trips: 1, distance: 3 }],
 }
 
@@ -95,6 +97,7 @@ function select(wrapper, label) {
 }
 
 beforeEach(() => {
+	setActivePinia(createPinia())
 	vi.resetAllMocks()
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(new Date(2026, 5, 15, 12))
@@ -184,6 +187,28 @@ describe('a partner, opened', () => {
 
 		expect(field(wrapper, 'Name').props('modelValue')).toBe('Mueller GmbH')
 		expect(field(wrapper, 'Address').props('modelValue')).toBe('')
+	})
+
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes a save whose answer was lost as made when the list read back holds it', 'Gate 3', 1],
+		['still says it changed when the list read back holds somebody else\'s', 'Gate 4', 0],
+	])('%s', async (title, stored, saved) => {
+		vi.mocked(updatePartner)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(listPartners).mockResolvedValue([{ ...MUELLER, note: stored, updated_at: 12 }, WEBER])
+		const wrapper = await opened()
+		await field(wrapper, 'Note').vm.$emit('update:modelValue', 'Gate 3')
+
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+
+		expect(updatePartner).toHaveBeenCalledTimes(2)
+		expect(wrapper.emitted('saved') ?? []).toHaveLength(saved)
+		expect(wrapper.findComponent(NcNoteCard).exists()).toBe(saved === 0)
 	})
 
 	/** The same token would be refused again; a new read brings the next one. */
@@ -349,7 +374,16 @@ describe('the trips of a partner', () => {
 	it('reads this calendar year', async () => {
 		await opened()
 
-		expect(readPartnerTrips).toHaveBeenCalledWith('p-1', { from: '2026-01-01', to: '2027-01-01' })
+		expect(readPartnerTrips).toHaveBeenCalledWith('p-1', { from: '2026-01-01', to: '2027-01-01' }, 'mine')
+	})
+
+	/** The page follows the Statistics screen's choice: a trip in miles reads in the reader's kilometres. */
+	it('shows each trip in the unit the server shows it in', async () => {
+		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: 161, per: 'km', trip: BY_COUNTER }] })
+
+		const wrapper = await opened({ vehicles: [{ ...PASSAT, odo_unit: 'mi' }, TRACTOR] })
+
+		expect(wrapper.findAll('tbody td').at(4)?.text()).toBe('161 km')
 	})
 
 	/** What the trip says is what the logbook prints, a variant spelling included. */
@@ -375,7 +409,7 @@ describe('the trips of a partner', () => {
 	/** A counter read backwards has no distance; the server says so, and the sum counts it as none. */
 	it('shows the distance the server counts for each trip', async () => {
 		const backwards = { ...BY_COUNTER, start_odo: 1120, end_odo: 1000 }
-		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: null, trip: backwards }] })
+		vi.mocked(readPartnerTrips).mockResolvedValue({ ...TRIPS, trips: [{ vehicle_uuid: 'v-1', distance: null, per: 'km', trip: backwards }] })
 
 		const wrapper = await opened()
 
@@ -412,8 +446,8 @@ describe('the trips of a partner', () => {
 		await select(wrapper, 'Period').vm.$emit('update:modelValue', { id: 'all', label: 'All time' })
 		await flushPromises()
 
-		expect(readPartnerTrips).toHaveBeenLastCalledWith('p-1', {})
-		expect(button(wrapper, 'Save as CSV').props('href')).toBe('/index.php/apps/nextfleet/partners/p-1/csv')
+		expect(readPartnerTrips).toHaveBeenLastCalledWith('p-1', {}, 'mine')
+		expect(button(wrapper, 'Save as CSV').props('href')).toBe('/index.php/apps/nextfleet/partners/p-1/csv?units=mine')
 	})
 
 	it('says when the period holds no trip', async () => {

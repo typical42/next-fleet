@@ -19,6 +19,17 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	/** The vehicles whose Logbook Mode question this user has answered. @type {import('vue').Ref<string[]>} */
 	const dismissedLogbook = ref([])
 
+	/** The vehicles whose unit question this user has answered. @type {import('vue').Ref<string[]>} */
+	const dismissedUnits = ref([])
+
+	/**
+	 * When vehicles began to name their units, seconds; null from a server that does not say, which
+	 * asks about no vehicle's units (src/components/UnitHint.vue).
+	 *
+	 * @type {import('vue').Ref<number|null>}
+	 */
+	const unitsSince = ref(null)
+
 	/** The countries with a logbook ruleset, whose vehicles that question is for. @type {import('vue').Ref<string[]>} */
 	const ruled = ref([])
 
@@ -38,6 +49,17 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	const period = ref('last-12')
 
 	/**
+	 * What the Statistics and Partners screens show their figures in: `mine`, the reader's default
+	 * units, or `vehicle`, each vehicle's own. The server's default until it answers.
+	 *
+	 * @type {import('vue').Ref<'mine'|'vehicle'>}
+	 */
+	const figureUnits = ref('mine')
+
+	/** The units picked in this session, if any; it outranks every answer, as `picked` does. @type {'mine'|'vehicle'|null} */
+	let pickedUnits = null
+
+	/**
 	 * The period picked in this session, if any. It outranks every answer: an earlier pick's reply,
 	 * a late load, or a refusal would otherwise flip the header back.
 	 *
@@ -53,15 +75,28 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	 */
 	const inboxFolder = ref(null)
 
-	/** @param {import('../services/api.js').Settings} settings - the server's answer */
+	/**
+	 * The units a new vehicle takes (docs/ui.md#details-that-decide-whether-it-feels-easy), or null
+	 * until they are read.
+	 *
+	 * @type {import('vue').Ref<{ odo_unit: string, volume_unit: string, gas_unit: string, consumption_unit: string }|null>}
+	 */
+	const unitDefaults = ref(null)
+
+	/** @param {import('../services/api.types.js').Settings} settings - the server's answer */
 	function hold(settings) {
+		const { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption } = settings.preferences
+		unitDefaults.value = { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption }
 		dismissed.value = settings.preferences.dismissed_hints
 		dismissedLogbook.value = settings.preferences.dismissed_logbook_hints
+		dismissedUnits.value = settings.preferences.dismissed_unit_hints ?? []
+		unitsSince.value = settings.units_since ?? null
 		ruled.value = settings.jurisdictions.filter((one) => one.logbook_rules).map((one) => one.key)
 		inboxFolder.value = settings.preferences.inbox_folder
 		reclaimVat.value = settings.preferences.reclaim_vat
 		bookingApproval.value = settings.preferences.booking_approval === true
 		period.value = picked ?? settings.preferences.kpi_period
+		figureUnits.value = pickedUnits ?? (settings.preferences.figure_units === 'vehicle' ? 'vehicle' : 'mine')
 		loaded.value = true
 	}
 
@@ -73,8 +108,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
-	 * The dismissal being written, if one is. The route replaces the whole list, so two at once
-	 * would each send it without the other's, and the second answer would undo the first.
+	 * The dismissal being written, if one is. Each answer carries the whole list and replaces this
+	 * store's copy, so two at once could land out of order, and the older answer would hide the
+	 * newer dismissal until the next read.
 	 *
 	 * @type {Promise<void>}
 	 */
@@ -107,9 +143,21 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
-	 * What is stored is read first: the route replaces the whole list
-	 * (lib/Service/PreferencesService.php), so a write off an unread list would drop every earlier
-	 * dismissal.
+	 * Answer one vehicle's unit question, as `dismiss()` answers its hint.
+	 *
+	 * @param {string} uuid - the vehicle whose question was answered
+	 * @return {Promise<void>} when it is stored
+	 */
+	function dismissUnits(uuid) {
+		writing = writing.catch(() => {}).then(() => store('dismissed_unit_hints', dismissedUnits, uuid))
+
+		return writing
+	}
+
+	/**
+	 * Sends only the vehicle it adds: the server adds it to the stored list and answers the whole
+	 * (lib/Service/Account/PreferencesService.php), so a dismissal another tab stored stays. The
+	 * list is read first only to skip a dismissal it already holds.
 	 *
 	 * @param {string} key - the preference holding the list
 	 * @param {import('vue').Ref<string[]>} list - this store's copy of it
@@ -125,7 +173,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
 			return
 		}
 
-		hold(await savePreferences({ [key]: [...list.value, uuid] }))
+		hold(await savePreferences({ [key]: [uuid] }))
 	}
 
 	/**
@@ -140,6 +188,21 @@ export const usePreferencesStore = defineStore('preferences', () => {
 		picked = chosen
 		period.value = chosen
 		writing = writing.catch(() => {}).then(async () => hold(await savePreferences({ kpi_period: chosen })))
+
+		return writing
+	}
+
+	/**
+	 * Show figures in other units, and keep the choice for the next session. Held before the write
+	 * answers, and queued behind any other write, so the one stored last is the one picked last.
+	 *
+	 * @param {'mine'|'vehicle'} chosen - the reader's default units, or each vehicle's own
+	 * @return {Promise<void>} when it is stored
+	 */
+	function chooseFigureUnits(chosen) {
+		pickedUnits = chosen
+		figureUnits.value = chosen
+		writing = writing.catch(() => {}).then(async () => hold(await savePreferences({ figure_units: chosen })))
 
 		return writing
 	}
@@ -161,6 +224,14 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
+	 * @param {string} uuid - the vehicle to ask about
+	 * @return {boolean} whether this user has answered its unit question
+	 */
+	function isUnitsDismissed(uuid) {
+		return dismissedUnits.value.includes(uuid)
+	}
+
+	/**
 	 * @param {string} jurisdiction - a vehicle's country
 	 * @return {boolean} whether it has a logbook ruleset (lib/Jurisdiction/ILogbookRules.php)
 	 */
@@ -170,17 +241,23 @@ export const usePreferencesStore = defineStore('preferences', () => {
 
 	return {
 		bookingApproval: computed(() => bookingApproval.value),
+		chooseFigureUnits,
 		choosePeriod,
 		dismiss,
 		dismissLogbook,
+		dismissUnits,
 		dismissed: computed(() => dismissed.value),
+		figureUnits: computed(() => figureUnits.value),
 		hasLogbookRules,
 		inboxFolder: computed(() => inboxFolder.value),
 		isDismissed,
 		isLogbookDismissed,
+		isUnitsDismissed,
 		load,
 		loaded,
 		period: computed(() => period.value),
 		reclaimVat: computed(() => reclaimVat.value),
+		unitDefaults: computed(() => unitDefaults.value),
+		unitsSince: computed(() => unitsSince.value),
 	}
 })

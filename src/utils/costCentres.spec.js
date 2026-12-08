@@ -10,7 +10,7 @@ import { centreOptions, centreWord } from './costCentres.js'
 /**
  * @param {string} uuid - the record's identity
  * @param {object} [fields] - instead of the defaults
- * @return {import('../services/api.js').CostCentre} a record of the owner's list
+ * @return {import('../services/api.types.js').CostCentre} a record of the owner's list
  */
 const centre = (uuid, fields = {}) => ({ uuid, user_id: 'owner', code: null, name: uuid, archived: false, created_at: 1, updated_at: 2, ...fields })
 

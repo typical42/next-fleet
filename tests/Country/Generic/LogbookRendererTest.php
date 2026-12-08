@@ -205,6 +205,21 @@ class LogbookRendererTest extends TestCase {
 		$this->assertSame('Hours by category', $this->text($page, '//section[@id="split"]/h2'));
 	}
 
+	/** A counter in miles is printed in miles, as read: no country here asks for kilometres. */
+	public function testAVehicleCountingMilesSaysMiles(): void {
+		$vehicle = Vehicle::fromRow(['id' => 7, 'plate' => 'W-12345X', 'odo_unit' => 'mi', 'jurisdiction' => 'generic']);
+		$html = (new Generic\LogbookRenderer(new Untranslated()))->render(new LogbookReport($vehicle, 2026, [
+			['trip' => $this->trip(), 'missing' => [], 'late' => []],
+		], [], null));
+		$document = new \DOMDocument();
+		$this->assertTrue($document->loadHTML($html, LIBXML_NOERROR));
+		$page = new \DOMXPath($document);
+
+		$this->assertSame('450', $this->rows($page)[0]['Miles']);
+		$this->assertSame('Miles by category', $this->text($page, '//section[@id="split"]/h2'));
+		$this->assertStringNotContainsString('Kilometres', $html);
+	}
+
 	/** A year without a trip prints as one, not as a table with nothing under its headers. */
 	public function testAnEmptyYearSaysSo(): void {
 		$this->assertSame('No trips in 2026.', $this->text($this->render([]), '//table/tbody'));

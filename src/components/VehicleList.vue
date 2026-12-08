@@ -6,10 +6,10 @@
 import NcListItem from '@nextcloud/vue/components/NcListItem'
 import { computed, onMounted, onUpdated } from 'vue'
 
-import { nameOf, secondLabelOf } from '../utils/format.js'
+import { nameOf, secondLabelOf } from '../utils/words.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle[]>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>} */
 	vehicles: { type: Array, required: true },
 	/** The uuid the content area is showing, or '' for the overview. */
 	selected: { type: String, default: '' },

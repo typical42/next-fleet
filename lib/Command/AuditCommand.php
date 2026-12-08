@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Command;
 
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
+use OCA\NextFleet\Db\MeasuredRows;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
@@ -20,7 +21,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * One vehicle's audit trail, its own rows and its trips'. Uids print as stored, pseudonyms
+ * One vehicle's audit trail, its own rows and those of its trips and other rows. Uids print as stored, pseudonyms
  * included: an admin already holds the database.
  */
 class AuditCommand extends Command {
@@ -28,6 +29,7 @@ class AuditCommand extends Command {
 		private VehicleMapper $vehicles,
 		private TripMapper $trips,
 		private AuditMapper $audit,
+		private MeasuredRows $measured,
 	) {
 		parent::__construct();
 	}
@@ -84,14 +86,17 @@ class AuditCommand extends Command {
 		$rows = $only === null
 			? $this->audit->findForVehicle($vehicleId, $from)
 			: array_values(array_filter($this->audit->findForEntity(...$only), static fn (Audit $row): bool => $row->getCreatedAt() >= $from));
-		$tripIds = array_values(array_unique(array_map(
-			static fn (Audit $row): int => $row->getEntityId(),
-			array_filter($rows, static fn (Audit $row): bool => $row->getEntity() === Audit::TRIP),
-		)));
-		$trips = $this->trips->findAnyByIds($vehicleId, $tripIds);
+		$uuids = [];
+		foreach (MeasuredRows::TABLES as $table => $entity) {
+			$ids = array_values(array_unique(array_map(
+				static fn (Audit $row): int => $row->getEntityId(),
+				array_filter($rows, static fn (Audit $row): bool => $row->getEntity() === $entity),
+			)));
+			$uuids[$entity] = $ids === [] ? [] : $this->measured->uuids($table, $vehicleId, $ids);
+		}
 		$uuidOf = static fn (Audit $row): ?string => $row->getEntity() === Audit::VEHICLE
 			? $vehicle->getUuid()
-			: ($trips[$row->getEntityId()] ?? null)?->getUuid();
+			: $uuids[$row->getEntity()][$row->getEntityId()] ?? null;
 
 		$listed = array_map(static fn (Audit $row): array => [
 			'created_at' => Format::instant($row->getCreatedAt()),

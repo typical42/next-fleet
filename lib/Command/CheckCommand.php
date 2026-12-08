@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Command;
 
-use OCA\NextFleet\Service\CheckService;
+use OCA\NextFleet\Service\Account\CheckService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;

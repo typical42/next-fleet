@@ -9,9 +9,9 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\ExportService;
-use OCA\NextFleet\Service\LogbookExport;
-use OCA\NextFleet\Service\MileageClaimExport;
+use OCA\NextFleet\Service\Figures\ExportService;
+use OCA\NextFleet\Service\Figures\LogbookExport;
+use OCA\NextFleet\Service\Figures\MileageClaimExport;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -60,7 +60,8 @@ class ReportController extends Controller {
 
 	/**
 	 * One vehicle's business trips for one year at its jurisdiction's rate
-	 * (docs/architecture.md#the-mileage-claim). Opened, limited and fenced as logbook() is.
+	 * (docs/architecture.md#the-mileage-claim). No CSRF token, since a page opened by navigation
+	 * carries none; rate-limited like every export (docs/security.md).
 	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
@@ -102,8 +103,8 @@ class ReportController extends Controller {
 
 	/**
 	 * One table of one vehicle's year as a CSV file to save (docs/architecture.md#csv-export). No
-	 * CSRF token and a rate limit, for the reasons logbook() gives; an unknown table is a path this
-	 * route never handed out.
+	 * CSRF token, since a download is a navigation and carries none; rate-limited like every export
+	 * (docs/security.md). An unknown table is a path this route never handed out.
 	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]

@@ -23,8 +23,8 @@ class BoundsTest extends TestCase {
 	/** @return array<string, array{string, string, mixed}> service and column => the column's kind and limit */
 	public static function columns(): array {
 		$columns = [];
-		foreach (glob(__DIR__ . '/../../../lib/Service/*.php') ?: [] as $file) {
-			$class = new \ReflectionClass('OCA\\NextFleet\\Service\\' . basename($file, '.php'));
+		foreach (ServiceFiles::all() as $name) {
+			$class = new \ReflectionClass($name);
 			$writable = $class->getConstants()['WRITABLE'] ?? null;
 			if (!is_array($writable)) {
 				continue;

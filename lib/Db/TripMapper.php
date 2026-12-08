@@ -18,6 +18,9 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<Trip>
  */
 class TripMapper extends BaseMapper {
+	/** The columns that hold a value on the counter. */
+	private const COUNTED = ['start_odo', 'end_odo', 'distance'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_trips', Trip::class);
 	}
@@ -26,7 +29,6 @@ class TripMapper extends BaseMapper {
 	 * Every read names the partner record, so every answer carries `partner_uuid`.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function findEntities(IQueryBuilder $query): array {
 		$trips = parent::findEntities($query);
@@ -39,7 +41,6 @@ class TripMapper extends BaseMapper {
 	 * @return Trip
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 * @throws \OCP\AppFramework\Db\MultipleObjectsReturnedException
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function findEntity(IQueryBuilder $query): Entity {
 		$trip = parent::findEntity($query);
@@ -50,10 +51,9 @@ class TripMapper extends BaseMapper {
 
 	/**
 	 * Hangs on each trip the uuid of the record it links, one query per InList chunk. A live record
-	 * only, as Trip::linkPartner() names one.
+	 * only: a deleted one stays linked by id, but no answer names it any more.
 	 *
 	 * @param list<Trip> $trips
-	 * @throws \OCP\DB\Exception
 	 */
 	private function namePartners(array $trips): void {
 		$byPartner = [];
@@ -80,6 +80,23 @@ class TripMapper extends BaseMapper {
 	}
 
 	/**
+	 * Whether any trip, deleted ones included, states a counter or a distance (UnitRows).
+	 */
+	public function hasCounted(int $vehicleId): bool {
+		return $this->anySet($vehicleId, self::COUNTED);
+	}
+
+	/**
+	 * hasCounted() for many vehicles in one query.
+	 *
+	 * @param list<int> $vehicleIds
+	 * @return array<int, true>
+	 */
+	public function countedAmong(array $vehicleIds): array {
+		return $this->anySetAmong($vehicleIds, self::COUNTED);
+	}
+
+	/**
 	 * One vehicle's trips in the order they happened, never the order they were entered, with
 	 * `id` breaking a tie - the rule the readings follow
 	 * (docs/architecture.md#odometer-rules), and what the index is on.
@@ -87,7 +104,6 @@ class TripMapper extends BaseMapper {
 	 * A voided trip is soft-deleted, so not in it: the export reads findAnyStartedBetween().
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAllForVehicle(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -103,12 +119,11 @@ class TripMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's trips that name a place, a purpose or a partner, the latest first - the history
-	 * the sheet's trip fields complete from (docs/ui.md). Bounded for the reason
-	 * EnergyMapper::findLatestAtStations() gives. Voided trips are not in it: a word on a trip
-	 * nobody claims is not one to offer again.
+	 * the sheet's trip fields complete from (docs/ui.md#the-entry-sheet-in-detail). Bounded:
+	 * suggestions come from the recent past. Voided trips are not in it: a word on a trip nobody
+	 * claims is not one to offer again.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLatestDescribed(int $vehicleId, int $limit): array {
 		$qb = $this->db->getQueryBuilder();
@@ -131,8 +146,6 @@ class TripMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's live trip that set off last, whoever entered it: where the next one sets off.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLatest(int $vehicleId): ?Trip {
 		$qb = $this->db->getQueryBuilder();
@@ -150,8 +163,6 @@ class TripMapper extends BaseMapper {
 	/**
 	 * The live trip one person entered last on one vehicle - entered, not dated: the category they
 	 * chose most recently. A Reconciliation Trip is not theirs to have chosen, so it is passed over.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLatestEnteredBy(int $vehicleId, string $userId): ?Trip {
 		$qb = $this->db->getQueryBuilder();
@@ -174,7 +185,6 @@ class TripMapper extends BaseMapper {
 	 * One vehicle's live trips that set off in `[from, to)`, oldest first: a period's driving.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBetween(int $vehicleId, int $from, int $to): array {
 		return $this->findEntities($this->between('started_at', $vehicleId, $from, $to));
@@ -182,7 +192,6 @@ class TripMapper extends BaseMapper {
 
 	/**
 	 * @param list<int> $vehicleIds
-	 * @throws \OCP\DB\Exception
 	 */
 	public function firstAmong(array $vehicleIds): ?int {
 		return $this->earliest('started_at', $vehicleIds);
@@ -194,7 +203,6 @@ class TripMapper extends BaseMapper {
 	 * (docs/architecture.md#logbook-mode): a voided trip is listed there, as voided.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyStartedBetween(int $vehicleId, int $from, int $to): array {
 		$qb = $this->db->getQueryBuilder();
@@ -215,7 +223,6 @@ class TripMapper extends BaseMapper {
 	 * how a vehicle is driven.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findOverlapping(int $vehicleId, int $from, int $to): array {
 		$qb = $this->db->getQueryBuilder();
@@ -234,7 +241,6 @@ class TripMapper extends BaseMapper {
 	 * dated by when it set off, which is the index the table carries and the date the row shows.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findBefore(int $vehicleId, int $at, int $id, int $limit): array {
 		return $this->findEntities($this->pageBefore('started_at', $vehicleId, $at, $id, $limit));
@@ -245,7 +251,6 @@ class TripMapper extends BaseMapper {
 	 * the order a merge or a delete holds the vehicles in.
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyLinking(int $partnerId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -263,7 +268,6 @@ class TripMapper extends BaseMapper {
 	 *
 	 * @param 'partner_id'|'cost_centre_id' $column
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyLinkingOn(int $vehicleId, string $column = 'partner_id'): array {
 		$qb = $this->db->getQueryBuilder();
@@ -282,7 +286,6 @@ class TripMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findLinkingStartedBetween(array $vehicleIds, int $partnerId, int $from, int $to): array {
 		if ($vehicleIds === []) {
@@ -303,15 +306,20 @@ class TripMapper extends BaseMapper {
 	}
 
 	/**
-	 * Writes one of the trip's links and moves its token, in any state: a voided trip keeps its links
-	 * too. Unchecked, as the caller read the row under the vehicle's hold (TripService::relink()).
-	 * The other link is left as the row has it, so a write the caller did not see is not undone.
+	 * Writes one of the trip's links, in any state: a voided trip keeps its links too. Unchecked, as
+	 * the caller read the row under the vehicle's hold (TripService::relink()). The other link is
+	 * left as the row has it, so a write the caller did not see is not undone.
+	 *
+	 * A live trip's token moves, so a sync sends the new link. A voided one keeps it, as
+	 * MeasuredRows::rewrite() keeps a deleted row's: its undo must still match the token its void
+	 * answered with, and brings the new link back with a token of its own.
 	 *
 	 * @param 'partnerId'|'costCentreId' $link
-	 * @throws \OCP\DB\Exception
 	 */
 	public function relink(Trip $trip, string $link): Trip {
-		$trip->setUpdatedAt(max($this->time->getTime(), $trip->getUpdatedAt() + 1));
+		if ($trip->getDeletedAt() === null) {
+			$trip->setUpdatedAt(max($this->time->getTime(), $trip->getUpdatedAt() + 1));
+		}
 		$this->writeOnly($trip, [$link, 'updatedAt'])->executeStatement();
 		$trip->resetUpdatedFields();
 
@@ -322,7 +330,6 @@ class TripMapper extends BaseMapper {
 	 * One vehicle's trips, live and voided, whose partner text links no record (ADR 0013).
 	 *
 	 * @return list<Trip>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyUnlinkedPartners(int $vehicleId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -342,7 +349,6 @@ class TripMapper extends BaseMapper {
 	 * repair with nothing to link costs no query per vehicle.
 	 *
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findVehiclesWithUnlinkedPartners(): array {
 		$qb = $this->db->getQueryBuilder();

@@ -64,9 +64,9 @@ const DONE = reminder({ uuid: 'r-done', title: 'Old', due_date: '2026-01-01', st
  * @param {string[]} [may] - what the session may do on the vehicle
  * @return {Promise<import('@vue/test-utils').VueWrapper>} the banner, past its first read
  */
-async function banner(may = VEHICLE.may) {
+async function banner(may = VEHICLE.may, vehicle = VEHICLE) {
 	const wrapper = shallowMount(DueBanner, {
-		props: { vehicle: { ...VEHICLE, may } },
+		props: { vehicle: { ...vehicle, may } },
 		global: { renderStubDefaultSlot: true },
 	})
 	await flushPromises()
@@ -130,6 +130,14 @@ describe('the due banner', () => {
 		expect(chain).toContain('160,000 km')
 		expect(chain).toContain('Not enough data yet')
 		expect(insurance).not.toContain('Not enough data yet')
+	})
+
+	it('states a due reading of a vehicle in miles in miles', async () => {
+		const wrapper = await banner(VEHICLE.may, { ...VEHICLE, odo_unit: 'mi' })
+		const [, , oil] = rows(wrapper)
+
+		expect(oil).toContain('150,000 mi')
+		expect(wrapper.text()).not.toContain('km')
 	})
 
 	it('opens an empty sheet from + Reminder and a filled one from a row', async () => {

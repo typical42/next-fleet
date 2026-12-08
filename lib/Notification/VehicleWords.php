@@ -12,7 +12,7 @@ use OCA\NextFleet\Db\Vehicle;
 use OCP\IL10N;
 
 class VehicleWords {
-	/** src/utils/format.js `nameOf`. */
+	/** src/utils/words.js `nameOf`. */
 	public static function name(IL10N $l, Vehicle $vehicle): string {
 		return self::nameOr($vehicle, $l->t('Unnamed vehicle'));
 	}
@@ -28,7 +28,7 @@ class VehicleWords {
 		return $unnamed;
 	}
 
-	/** src/utils/format.js `madeOf`: make and model, or an empty string. */
+	/** src/utils/words.js `madeOf`: make and model, or an empty string. */
 	public static function made(Vehicle $vehicle): string {
 		return trim(($vehicle->getManufacturer() ?? '') . ' ' . ($vehicle->getModel() ?? ''));
 	}

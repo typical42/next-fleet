@@ -11,7 +11,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPreferences, readStatistics } from '../services/api.js'
+import { getPreferences, readStatistics, savePreferences } from '../services/api.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import StatisticsView from './StatisticsView.vue'
 
@@ -19,6 +19,7 @@ vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	readStatistics: vi.fn(),
 	getPreferences: vi.fn(),
+	savePreferences: vi.fn(),
 }))
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -28,7 +29,7 @@ const OTHER = { uuid: 'v-2', updated_at: 1700000000, plate: 'B-XY 456', currency
 
 /**
  * @param {object} [sum] - what differs from a priced period with nothing in it
- * @return {import('../services/api.js').CostSum} a period's cost
+ * @return {import('../services/api.types.js').CostSum} a period's cost
  */
 function sum(sum = {}) {
 	return { total: 0, energy: 0, maintenance: 0, expenses: [], incomplete: false, unstated: false, ...sum }
@@ -41,7 +42,7 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => ({ from: new Date(2026, i, 1
 
 /**
  * @param {string} currency - the series'
- * @return {import('../services/api.js').CostSeries} a year whose March cost 120
+ * @return {import('../services/api.types.js').CostSeries} a year whose March cost 120
  */
 function series(currency = 'EUR') {
 	const march = sum({ total: 12000, energy: 9000, maintenance: 3000 })
@@ -51,7 +52,7 @@ function series(currency = 'EUR') {
 
 /**
  * @param {object} [differs] - what differs from one vehicle's priced year
- * @return {import('../services/api.js').Statistics} the range as the route answers it
+ * @return {import('../services/api.types.js').Statistics} the range as the route answers it
  */
 function answer(differs = {}) {
 	return {
@@ -96,7 +97,7 @@ function region(meter) {
 	return value >= low && value <= high ? 'green' : 'yellow'
 }
 
-/** @type {import('../services/api.js').PerDistance} a year whose March cost €15 per 100 km */
+/** @type {import('../services/api.types.js').PerDistance} a year whose March cost €15 per 100 km */
 const RATE = {
 	currency: 'EUR',
 	per: 'km',
@@ -105,7 +106,7 @@ const RATE = {
 	vehicles: [{ uuid: 'v-1', range: { total: 12000, distance: 800, value: 1500 } }],
 }
 
-/** @type {import('../services/api.js').ConsumptionLine} */
+/** @type {import('../services/api.types.js').ConsumptionLine} */
 const DIESEL = {
 	uuid: 'v-1',
 	energy: 'diesel',
@@ -113,20 +114,22 @@ const DIESEL = {
 	amount: 88000,
 	distance: 1600,
 	value: 5.5,
+	unit: 'l_100km',
+	amount_unit: 'l',
 	segments: [
-		{ energy: 'diesel', closes: 'f-1', filled_at: MONTHS[1].from + 86400, amount: 40000, distance: 800, per: 'km', value: 5 },
-		{ energy: 'diesel', closes: 'f-2', filled_at: MONTHS[2].from + 86400, amount: 48000, distance: 800, per: 'km', value: 6 },
+		{ energy: 'diesel', closes: 'f-1', filled_at: MONTHS[1].from + 86400, amount: 40000, distance: 800, per: 'km', value: 5, unit: 'l_100km' },
+		{ energy: 'diesel', closes: 'f-2', filled_at: MONTHS[2].from + 86400, amount: 48000, distance: 800, per: 'km', value: 6, unit: 'l_100km' },
 	],
 }
 
-/** @type {import('../services/api.js').DistanceSeries} a year driven in March */
+/** @type {import('../services/api.types.js').DistanceSeries} a year driven in March */
 const TRIPS = {
 	per: 'km',
 	buckets: MONTHS.map((_, i) => i === 2 ? { trips: 3, business: 120, private: 30, commute: 0 } : { trips: 0, business: 0, private: 0, commute: 0 }),
 	range: { trips: 3, business: 120, private: 30, commute: 0 },
 }
 
-/** @type {import('../services/api.js').DriverSeries} */
+/** @type {import('../services/api.types.js').DriverSeries} */
 const DRIVERS = {
 	per: 'km',
 	drivers: [
@@ -215,7 +218,20 @@ describe('the Statistics screen', () => {
 	it('reads this calendar year of the vehicle it opened on, in the reader\'s own zone', async () => {
 		await screen()
 
-		expect(readStatistics).toHaveBeenCalledWith({ vehicle: 'v-1', from: '2026-01-01', to: '2027-01-01', tz: ZONE, net: false })
+		expect(readStatistics).toHaveBeenCalledWith({ vehicle: 'v-1', from: '2026-01-01', to: '2027-01-01', tz: ZONE, net: false, units: 'mine' })
+	})
+
+	it('shows the reader\'s own units until the reader picks each vehicle\'s, and keeps the pick', async () => {
+		vi.mocked(savePreferences).mockResolvedValue(/** @type {any} */ ({ preferences: { figure_units: 'vehicle', dismissed_hints: [], dismissed_logbook_hints: [], kpi_period: 'last-12' }, jurisdictions: [] }))
+		const wrapper = await screen()
+		expect(picker(wrapper, 'Units').props('modelValue')).toMatchObject({ id: 'mine', label: 'My units' })
+
+		await picker(wrapper, 'Units').vm.$emit('update:modelValue', { id: 'vehicle', label: 'Each vehicle\'s units' })
+		await flushPromises()
+
+		expect(readStatistics).toHaveBeenLastCalledWith(expect.objectContaining({ units: 'vehicle' }))
+		expect(savePreferences).toHaveBeenCalledWith({ figure_units: 'vehicle' })
+		expect(picker(wrapper, 'Units').props('modelValue')).toMatchObject({ id: 'vehicle' })
 	})
 
 	it('reads every vehicle when none is chosen', async () => {
@@ -351,6 +367,16 @@ describe('the Statistics screen', () => {
 		expect(rows[1].findAll('td').map((one) => one.text())).toEqual(['800 km', '48 l', '6.0 l/100 km'])
 	})
 
+	/** A vehicle in gallons read in the reader's litres: the line names what its amounts count. */
+	it('writes each line\'s amounts in the unit the line names, not the vehicle\'s', async () => {
+		vi.mocked(readStatistics).mockResolvedValue(answer({ consumption: [DIESEL] }))
+
+		const wrapper = await screen({ vehicles: [{ ...VEHICLE, odo_unit: 'mi', volume_unit: 'us_gal' }, OTHER] })
+
+		const rows = wrapper.findAll('[role="region"][aria-label="Diesel consumption"] tbody tr')
+		expect(rows[1].findAll('td').map((one) => one.text())).toEqual(['800 km', '48 l', '6.0 l/100 km'])
+	})
+
 	it('lists every vehicle\'s average consumption and draws no line', async () => {
 		vi.mocked(readStatistics).mockResolvedValue(answer({ consumption: [{ ...DIESEL, segments: null }], co2: null }))
 
@@ -366,11 +392,11 @@ describe('the Statistics screen', () => {
 		const wrapper = await screen()
 
 		const section = wrapper.find('section.statistics__trips')
-		expect(section.find('h3').text()).toBe('Distance by trip category')
+		expect(section.find('h3').text()).toBe('Distance by trip category (km)')
 		expect(section.findAll('svg rect.statistics__band').map((one) => one.attributes('data-band'))).toEqual(['business', 'private'])
 		expect(section.find('svg.statistics__bars').attributes('aria-hidden')).toBe('true')
-		expect(cells(wrapper, 'Distance by trip category, by month', 'Business')).toEqual([...Array(2).fill('–'), '120 km', ...Array(9).fill('–'), '120 km', '80%'])
-		expect(cells(wrapper, 'Distance by trip category, by month', 'Total')[12]).toBe('150 km')
+		expect(cells(wrapper, 'Distance by trip category (km), by month', 'Business')).toEqual([...Array(2).fill('–'), '120 km', ...Array(9).fill('–'), '120 km', '80%'])
+		expect(cells(wrapper, 'Distance by trip category (km), by month', 'Total')[12]).toBe('150 km')
 		expect(section.find('.statistics__note').text()).toBe('Only the trips in the logbook count, so this can differ from the distance on the counter.')
 	})
 
@@ -387,10 +413,20 @@ describe('the Statistics screen', () => {
 
 		const wrapper = await screen()
 
-		expect(wrapper.find('section.statistics__drivers h3').text()).toBe('Distance by driver')
-		expect(cells(wrapper, 'Distance by driver', 'Anna')).toEqual(['2', '100 km', '100%'])
-		expect(cells(wrapper, 'Distance by driver', 'Ben')).toEqual(['1', '50 km', '40%'])
+		expect(wrapper.find('section.statistics__drivers h3').text()).toBe('Distance by driver (km)')
+		expect(cells(wrapper, 'Distance by driver (km)', 'Anna')).toEqual(['2', '100 km', '100%'])
+		expect(cells(wrapper, 'Distance by driver (km)', 'Ben')).toEqual(['1', '50 km', '40%'])
 		expect(wrapper.text()).not.toContain(ONLY_OWN)
+	})
+
+	/** Each vehicle's units give a section per unit, and a heading alike would name two regions alike. */
+	it('names the unit of each distance section', async () => {
+		vi.mocked(readStatistics).mockResolvedValue(answer({ distance: [TRIPS, { ...TRIPS, per: 'mi' }], by_driver: [DRIVERS, { ...DRIVERS, per: 'mi' }] }))
+
+		const wrapper = await screen()
+
+		expect(wrapper.findAll('section.statistics__trips h3').map((one) => one.text())).toEqual(['Distance by trip category (km)', 'Distance by trip category (mi)'])
+		expect(wrapper.findAll('section.statistics__drivers h3').map((one) => one.text())).toEqual(['Distance by driver (km)', 'Distance by driver (mi)'])
 	})
 
 	it('says it shows only the reader\'s own trips where they may not compare the drivers', async () => {
@@ -433,6 +469,19 @@ describe('the Statistics screen', () => {
 
 		expect(wrapper.find('[role="region"][aria-label="By cost centre"]').findAll('thead th').map((one) => one.text())).toEqual(['Trips (hours)', 'Hours', 'Trips (km)', 'Distance'])
 		expect(cells(wrapper, 'By cost centre', '4711 Vertrieb')).toEqual(['1', '3 h', '2', '120 km'])
+	})
+
+	it('names miles beside kilometres where trips were counted in both', async () => {
+		vi.mocked(readStatistics).mockResolvedValue(answer({
+			by_cost_centre: [
+				{ uuid: 'c-1', code: '4711', name: 'Vertrieb', costs: [], distance: [{ per: 'km', trips: 2, distance: 120 }, { per: 'mi', trips: 1, distance: 51 }] },
+			],
+		}))
+
+		const wrapper = await screen()
+
+		expect(wrapper.find('[role="region"][aria-label="By cost centre"]').findAll('thead th').map((one) => one.text())).toEqual(['Trips (km)', 'Distance', 'Trips (mi)', 'Distance'])
+		expect(cells(wrapper, 'By cost centre', '4711 Vertrieb')).toEqual(['2', '120 km', '1', '51 mi'])
 	})
 
 	it('shows no cost centres while no entry in the range names one', async () => {
@@ -553,7 +602,7 @@ describe('the Statistics screen', () => {
 
 		await picker(wrapper, 'Range').vm.$emit('update:modelValue', { id: 'all', label: 'All time' })
 		await flushPromises()
-		expect(readStatistics).toHaveBeenLastCalledWith({ vehicle: 'v-1', tz: ZONE, net: false })
+		expect(readStatistics).toHaveBeenLastCalledWith({ vehicle: 'v-1', tz: ZONE, net: false, units: 'mine' })
 
 		await picker(wrapper, 'Range').vm.$emit('update:modelValue', { id: 'between', label: 'Between two days' })
 		const [first, last] = wrapper.findAllComponents(NcDateTimePickerNative)
@@ -694,7 +743,7 @@ describe('the Statistics screen', () => {
 	})
 
 	it('turns a spinner while the range is read', async () => {
-		/** @type {(read: import('../services/api.js').Statistics) => void} */
+		/** @type {(read: import('../services/api.types.js').Statistics) => void} */
 		let answered = () => {}
 		vi.mocked(readStatistics).mockReturnValue(new Promise((resolve) => {
 			answered = resolve

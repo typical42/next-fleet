@@ -58,10 +58,11 @@ class FahrtenbuchRendererTest extends TestCase {
 	 * @param list<array{from: int, to: ?int}> $periods
 	 * @param ?array<string, string> $enteredBy
 	 * @param array<string, string> $names the vehicle's plate, display name, make and model
+	 * @param list<array{at: int, from: string, to: string, converted: bool, stands: bool}> $unitChanges
 	 */
-	private function render(array $trips, array $periods = [], ?string $source = self::SOURCE, ?array $enteredBy = null, array $names = ['plate' => 'B-XY 123', 'manufacturer' => 'VW', 'model' => 'Caddy']): \DOMXPath {
-		$vehicle = Vehicle::fromRow(['id' => 7, 'jurisdiction' => 'de'] + $names);
-		$html = (new De\FahrtenbuchRenderer())->render(new LogbookReport($vehicle, 2026, $trips, $periods, $source, $enteredBy, new \DateTimeZone('Europe/Berlin')));
+	private function render(array $trips, array $periods = [], ?string $source = self::SOURCE, ?array $enteredBy = null, array $names = ['plate' => 'B-XY 123', 'manufacturer' => 'VW', 'model' => 'Caddy'], string $odoUnit = 'km', array $unitChanges = []): \DOMXPath {
+		$vehicle = Vehicle::fromRow(['id' => 7, 'jurisdiction' => 'de', 'odo_unit' => $odoUnit] + $names);
+		$html = (new De\FahrtenbuchRenderer())->render(new LogbookReport($vehicle, 2026, $trips, $periods, $source, $enteredBy, new \DateTimeZone('Europe/Berlin'), $unitChanges));
 
 		$document = new \DOMDocument();
 		$this->assertTrue($document->loadHTML($html, LIBXML_NOERROR));
@@ -160,6 +161,118 @@ class FahrtenbuchRendererTest extends TestCase {
 		]), 'missing' => [], 'late' => []]]));
 
 		$this->assertSame('08:00–03.03.2026 08:00', $rows[0]['Zeit']);
+	}
+
+	/**
+	 * A counter in miles: Readings and distances as read, each trip's own kilometres beside them,
+	 * rounded half up alone, and the factor named below the table. 450 mi are 724.2048 km and 311 mi
+	 * are 500.505984 km.
+	 */
+	public function testACounterInMilesKeepsItsMilesAndShowsEachTripsKilometres(): void {
+		$page = $this->render([
+			['trip' => $this->trip(), 'missing' => [], 'late' => []],
+			['trip' => $this->trip(['start_odo' => null, 'end_odo' => null, 'distance' => 311, 'category' => Trip::PRIVATE]), 'missing' => [], 'late' => []],
+		], odoUnit: 'mi');
+		$rows = $this->rows($page);
+
+		$this->assertSame(['120.000', '120.450', '450', '724'], [$rows[0]['Meilenstand Beginn'], $rows[0]['Meilenstand Ende'], $rows[0]['Meilen'], $rows[0]['Kilometer']]);
+		$this->assertSame(['', '', '311', '501'], [$rows[1]['Meilenstand Beginn'], $rows[1]['Meilenstand Ende'], $rows[1]['Meilen'], $rows[1]['Kilometer']]);
+		$this->assertStringContainsString(
+			'Der Zähler dieses Fahrzeugs zählt Meilen. Zählerstände und Strecken stehen in Meilen, wie abgelesen. '
+			. 'Die Kilometer einer Fahrt sind ihre Meilen × 1,609344, kaufmännisch auf ganze Kilometer gerundet.',
+			$this->text($page, '//body'),
+		);
+	}
+
+	/**
+	 * Numbers a conversion made were never read. Each conversion that stands is dated in the note;
+	 * an undone one and a relabel are only listed. Back to kilometres, the note still says so.
+	 */
+	public function testNumbersAConversionMadeAreDatedAndNotCalledRead(): void {
+		$trip = [['trip' => $this->trip(), 'missing' => [], 'late' => []]];
+		$changes = [
+			['at' => 1764932400, 'from' => 'km', 'to' => 'mi', 'converted' => true, 'stands' => false],
+			['at' => 1767610800, 'from' => 'mi', 'to' => 'km', 'converted' => true, 'stands' => false],
+			['at' => 1780000000, 'from' => 'km', 'to' => 'mi', 'converted' => false, 'stands' => false],
+			['at' => 1799105400, 'from' => 'mi', 'to' => 'km', 'converted' => true, 'stands' => true],
+		];
+
+		$body = $this->text($this->render($trip, unitChanges: $changes), '//body');
+
+		$this->assertStringContainsString('28.05.2026, 22:26 UTC+02:00: Einheiten geändert von km auf mi. Die Zahlen blieben, wie sie abgelesen wurden.', $body);
+		$this->assertSame(
+			'Die bis zum 05.01.2027, 00:30 UTC+01:00 erfassten Zählerstände und Strecken wurden dann von Meilen in Kilometer umgerechnet; sie sind nicht abgelesen.',
+			$this->text($this->render($trip, unitChanges: $changes), '//section[@id="zaehler"]'),
+		);
+		$this->assertStringNotContainsString('wie abgelesen.', $body);
+	}
+
+	/**
+	 * Under a counter in miles, every word the line uses for a counter speaks miles: what it lacks,
+	 * what was derived, and what a field said before a late change.
+	 */
+	public function testACounterInMilesIsNamedInMilesEverywhereOnTheLine(): void {
+		$rows = $this->rows($this->render([
+			['trip' => $this->trip(['end_odo' => null]), 'missing' => ['end_odo'], 'late' => []],
+			['trip' => $this->trip(['start_odo' => null, 'end_odo' => null, 'distance' => 20, 'reconciled' => true]), 'missing' => [], 'late' => [
+				['change' => 'edited', 'at' => 1775469600, 'fields' => ['distance' => [25, 20]], 'offsets' => ['started_at_off' => 60, 'ended_at_off' => 60]],
+			]],
+		], odoUnit: 'mi'));
+
+		$this->assertSame('Unvollständig, es fehlt: Meilenstand Ende', $rows[0]['Vermerk']);
+		$this->assertStringStartsWith('Abgleich: Meilen aus dem Zählerstand abgeleitet, nicht abgelesen', $rows[1]['Vermerk']);
+		$this->assertStringEndsWith('Vorher: Meilen 25', $rows[1]['Vermerk']);
+	}
+
+	/**
+	 * A counter of engine hours is headed in hours, on the line and below the table, and has no
+	 * kilometres to add: no rate turns hours into distance.
+	 */
+	public function testACounterOfHoursIsNamedInHoursEverywhere(): void {
+		$page = $this->render([
+			['trip' => $this->trip(['start_odo' => 1200, 'end_odo' => 1206]), 'missing' => [], 'late' => []],
+			['trip' => $this->trip(['end_odo' => null]), 'missing' => ['end_odo'], 'late' => []],
+			['trip' => $this->trip(['start_odo' => null, 'end_odo' => null, 'distance' => 3, 'reconciled' => true]), 'missing' => [], 'late' => [
+				['change' => 'edited', 'at' => 1775469600, 'fields' => ['distance' => [4, 3]], 'offsets' => ['started_at_off' => 60, 'ended_at_off' => 60]],
+			]],
+		], odoUnit: 'h');
+		$rows = $this->rows($page);
+
+		$this->assertSame(
+			['Datum', 'Zeit', 'Betriebsstundenstand Beginn', 'Betriebsstundenstand Ende', 'Betriebsstunden', 'Abfahrtsort'],
+			array_slice(array_keys($rows[0]), 0, 6),
+		);
+		$this->assertSame(['1.200', '1.206', '6'], [$rows[0]['Betriebsstundenstand Beginn'], $rows[0]['Betriebsstundenstand Ende'], $rows[0]['Betriebsstunden']]);
+		$this->assertSame('Unvollständig, es fehlt: Betriebsstundenstand Ende', $rows[1]['Vermerk']);
+		$this->assertStringStartsWith('Abgleich: Betriebsstunden aus dem Zählerstand abgeleitet, nicht abgelesen', $rows[2]['Vermerk']);
+		$this->assertStringEndsWith('Vorher: Betriebsstunden 4', $rows[2]['Vermerk']);
+		$this->assertSame(
+			'Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden, wie abgelesen.',
+			$this->text($page, '//section[@id="zaehler"]'),
+		);
+		$this->assertNotContains('Kilometer', array_keys($rows[0]));
+		$this->assertStringNotContainsString('Km-Stand', $this->text($page, '//body'));
+	}
+
+	/**
+	 * A counter relabelled to hours after a conversion that stands: the numbers that conversion
+	 * made are not called read, in hours as in miles.
+	 */
+	public function testACounterOfHoursAfterAConversionDoesNotCallItsNumbersRead(): void {
+		$note = $this->text($this->render([['trip' => $this->trip(), 'missing' => [], 'late' => []]], odoUnit: 'h', unitChanges: [
+			['at' => 1764932400, 'from' => 'km', 'to' => 'mi', 'converted' => true, 'stands' => true],
+			['at' => 1767610800, 'from' => 'mi', 'to' => 'h', 'converted' => false, 'stands' => false],
+		]), '//section[@id="zaehler"]');
+
+		$this->assertStringStartsWith('Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden. Die bis zum', $note);
+		$this->assertStringNotContainsString('wie abgelesen', $note);
+	}
+
+	/** A counter in kilometres needs no second column and no note. */
+	public function testACounterInKilometresNeedsNoNote(): void {
+		$page = $this->render([['trip' => $this->trip(), 'missing' => [], 'late' => []]]);
+
+		$this->assertStringNotContainsString('Meilen', $this->text($page, '//body'));
 	}
 
 	/** A distance trip states its kilometres and no counter it never read. */

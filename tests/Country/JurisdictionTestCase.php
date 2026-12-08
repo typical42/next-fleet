@@ -17,8 +17,10 @@ use OCA\NextFleet\Jurisdiction\ILogbookRules;
 use OCA\NextFleet\Jurisdiction\LogbookReport;
 use OCA\NextFleet\Jurisdiction\MileageClaim;
 use OCA\NextFleet\Jurisdiction\ReminderTemplate;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Units\Units;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -88,13 +90,15 @@ abstract class JurisdictionTestCase extends TestCase {
 	}
 
 	/**
-	 * `km` or `h`, the two `VehicleService::WRITABLE['odo_unit']` takes - repeated here because
-	 * that constant is private. Miles are a rendering of kilometres
-	 * (docs/contributing.md#rules-that-keep-the-seam-honest), so a profile answering one would
-	 * be refused by the very create it defaults.
+	 * The vehicle names its units (docs/adr/0014-a-measured-value-keeps-its-unit.md). A profile
+	 * that stated one would be a second default beside the locale's, and the two would disagree.
+	 * Asked of the profile's own class, so a method the interface never asked for counts too.
 	 */
-	public function testItCountsInAUnitTheCoreAccepts(): void {
-		$this->assertContains(static::profile()->odoUnit(), ['km', 'h']);
+	public function testItStatesNoUnit(): void {
+		foreach ((new \ReflectionClass(static::profile()))->getMethods(\ReflectionMethod::IS_PUBLIC) as $question) {
+			// "Unit" as a word of the name, so communityRules() or opportunity() pass.
+			$this->assertDoesNotMatchRegularExpression('/(^units?|Units?)(?![a-z])/', $question->getName());
+		}
 	}
 
 	/**
@@ -199,7 +203,7 @@ abstract class JurisdictionTestCase extends TestCase {
 			$this->assertContains($category, ExpenseService::CATEGORIES, $category . ' is no expense category');
 		}
 
-		// Grams per litre, or null for "not stated"; electricity is the grid's, never a fuel's.
+		// Grams per litre, per kilogram for CNG, or null for "not stated"; electricity is the grid's, never a fuel's.
 		$this->assertMatchesRegularExpression('#^https://\S+$#', $rates->emissionSourceUrl(), 'the emission source is not a URL');
 		$year = $rates->emissionSourceYear();
 		$this->assertTrue($year === null || ($year >= 1990 && $year <= (int)date('Y')), var_export($year, true) . ' is not the year a source came out');
@@ -208,7 +212,9 @@ abstract class JurisdictionTestCase extends TestCase {
 			$this->assertTrue($factor === null || $factor > 0, $energy . ' burns at no factor');
 		}
 		$this->assertNull($rates->emissionFactorAt('electric', new \DateTimeImmutable('2026-01-01T12:00:00Z')));
-		// Tenths of a cent per kilometre, or null for a type the country pays nothing stated for.
+		// Tenths of a cent per one of its distance unit, or null for a type the country pays nothing
+		// stated for. The unit is one the unit table converts, because the vehicle may count the other.
+		$this->assertContains($rates->mileageUnit(), Units::of(Units::DISTANCE), 'the mileage rate counts no distance');
 		$this->assertMatchesRegularExpression('#^https://\S+$#', $rates->mileageSourceUrl(), 'the mileage source is not a URL');
 		foreach (VehicleService::VEHICLE_TYPES as $type) {
 			$rate = $rates->mileageRateAt($type, new \DateTimeImmutable('2026-01-01T12:00:00Z'));
@@ -246,12 +252,23 @@ abstract class JurisdictionTestCase extends TestCase {
 	}
 
 	/**
+	 * A vehicle under any jurisdiction may count either distance (docs/adr/0014-a-measured-value-keeps-its-unit.md),
+	 * so every page is printed for one in each.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function counters(): array {
+		return ['kilometres' => ['km'], 'miles' => ['mi']];
+	}
+
+	/**
 	 * Whatever a country prints, it prints every value as text and loads nothing: the page is
 	 * the browser's to print (docs/adr/0005-no-pdf-library.md), and a renderer that reaches for a
 	 * stylesheet, a font or a script leaks the logbook to wherever it points
 	 * (docs/security.md#hostile-content). Every value came from a person.
 	 */
-	public function testItsLogbookPrintsWhatPeopleWroteAsTextAndLoadsNothing(): void {
+	#[DataProvider('counters')]
+	public function testItsLogbookPrintsWhatPeopleWroteAsTextAndLoadsNothing(string $odoUnit): void {
 		$renderer = static::profile()->logbookRenderer();
 		if ($renderer === null) {
 			$this->assertNull($renderer, 'a country without a logbook export prints nothing');
@@ -260,7 +277,7 @@ abstract class JurisdictionTestCase extends TestCase {
 
 		// Nothing in it that a reach check below looks for, so an escaped copy cannot trip one.
 		$hostile = '"><b onmouseover="alert(1)">x</b><script>alert(2)</script>';
-		$vehicle = Vehicle::fromRow(['id' => 7, 'plate' => $hostile, 'model' => $hostile, 'jurisdiction' => static::profile()->key()]);
+		$vehicle = Vehicle::fromRow(['id' => 7, 'plate' => $hostile, 'model' => $hostile, 'jurisdiction' => static::profile()->key(), 'odo_unit' => $odoUnit]);
 		$trip = Trip::fromRow([
 			'id' => 1,
 			'uuid' => '0195e2f1-0000-4000-8000-000000000011',
@@ -294,7 +311,8 @@ abstract class JurisdictionTestCase extends TestCase {
 	 * A mileage claim is held to what a logbook is, and is printed only where the country also
 	 * states a rate to value a trip at.
 	 */
-	public function testItsMileageClaimPrintsWhatPeopleWroteAsTextAndLoadsNothing(): void {
+	#[DataProvider('counters')]
+	public function testItsMileageClaimPrintsWhatPeopleWroteAsTextAndLoadsNothing(string $odoUnit): void {
 		$renderer = static::profile()->claimRenderer();
 		if ($renderer === null) {
 			$this->assertNull($renderer, 'a country without a claim prints none');
@@ -303,7 +321,7 @@ abstract class JurisdictionTestCase extends TestCase {
 		$this->assertNotNull(static::profile()->rates(), 'a claim with no rate to value a trip at');
 
 		$hostile = '"><b onmouseover="alert(1)">x</b><script>alert(2)</script>';
-		$vehicle = Vehicle::fromRow(['id' => 7, 'plate' => $hostile, 'model' => $hostile, 'jurisdiction' => static::profile()->key()]);
+		$vehicle = Vehicle::fromRow(['id' => 7, 'plate' => $hostile, 'model' => $hostile, 'jurisdiction' => static::profile()->key(), 'odo_unit' => $odoUnit]);
 		$trip = Trip::fromRow([
 			'id' => 1,
 			'uuid' => '0195e2f1-0000-4000-8000-000000000011',
@@ -317,13 +335,17 @@ abstract class JurisdictionTestCase extends TestCase {
 			'partner' => $hostile,
 			'category' => Trip::BUSINESS,
 		]);
+		$unit = static::profile()->rates()?->mileageUnit() ?? 'km';
+		$distance = Units::whole(120, Units::DISTANCE, $odoUnit, $unit);
 		$html = $renderer->render(new MileageClaim(
 			$vehicle,
 			2026,
-			[['trip' => $trip, 'kilometres' => 120, 'rate' => 300, 'amount' => 3600], ['trip' => $trip, 'kilometres' => null, 'rate' => null, 'amount' => null]],
-			3600,
-			120,
+			// 30 ct a unit, so the page adds up.
+			[['trip' => $trip, 'read' => 120, 'distance' => $distance, 'rate' => 300, 'amount' => $distance * 30], ['trip' => $trip, 'read' => null, 'distance' => null, 'rate' => null, 'amount' => null]],
+			$distance * 30,
+			$distance,
 			'https://example.org/"><script>alert(3)</script>',
+			$unit,
 		));
 
 		$this->assertPrintsSafely($html);

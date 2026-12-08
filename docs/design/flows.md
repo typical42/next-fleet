@@ -7,44 +7,44 @@ Mappers are drawn as the database.
 
 ## The access check
 
-`VehicleService::reach()` is the gate on a vehicle.
-`VehicleService::change()` is the second gate, on the Entry the route names.
+`VehicleGate::reach()` is the gate on a vehicle.
+`VehicleGate::change()` is the second gate, on the Entry the route names.
 Here, editing a fill-up ([access](../architecture.md#access), [authorization](../security.md#authorization)).
 
 ```mermaid
 sequenceDiagram
     participant Controller as EnergyController
     participant Energy as EnergyService
-    participant Fleet as VehicleService
+    participant Gate as VehicleGate
     participant Access as VehicleAccess
     participant Groups as IGroupManager
     participant db as database
     Controller->>Energy: update(userId, uuid, fillUp, updated_at, fields)
-    Energy->>Fleet: reach(userId, LOG, uuid)
-    Fleet->>db: VehicleMapper::findByUuid(uuid)
+    Energy->>Gate: reach(userId, LOG, uuid)
+    Gate->>db: VehicleMapper::findByUuid(uuid)
     break no live vehicle has this uuid
-        Fleet-->>Controller: DoesNotExistException → 404
+        Gate-->>Controller: DoesNotExistException → 404
     end
-    Fleet->>Access: operations(userId, vehicle)
+    Gate->>Access: operations(userId, vehicle)
     alt the caller is an erased account's pseudonym
-        Access-->>Fleet: nothing
+        Access-->>Gate: nothing
     else the caller is the vehicle's user_id
-        Access-->>Fleet: view, log, edit, delete, own, costs, take_now
+        Access-->>Gate: view, log, edit, delete, own, costs, take_now
     else anybody else
         Access->>Groups: getUserGroupIds(user)
         Access->>db: AccessMapper::findGrants(vehicle_id, userId, groupIds)
-        Access-->>Fleet: what the grants' roles cover together, take_now where a driver's grant allows it, costs too while costs_shared
+        Access-->>Gate: what the grants' roles cover together, take_now where a driver's grant allows it, costs too while costs_shared
     end
     break log is not among them
-        Fleet-->>Controller: AccessDeniedException → 403
+        Gate-->>Controller: AccessDeniedException → 403
     end
-    Fleet-->>Energy: the Vehicle, carrying may
+    Gate-->>Energy: the Vehicle, carrying may
     Energy->>db: VehicleMapper::hold, EnergyMapper::findOnVehicle(vehicle_id, fillUp)
-    Energy->>Fleet: change(userId, EDIT, vehicle, created_by)
-    Fleet->>Access: mayChange(userId, EDIT, vehicle, created_by)
+    Energy->>Gate: change(userId, EDIT, vehicle, created_by)
+    Gate->>Access: mayChange(userId, EDIT, vehicle, created_by)
     Note over Access: reads may off the vehicle, no query
     break neither edit, nor log on a fill-up the caller entered
-        Fleet-->>Controller: AccessDeniedException → 403
+        Gate-->>Controller: AccessDeniedException → 403
     end
     Energy->>db: EnergyMapper::updateChecked(fill-up, updated_at)
     Note over Energy: OdometerService::followEntry moves its Readings, in the same atomicRetry
@@ -127,7 +127,7 @@ sequenceDiagram
     participant Odometer as OdometerService
     participant db as database
     User->>Sheet: save
-    Sheet->>Store: fill(uuid, entry with client_uuid)
+    Sheet->>Store: createEnergy(uuid, entry with client_uuid)
     Store->>api: recordEnergy(uuid, fill)
     api->>Controller: POST /apps/nextfleet/api/vehicles/{uuid}/energy
     Controller->>Energy: record(userId, uuid, params)
@@ -137,7 +137,7 @@ sequenceDiagram
         Once->>db: EnergyMapper::findAnyByUuid(client_uuid)
     end
     break this vehicle has the client_uuid's row
-        Once-->>Controller: AlreadyCreatedException → 200, the first row
+        Once-->>Controller: AlreadyCreatedException → 200, the row as a fresh create answers it
     end
     break another row has the client_uuid
         Once-->>Controller: InvalidArgumentException → 400
@@ -147,7 +147,7 @@ sequenceDiagram
         Energy->>Once: check()
         Energy->>Energy: add(): apply() reads each field
         Energy->>db: EnergyMapper::insert → fleet_energy
-        Energy->>Odometer: followEntry(vehicle, userId, ENERGY, id, filled_at, …, odo, second_odo, fresh)
+        Energy->>Odometer: followEntry(vehicle, userId as author and writer, ENERGY, id, filled_at, …, odo, second_odo, fresh)
         loop each counter the fill-up names
             Odometer->>db: OdoReadingMapper::insert → fleet_odo_readings
             Odometer->>db: OdoReadingMapper::findChain, flag() where a flag changes
@@ -191,7 +191,7 @@ sequenceDiagram
         Cost->>Consumption: distances(vehicle, periods), per counter
         Kpi->>Consumption: measuredOnEachCounter(), wallSide()
         Consumption->>db: EnergyMapper::findAllForVehicle, OdoReadingMapper::findOfSourceType, findResets
-        Consumption->>Consumption: segments() per counter
+        Consumption->>Consumption: segmentsOnEachCounter()
         Kpi-->>Header: consumption, cost, measured, hours
     and the newest page
         Timeline->>TimelineController: GET …/vehicles/{uuid}/timeline
@@ -266,21 +266,21 @@ sequenceDiagram
         end
         Note over Booking: PendingJob declines a request still waiting at ends_at
     end
-    Driver->>Controller: POST …/bookings/{booking}/check-out, odo, level, notes
-    Controller->>Booking: checkOut(userId, uuid, booking, fields)
+    Driver->>Controller: POST …/bookings/{booking}/check-out, odo, level, notes, updated_at
+    Controller->>Booking: checkOut(userId, uuid, booking, fields, token or null)
     Booking->>db: VehicleMapper::hold, BookingMapper::findOnVehicle
-    Note over Booking: VehicleAccess::mayBooking(), state booked, not waiting, before ends_at
+    Note over Booking: VehicleAccess::mayBooking(), the token if sent, state booked, not waiting, before ends_at
     Booking->>db: BookingMapper::findOut, findLiveOverlapping for an early start
     break another booking is out, or an early start meets a live one
         Booking-->>Controller: 409, that booking
     end
-    Booking->>db: BookingMapper::updateChecked, state out, out_at, out_odo, out_level, out_notes
+    Booking->>db: BookingMapper::updateChecked, state out, out_at, out_odo, out_level, out_notes, out_by
     Booking-->>Controller: 200
-    Driver->>Controller: POST …/bookings/{booking}/check-in, odo, level, notes
-    Controller->>Booking: checkIn(userId, uuid, booking, fields)
+    Driver->>Controller: POST …/bookings/{booking}/check-in, odo, level, notes, updated_at
+    Controller->>Booking: checkIn(userId, uuid, booking, fields, token or null)
     Booking->>db: VehicleMapper::hold, BookingMapper::findOnVehicle
-    Note over Booking: VehicleAccess::mayBooking(), state out
-    Booking->>db: BookingMapper::updateChecked, state returned, in_at, in_odo, in_level, in_notes
+    Note over Booking: VehicleAccess::mayBooking(), the token if sent, state out
+    Booking->>db: BookingMapper::updateChecked, state returned, in_at, in_odo, in_level, in_notes, in_by
     Booking->>Notices: tell(vehicle, booking, returned, driver)
     Booking-->>Controller: 200, the booking with trip_draft
     Driver->>TripController: POST …/trips, the draft's fields, booking_uuid
@@ -303,7 +303,7 @@ sequenceDiagram
     TripController-->>Driver: 201, the trip
 ```
 
-The handover takes no token.
+The handover's token is optional: without it, the state alone decides ([writes and tokens](../api.md#writes-and-tokens)).
 Check-in works on any lifecycle.
 A cancel by anybody but the booker notifies the booker.
 A cancel by the driver of a booking made for them notifies its maker.
@@ -333,7 +333,7 @@ sequenceDiagram
         Svc->>db: TripMapper::findAnyLinking(record), voided trips too
         loop each trip
             Svc->>Trips: relink(user, vehicle, trip, into)
-            Trips->>db: TripMapper::relink, partner_id and a new updated_at
+            Trips->>db: TripMapper::relink, partner_id, a new updated_at if the trip is live
             opt the trip is in a logbook somebody keeps
                 Trips->>db: AuditMapper::insert edited, partner_uuid old and new, late false
             end
@@ -442,7 +442,7 @@ A failed budget or send is logged, and the round goes on; a failed send is not t
 
 ### The digest
 
-At most one mail a day per recipient, from 07:00 in their zone, with the points they have no mail receipt for.
+At most one mail a day per recipient, from 07:00 in their zone, with the points they have no mail receipt for, also when two runs meet.
 
 ```mermaid
 sequenceDiagram
@@ -461,6 +461,10 @@ sequenceDiagram
         break before 07:00 their time, or this day checked with the same vehicles
             Note over Mail: next recipient
         end
+        Mail->>db: HeldPreferences::change(digest_claimed): this run's claim, unless another's stands
+        break another run's claim, under 15 minutes old
+            Note over Mail: next recipient
+        end
         Mail->>db: ReminderReceiptMapper::lastSent(user_id, MAIL)
         alt not mailed today, and a vehicle's reminder_mail falls today
             loop each such vehicle, one transaction each
@@ -472,14 +476,16 @@ sequenceDiagram
                 end
             end
             opt news
+                Mail->>db: HeldPreferences::read(digest_claimed): still this run's claim, or the mail fails
                 Mail->>Mailer: createEMailTemplate, send: ReminderWords lines under each VehicleWords::name
                 Note over Mail: a vehicle linked only where the reader may view it
             end
             break the mail fails
-                Mail->>db: ReminderReceiptMapper::forget(claimed)
+                Mail->>db: ReminderReceiptMapper::forget(claimed), HeldPreferences::change(digest_claimed): given back
                 Note over Mail: logged, next recipient, day not marked
             end
         end
+        Mail->>db: HeldPreferences::change(digest_claimed): given back
         Mail->>Config: setUserValue(digest_checked, day and vehicles)
     end
 ```
@@ -566,20 +572,15 @@ sequenceDiagram
     participant Store as useVehiclesStore
     participant Controller as ImportController
     participant Import as ImportService
-    participant Cache as ICache
     participant Odometer as OdometerService
     participant Entries as EnergyService, MaintenanceService, ExpenseService
     participant db as database
     User->>Sheet: import
-    Sheet->>Store: bring(uuid, the preview's body and etag)
+    Sheet->>Store: runImport(uuid, the preview's body and etag)
     Store->>Controller: POST …/import, through api.js
     Controller->>Import: import(userId, uuid, fields)
     break the etag moved
         Import-->>Controller: FileChangedException → 409, the sheet previews again
-    end
-    Import->>Cache: the last import's answer for this vehicle
-    break the same request was answered
-        Import-->>Controller: that answer
     end
     Import->>Import: propose() again, the file read again
     Import->>Import: OwnFiles::find again
@@ -591,16 +592,24 @@ sequenceDiagram
     end
     critical AfterCommit::run
         Import->>db: VehicleMapper::hold(vehicle_id)
-        Import->>Cache: the answer again, for a twin that waited
+        loop own(), each try of this request
+            Import->>db: findAnyByUuids, the try's derived uuids
+        end
         Import->>db: each kind's findBetween, duplicates marked again
+        break a try within the hour is whole: a retry, or a twin that waited
+            Import-->>Controller: its rows as created, writing nothing
+        end
+        Import->>db: the vehicle again, refuseMovedUnits
+        break its units moved since the file was read
+            Import-->>Controller: UnitsChangedException → 412 units_changed, the store reads the vehicle, the sheet previews again
+        end
         Import->>Odometer: batch(vehicle, write)
-        loop each row the preview counted as creates
-            Import->>Entries: add(vehicle, userId, fields)
+        loop each row counted as creates
+            Import->>Entries: add(vehicle, userId, fields, the free try's uuid)
             Entries->>db: insert, its Readings
         end
         Odometer->>db: settle(), each chain once
         Import->>db: BaseMapper::restamp, each written row
-        Import->>Cache: set the answer, one hour
     end
     Import-->>Controller: counts, created as type and uuid
     Controller-->>Store: 200
@@ -611,6 +620,62 @@ sequenceDiagram
 An odometer row goes through `OdometerService::add()`.
 A refused row stops the whole import.
 `occ nextfleet:import` makes the same two calls.
+
+## A unit change
+
+The owner says, unit by unit, whether the numbers are relabelled or converted ([the unit change](../architecture.md#the-unit-change)).
+The preview runs the same steps and writes nothing.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Sheet as UnitSheet
+    participant Store as useVehiclesStore
+    participant Controller as UnitController
+    participant Change as UnitChange
+    participant Rows as MeasuredRows
+    participant Odometer as OdometerService
+    participant db as database
+    Owner->>Sheet: the new units, relabel or convert each, Preview
+    Sheet->>Controller: GET …/units/preview
+    Controller-->>Sheet: the last Reading, fill-up and tank before and after, values, unfit trips
+    Owner->>Sheet: Change units
+    Sheet->>Store: changeUnits(uuid, asked)
+    Store->>Controller: POST …/units, updated_at
+    Controller->>Change: change(userId, uuid, updated_at, fields)
+    Note over Change: reach(userId, OWN, uuid)
+    critical one transaction
+        Change->>db: VehicleMapper::hold(vehicle_id), the vehicle read again
+        break the vehicle went to another owner since reach()
+            Change-->>Controller: AccessDeniedException → 403
+        end
+        break the vehicle went to the trash since reach()
+            Change-->>Controller: DoesNotExistException → 404
+        end
+        break the vehicle moved since the sheet read it
+            Change-->>Controller: StaleUpdateException → 412, the store reads the vehicle again
+        end
+        Note over Change: ask(): h and m3 relabel only
+        break a conversion under Logbook mode, or of a counter with trips from a mode period
+            Change-->>Controller: 400 logbook_kept
+        end
+        Change->>Rows: each converted row, deleted ones too
+        Change->>db: VehicleMapper::updateChecked, the units and the tank
+        Change->>Rows: rewrite each row, checked against its token
+        Change->>Odometer: settleMain(vehicle)
+        Change->>db: an audit row for the vehicle, one for each converted row
+    end
+    Controller-->>Store: 200, the vehicle and the change's id
+    opt the answer was lost, or a retry after it got 412
+        Store->>Controller: GET …/vehicles/{uuid}
+        Controller-->>Store: the vehicle, unit_change the newest change's id
+        Note over Store: a new unit_change, the units as held with those sent put in, is this change
+    end
+    Store-->>Owner: UndoToast offers Undo until a value in a unit changes
+```
+
+The undo, `POST …/units/undo` with that id, refuses once another change came after it, reads the audit rows of the change and writes each value back in the same way, until a value in one of the vehicle's units changes ([the unit change](../architecture.md#the-unit-change) lists what ends it).
+`occ nextfleet:units` calls `changeOf()` and `undoOf()` with no access check.
 
 ## A personal data export
 
@@ -632,9 +697,10 @@ sequenceDiagram
             alt AUTHORED, or not written by the account
                 Migrator->>Migrator: every column as stored
             else written by the account on a vehicle
-                Migrator->>Access: may(uid, VIEW, vehicle)
-                Note over Migrator: no view: uuid, created_by, created_at and withheld
+                Migrator->>Access: may(uid, readWith(uid, row), vehicle)
+                Note over Migrator: refused: uuid, created_by, created_at and withheld, in the account's language
             end
+            Note over Migrator: a kept row drops the money and reminder state the app hides from the account
         end
         Migrator->>Destination: addFileContents(nextfleet/table.json)
     end

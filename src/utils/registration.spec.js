@@ -20,11 +20,11 @@ vi.mock('@nextcloud/l10n', () => ({
 /**
  * The codes a PHP constant lists, read from its source: the server validates against them.
  *
- * @param {string} name - the constant in lib/Service/Registration.php
+ * @param {string} name - the constant in lib/Service/Entries/Registration.php
  * @return {string[]} its codes, in order
  */
 function server(name) {
-	const source = readFileSync(new URL('../../lib/Service/Registration.php', import.meta.url), 'utf8')
+	const source = readFileSync(new URL('../../lib/Service/Entries/Registration.php', import.meta.url), 'utf8')
 	const body = source.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1] ?? ''
 
 	return [...body.matchAll(/'([^']+)'/g)].map((match) => match[1])
@@ -179,11 +179,11 @@ describe('the off-road suffix', () => {
 /**
  * A PHP constant that maps each code to a string, read from its source like server().
  *
- * @param {string} name - the constant in lib/Service/Registration.php
+ * @param {string} name - the constant in lib/Service/Entries/Registration.php
  * @return {string[][]} its pairs, in order
  */
 function serverPairs(name) {
-	const source = readFileSync(new URL('../../lib/Service/Registration.php', import.meta.url), 'utf8')
+	const source = readFileSync(new URL('../../lib/Service/Entries/Registration.php', import.meta.url), 'utf8')
 	const body = source.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1] ?? ''
 
 	return [...body.matchAll(/'([^']+)' => '([^']+)'/g)].map((match) => [match[1], match[2]])
@@ -228,7 +228,7 @@ describe('the EU body types', () => {
 	})
 })
 
-// The pairs tests/Unit/Service/VehicleServiceTest.php judges too, so the sheet offers what the server takes.
+// The pairs tests/Unit/Service/Entries/VehicleServiceTest.php judges too, so the sheet offers what the server takes.
 describe('bodyFits', () => {
 	it.each(FITS)('judges $case ($category with $body)', ({ category, body, fits }) => {
 		expect(bodyFits(category, body)).toBe(fits)

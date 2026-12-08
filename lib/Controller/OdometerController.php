@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Db\OdoReading;
-use OCA\NextFleet\Service\OdometerService;
+use OCA\NextFleet\Service\Entries\OdometerService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -32,6 +32,11 @@ class OdometerController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** OdometerService does not say whether the vehicle or its reading is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reading';
 	}
 
 	#[NoAdminRequired]

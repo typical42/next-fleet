@@ -11,16 +11,20 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { ChangedError, ImportRefusedError, NotFoundError, previewImport, RefusedError } from '../services/api.js'
+import { ChangedError, ConflictError, ImportRefusedError, LockedError, NotFoundError, previewImport, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { energyWord, EXPENSE_CATEGORIES, expenseWord, formatCount, MAINTENANCE_TYPES, maintenanceWord } from '../utils/format.js'
+import { formatCount } from '../utils/numbers.js'
+import { counterUnitName, gasUnitName, volumeUnitName } from '../utils/unitWords.js'
+import { energyWord, EXPENSE_CATEGORIES, expenseWord, MAINTENANCE_TYPES, maintenanceWord } from '../utils/words.js'
 import { FORMATS, formatWord, placedWord, reasonWord, refusalWord, unitsAsked } from '../utils/imports.js'
 import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
+import { DISTANCE, GAS, unitsOf, VOLUME } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -40,21 +44,27 @@ const formats = computed(() => FORMATS.map((one) => ({ id: `${one.importer}/${on
 /** @type {import('vue').Ref<{id: string, label: string, format: import('../utils/imports.js').Format}|null>} */
 const format = ref(null)
 
-// Both units always travel, asked or not: the server reads only what the file needs, and a
+// Every unit always travels, asked or not: the server reads only what the file needs, and a
 // Spritmonitor row naming its own fuel may need a volume the vehicle's energies did not suggest.
-const distances = computed(() => [
-	{ id: 'km', label: t('nextfleet', 'Kilometres') },
-	{ id: 'mi', label: t('nextfleet', 'Miles') },
-])
-const volumes = computed(() => [
-	{ id: 'l', label: t('nextfleet', 'Litres') },
-	{ id: 'us_gal', label: t('nextfleet', 'US gallons') },
-	{ id: 'uk_gal', label: t('nextfleet', 'UK gallons') },
-])
-// Preset metric: every vehicle counts in kilometres (docs/contributing.md); only the file can say
-// otherwise, so the user is asked.
-const distance = ref(distances.value[0])
-const volume = ref(volumes.value[0])
+// A counter of hours converts to no other unit, so its file counts hours (unitsAsked()).
+const distances = computed(() => (props.vehicle.odo_unit === 'h' ? ['h'] : unitsOf(DISTANCE))
+	.map((id) => ({ id, label: counterUnitName(id) })))
+const volumes = computed(() => unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitName(id) })))
+const gases = computed(() => unitsOf(GAS).map((id) => ({ id, label: gasUnitName(id) })))
+
+/**
+ * Preset to the vehicle's: a file is most likely in them, and any other converts as it is imported.
+ *
+ * @param {{id: string, label: string}[]} options - the units of one kind
+ * @param {string|undefined} unit - the vehicle's
+ * @return {{id: string, label: string}} the option preset
+ */
+function preset(options, unit) {
+	return options.find((one) => one.id === unit) ?? options[0]
+}
+const distance = ref(preset(distances.value, props.vehicle.odo_unit))
+const volume = ref(preset(volumes.value, props.vehicle.volume_unit))
+const gas = ref(preset(gases.value, props.vehicle.gas_unit))
 const asks = computed(() => (format.value === null ? [] : unitsAsked(format.value.format, props.vehicle)))
 
 /** @type {import('vue').Ref<string|null>} */
@@ -68,13 +78,18 @@ const includeDuplicates = ref(false)
 /**
  * What the server answered for the current answers, or null while none is in.
  *
- * @type {import('vue').Ref<import('../services/api.js').ImportPreview|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').ImportPreview|null>}
  */
 const preview = ref(null)
 const busy = ref(false)
 const failure = ref('')
-/** The import found the file changed since its preview, and the preview on screen is the new one. */
-const changed = ref(false)
+/**
+ * What the import found changed since its preview, the file or the vehicle's units; the preview on
+ * screen is the new one. Empty while nothing did.
+ *
+ * @type {import('vue').Ref<''|'file'|'units'>}
+ */
+const changed = ref('')
 
 /** @param {string} name - a question @return {string[]|null} its choices while it is open */
 function open(name) {
@@ -122,7 +137,7 @@ const importable = computed(() => preview.value !== null && preview.value.questi
 /**
  * The body of both the preview and the import, so the import writes what the preview counted.
  *
- * @return {import('../services/api.js').ImportAsked} the body
+ * @return {import('../services/api.types.js').ImportAsked} the body
  */
 function asked() {
 	const chosen = /** @type {{format: import('../utils/imports.js').Format}} */ (format.value).format
@@ -131,7 +146,7 @@ function asked() {
 		file_id: /** @type {{fileid: number}} */ (file.value).fileid,
 		importer: chosen.importer,
 		record_type: chosen.recordType,
-		units: { distance: distance.value.id, volume: volume.value.id },
+		units: { distance: distance.value.id, volume: volume.value.id, gas: gas.value.id },
 		tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		...(dateOrder.value === null ? {} : { date_order: dateOrder.value }),
 		...(energy.value === null ? {} : { energy: energy.value }),
@@ -153,11 +168,19 @@ function refusal(error) {
 		return t('nextfleet', 'Choose the energy this vehicle takes under Edit vehicle first.')
 	}
 
-	// A file shared with the person is refused like a missing one (docs/architecture.md#import),
-	// and the server's words for that name only the vehicle.
+	if (error instanceof LockedError) {
+		return t('nextfleet', 'Somebody is saving this file right now. Try again in a moment.')
+	}
+	// The import takes no token, so the same click is the retry.
+	if (error instanceof ConflictError) {
+		return t('nextfleet', 'Somebody wrote to this vehicle at the same moment. Nothing was imported; import again.')
+	}
+
+	// One 404 answers a file shared with the person (docs/architecture.md#import), a file deleted and
+	// a vehicle deleted; the server's words name only the vehicle.
 	return error instanceof NotFoundError
-		? t('nextfleet', 'Only a file of your own can be imported, not one shared with you.')
-		: error.message
+		? t('nextfleet', 'Only a file of your own can be imported, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
+		: failureWords(error)
 }
 
 /** Bumped by each preview, so an answer to an older set of answers is dropped. */
@@ -188,7 +211,7 @@ async function show() {
 /** From the format step on to its preview. */
 function next() {
 	step.value = 'preview'
-	changed.value = false
+	changed.value = ''
 	show()
 }
 
@@ -206,7 +229,7 @@ function back() {
 // Every answer changes what the import would do, so it is previewed again rather than guessed at.
 watch([dateOrder, energy, categoryMap, includeDuplicates], () => {
 	if (step.value === 'preview') {
-		changed.value = false
+		changed.value = ''
 		show()
 	}
 }, { deep: true })
@@ -232,18 +255,25 @@ function mean(text, meaning) {
  * @return {Promise<void>} when it is done, or the refusal is on screen
  */
 async function run() {
-	const etag = /** @type {import('../services/api.js').ImportPreview} */ (preview.value).etag
+	const etag = /** @type {import('../services/api.types.js').ImportPreview} */ (preview.value).etag
 	busy.value = true
 	failure.value = ''
 	try {
-		await store.bring(props.vehicle.uuid, { ...asked(), etag })
+		await store.runImport(props.vehicle.uuid, { ...asked(), etag })
 		emit('imported')
 	} catch (error) {
+		// The preview converted into the units the vehicle had; the import converts into those it
+		// has now. The units in the file are the file's, so the answers stay. Busy until show()
+		// takes over: the old preview's etag would import in units nobody was shown.
+		const units = error instanceof UnitsChangedError
+		if (units) {
+			await store.refresh(props.vehicle.uuid)
+		}
 		busy.value = false
-		if (error instanceof ChangedError) {
+		if (units || error instanceof ChangedError) {
 			await show()
 			// Only over a preview that came back: a changed file may now be refused outright.
-			changed.value = preview.value !== null
+			changed.value = preview.value === null ? '' : (units ? 'units' : 'file')
 			return
 		}
 		failure.value = refusal(error)
@@ -257,7 +287,7 @@ onMounted(async () => {
 		node = await pickNode(t('nextfleet', 'Choose an export file'), { mimeTypes: ['text/csv'] })
 	} catch (error) {
 		// A picker that failed rather than closed keeps the sheet up, with nothing but why.
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -289,7 +319,9 @@ function requestClose() {
 			</p>
 			<NcNoteCard v-if="changed"
 				type="warning"
-				:text="t('nextfleet', 'The file changed since the preview. This is what it holds now; check it and import again.')" />
+				:text="changed === 'units'
+					? t('nextfleet', 'The units of this vehicle changed since the preview. This is the file in its new units; check it and import again.')
+					: t('nextfleet', 'The file changed since the preview. This is what it holds now; check it and import again.')" />
 			<NcNoteCard v-if="failure" type="error" :text="failure" />
 
 			<template v-if="file && step === 'format'">
@@ -316,6 +348,14 @@ function requestClose() {
 					:searchable="false"
 					:calculate-position="placeDropdown"
 					label="label" />
+				<NcSelect v-if="asks.includes('gas')"
+					v-model="gas"
+					:options="gases"
+					:input-label="t('nextfleet', 'CNG in the file')"
+					:clearable="false"
+					:searchable="false"
+					:calculate-position="placeDropdown"
+					label="label" />
 			</template>
 
 			<template v-else-if="file">
@@ -335,7 +375,7 @@ function requestClose() {
 						{{ counts }}
 					</p>
 
-					<!-- Only what the file does not say is asked (docs/ui.md, "Importing"); this says
+					<!-- Only what the file does not say is asked (docs/ui.md#importing); this says
 					     why Import is grey. -->
 					<p v-if="preview.questions.length > 0" class="import__ask">
 						{{ t('nextfleet', 'The file does not say this. Answer it to import.') }}

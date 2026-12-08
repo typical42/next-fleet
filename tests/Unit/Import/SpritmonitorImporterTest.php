@@ -17,7 +17,7 @@ use OCP\IL10N;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A Spritmonitor export, fuel or costs, becomes entries in this app's units. The files under
+ * A Spritmonitor export, fuel or costs, becomes entries in the vehicle's units. The files under
  * tests/Fixture/import/ are written from the sources their README names.
  */
 class SpritmonitorImporterTest extends TestCase {
@@ -168,7 +168,7 @@ class SpritmonitorImporterTest extends TestCase {
 		);
 	}
 
-	public function testFillUpsBecomeEnergyEntriesInCanonicalUnits(): void {
+	public function testFillUpsBecomeEnergyEntriesInTheVehiclesUnits(): void {
 		$proposals = $this->propose('fuel', 'spritmonitor-fuel.csv');
 
 		$this->assertSame([], $proposals->open);
@@ -177,6 +177,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => self::noon('2026-03-14'),
 			'filled_at_off' => 60,
+			'filled_at_tz' => 'Europe/Berlin',
 			'energy' => 'diesel',
 			'odo' => 52000,
 			'amount' => 42150,
@@ -277,6 +278,29 @@ class SpritmonitorImporterTest extends TestCase {
 		$proposals = $this->proposeCsv('fuel', "Datum;Spritmenge;Kraftstoff\n01.03.2026;40;1\n02.03.2026;41,5;19\n", ['units' => ['distance' => 'km', 'volume' => 'us_gal']] + self::DE)->all;
 
 		$this->assertSame([151416, 41500], [$proposals[0]->fields['amount'], $proposals[1]->fields['amount']]);
+	}
+
+	/** Spritmonitor states CNG in kilograms, so the volume the user answered does not reach it. */
+	public function testACngRowIsCountedInKilogramsWhateverTheVolumeUnit(): void {
+		$proposals = $this->proposeCsv('fuel', "Datum;Spritmenge;Kraftstoff\n01.03.2026;40;1\n02.03.2026;12,34;13\n", ['units' => ['distance' => 'km', 'volume' => 'us_gal']] + self::DE)->all;
+
+		$this->assertSame([151416, 12340], [$proposals[0]->fields['amount'], $proposals[1]->fields['amount']]);
+	}
+
+	/** A file in miles into a vehicle in miles keeps each number; CNG converts to the vehicle's GGE. */
+	public function testAFileConvertsToTheVehiclesUnitsAndKeepsTheirOwn(): void {
+		$answers = ['units' => ['distance' => 'mi', 'volume' => 'us_gal'], 'vehicle_units' => ['distance' => 'mi', 'volume' => 'l', 'gas' => 'gge']] + self::DE;
+
+		[$petrol, $cng] = $this->proposeCsv('fuel', "Datum;Km-Stand;Spritmenge;Kraftstoff\n01.03.2026;52000;10;1\n02.03.2026;52310;12,34;13\n", $answers)->all;
+
+		$this->assertSame([52000, 37854], [$petrol->fields['odo'], $petrol->fields['amount']]);
+		$this->assertSame([52310, 4807], [$cng->fields['odo'], $cng->fields['amount']]);
+	}
+
+	public function testAFileOfCngNeedsNoVolume(): void {
+		$proposal = $this->proposeCsv('fuel', "Datum;Spritmenge;Kraftstoff\n01.03.2026;12,34;Erdgas (CNG)\n", ['units' => ['distance' => 'km'], 'energy' => 'cng', 'tz' => 'UTC'])->all[0];
+
+		$this->assertSame(12340, $proposal->fields['amount']);
 	}
 
 	public function testAFileOfChargesNeedsNoVolume(): void {
@@ -384,6 +408,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-01-15'),
 			'spent_at_off' => 60,
+			'spent_at_tz' => 'Europe/Berlin',
 			'category' => 'tax',
 			'amount' => 12000,
 			'notes' => 'Kfz-Steuer',
@@ -392,6 +417,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'done_at' => self::noon('2026-02-10'),
 			'done_at_off' => 60,
+			'done_at_tz' => 'Europe/Berlin',
 			'type' => 'service',
 			'title' => 'Inspektion',
 			'odo' => 51200,

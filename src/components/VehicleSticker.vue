@@ -8,12 +8,12 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import { computed, ref } from 'vue'
 
 import { stickerUrl } from '../services/api.js'
-import { nameOf } from '../utils/format.js'
+import { nameOf } from '../utils/words.js'
 import { qrOf } from '../utils/qr.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 

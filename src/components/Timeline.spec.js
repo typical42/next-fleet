@@ -15,7 +15,7 @@ import { isProxy } from 'vue'
 
 import { closeGap, ConflictError, deleteEntry, getVehicle, readGaps, readTimeline, RefusedError, resetReading } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { fullMoment } from '../utils/format.js'
+import { fullMoment } from '../utils/dates.js'
 import Timeline from './Timeline.vue'
 import TimelineRow from './TimelineRow.vue'
 
@@ -306,7 +306,7 @@ describe('voiding an overtaken reconciliation', () => {
 		await voidFirst(wrapper)
 
 		expect(deleteEntry).toHaveBeenCalledWith('v-1', 'trip', SEPTEMBER[0].trip)
-		expect(useVehiclesStore().struck?.entry).toEqual({ uuid: 't-1', updated_at: 1788400000 })
+		expect(useVehiclesStore().offer).toEqual(expect.objectContaining({ kind: 'entry', entry: { uuid: 't-1', updated_at: 1788400000 } }))
 		expect(readTimeline).toHaveBeenCalledTimes(2)
 	})
 
@@ -420,7 +420,10 @@ describe('the timeline', () => {
 			.toEqual(['expense', 'energy', 'maintenance'])
 	})
 
-	/** Fifty rows, then more on scroll (docs/ui.md), newest first throughout. */
+	/**
+	 * Fifty rows, then more on scroll (docs/ui.md#one-timeline-not-a-tab-per-table), newest first
+	 * throughout.
+	 */
 	it('continues under the cursor the last page answered with', async () => {
 		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: '1788217200:odometer:7' }))
 		const wrapper = await timeline()
@@ -454,7 +457,7 @@ describe('the timeline', () => {
 		expect(more(wrapper).text()).toBe('Try again')
 	})
 
-	/** Empty states do the teaching (docs/ui.md). */
+	/** Empty states do the teaching (docs/ui.md#details-that-decide-whether-it-feels-easy). */
 	it('teaches rather than saying nothing', async () => {
 		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: [], next: null }))
 		const wrapper = await timeline()
@@ -522,6 +525,33 @@ describe('the timeline', () => {
 
 		expect(readTimeline).toHaveBeenLastCalledWith('v-2', { type: '', cursor: null })
 		expect(wrapper.findAllComponents(TimelineRow)).toHaveLength(1)
+	})
+
+	/** The server works each fill-up's consumption out in that unit, so the rows held are in the old one. */
+	it('starts again when the consumption unit changes', async () => {
+		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: null }))
+		const wrapper = await timeline()
+		expect(readTimeline).toHaveBeenCalledTimes(1)
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, consumption_unit: 'mpg_uk', updated_at: 1800000000 } })
+		await flushPromises()
+
+		expect(readTimeline).toHaveBeenCalledTimes(2)
+		expect(readTimeline).toHaveBeenLastCalledWith('v-1', { type: '', cursor: null })
+	})
+
+	/**
+	 * A conversion elsewhere reaches this screen as the vehicle read again (an entry sheet refused
+	 * for it), and the rows held still state the old unit's numbers.
+	 */
+	it.each(['odo_unit', 'volume_unit', 'gas_unit'])('starts again when the vehicle\'s %s changes', async (column) => {
+		vi.mocked(readTimeline).mockResolvedValue(/** @type {any} */ ({ rows: SEPTEMBER, next: null }))
+		const wrapper = await timeline()
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, [column]: 'converted', updated_at: 1800000000 } })
+		await flushPromises()
+
+		expect(readTimeline).toHaveBeenCalledTimes(2)
 	})
 
 	/** The scroll stops asking after a refusal, so the retry is the only way on. */

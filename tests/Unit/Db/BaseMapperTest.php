@@ -13,6 +13,7 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Tests\Unit\Db\Fixture\Thing;
 use OCA\NextFleet\Tests\Unit\Db\Fixture\ThingMapper;
+use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\IResult;
 use OCP\DB\QueryBuilder\IExpressionBuilder;
@@ -288,12 +289,48 @@ class BaseMapperTest extends TestCase {
 	 */
 	public function testUpdateRefusesAWriteTheRowNoLongerMatches(): void {
 		$this->affectedRows = 0;
+		$this->rows = [['deleted_at' => null]];
 		$thing = $this->stored(self::NOW - 60);
 		$thing->setLabel('a tractor');
 
 		$this->expectException(StaleUpdateException::class);
 
 		$this->mapper()->updateChecked($thing, self::NOW - 3600);
+	}
+
+	/**
+	 * Nothing matched because the row was deleted, or purged, after the client read it: it is
+	 * gone, as an edit read after the delete would hear, not changed.
+	 *
+	 * @dataProvider goneRows
+	 */
+	public function testUpdateOfARowGoneSinceItWasReadIsNoSuchRow(array $rows): void {
+		$this->affectedRows = 0;
+		$this->rows = $rows;
+		$thing = $this->stored(self::NOW - 60);
+		$thing->setLabel('a tractor');
+
+		$this->expectException(DoesNotExistException::class);
+
+		$this->mapper()->updateChecked($thing, self::NOW - 60);
+	}
+
+	/** @return array<string, array{list<array<string, mixed>>}> */
+	public static function goneRows(): array {
+		return ['deleted' => [[['deleted_at' => self::NOW - 30]]], 'purged' => [[]]];
+	}
+
+	/**
+	 * A delete keeps the 412 when another deleted the row first: the client reads it again and
+	 * finds it deleted, as a retried delete does (docs/api.md#retried-deletes).
+	 */
+	public function testASoftDeleteOfARowDeletedSinceIsStale(): void {
+		$this->affectedRows = 0;
+		$this->rows = [['deleted_at' => self::NOW - 30]];
+
+		$this->expectException(StaleUpdateException::class);
+
+		$this->mapper()->softDelete($this->stored(self::NOW - 60), self::NOW - 60);
 	}
 
 	/**
@@ -435,8 +472,8 @@ class BaseMapperTest extends TestCase {
 	}
 
 	/** An empty IN () is no SQL on any of the databases. */
-	public function testCountingNoUuidsAsksNothing(): void {
-		$this->assertSame(0, $this->mapper()->countLive(7, []));
+	public function testFindingNoUuidsAsksNothing(): void {
+		$this->assertSame([], $this->mapper()->findAnyByUuids([]));
 		$this->assertSame([], $this->predicates);
 	}
 

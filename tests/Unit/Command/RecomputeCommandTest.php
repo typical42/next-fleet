@@ -12,7 +12,7 @@ use OCA\NextFleet\Command\RecomputeCommand;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\OdometerService;
+use OCA\NextFleet\Service\Entries\OdometerService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;

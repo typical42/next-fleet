@@ -9,6 +9,8 @@ The owner and the managers add, change, snooze and skip reminders.
 1. On the vehicle page, click **+ Reminder**.
 2. In **Reminder**, select a template, for example **Oil change**.
    For your own title, keep the list empty and type the **Title**.
+   The template fills in a usual interval in the counter unit of the vehicle, for example every 9300 miles.
+   Change it to the interval that your manufacturer gives.
 3. In **Due by**, select **Date**, **Counter** or **Date or counter, whichever comes first**.
    Type the due date or reading.
 4. To repeat it, type the interval in **Repeat every**.
@@ -46,10 +48,15 @@ Drivers can do this too.
 3. Click **Save**.
 
 The next time is counted from the date and reading of the record, not from the planned date.
+The HU/AU is next due at the end of the month that the new sticker names: done on 10 February 2027, it is due on 28 February 2029.
+Before version 1.1.0 it was due on the day of the month; the update moved it to the month's end.
+A date that you typed, or one that a skip moved on, stayed: change it to the end of the month on the sticker.
 
 ## Snooze or skip a reminder
 
 Click the reminder, then **Snooze 1 week**, **Snooze 1 month** or **Snooze until** a date.
+The date is any day after your today.
+The snooze lasts until that day starts where you are, at midnight: in your Nextcloud time zone or in your browser's, whichever midnight comes later.
 
 **Skip this time** skips one occurrence.
 A repeated reminder comes back next time.
@@ -61,6 +68,8 @@ To end a reminder for good, click **Delete reminder**.
 - **Reminder mail**, at most one a day.
   Each vehicle sets how often: **No mail**, **Daily**, **Weekly, on Monday** (the default) or **Monthly, on the 1st**.
 - **Dashboard**: the **Vehicle reminders** widget shows what is coming up, due or overdue.
+
+A reading in a notification or a mail is in the counter unit of the vehicle, for example **due at 10000 mi**.
 
 The [budget warning](partners.md#the-budget-warning) also comes as a notification and an email.
 

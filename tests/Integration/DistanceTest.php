@@ -10,9 +10,9 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\ConsumptionService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\ConsumptionService;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
 

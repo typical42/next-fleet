@@ -79,7 +79,10 @@ afterEach(() => {
 })
 
 describe('the overview', () => {
-	/** The hint belongs on the overview alone, the screen that lists every vehicle (docs/ui.md). */
+	/**
+	 * The hint belongs on the overview alone, the screen that lists every vehicle
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
+	 */
 	it('carries the hint over the fleet it lists', () => {
 		const wrapper = shallowMount(OverviewView, { props: { vehicles: [VEHICLE] } })
 
@@ -160,7 +163,10 @@ describe('the overview', () => {
 		expect(hint(wrapper).exists()).toBe(false)
 	})
 
-	/** The empty state teaches by its one button (docs/ui.md). */
+	/**
+	 * The empty state teaches by its one button
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
+	 */
 	it('asks for the first vehicle from the empty state', async () => {
 		const wrapper = shallowMount(OverviewView, {
 			props: { vehicles: [] },
@@ -189,7 +195,10 @@ describe('the overview', () => {
 		expect(wrapper.emitted('new')?.length).toBe(1)
 	})
 
-	/** A to-do list (docs/ui.md): most urgent first, its state in a word beside the light. */
+	/**
+	 * A to-do list (docs/ui.md#details-that-decide-whether-it-feels-easy): most urgent first, its
+	 * state in a word beside the light.
+	 */
 	it('lists the fleet most urgent first, each with its light, its state and what comes due next', async () => {
 		vi.mocked(listFleetReminders).mockResolvedValue(/** @type {any} */ ([
 			{ uuid: 'r-1', vehicle: 'v-1', template_key: 'tyre_swap', title: null, mode: 'date', due_date: '2036-04-15', due_odo: null, state: 'planned', estimate: null },
@@ -206,6 +215,14 @@ describe('the overview', () => {
 		expect(listed[0].text()).toContain('148,320 km')
 		expect(listed[1].find('.overview__light--green').text()).toBe('Planned')
 		expect(listed[1].text()).toContain('Tyre swap')
+	})
+
+	it('states the counter of a vehicle in miles in miles', async () => {
+		const wrapper = rows([{ ...VEHICLE, odo_value: 92013, odo_unit: 'mi' }])
+		await flushPromises()
+
+		expect(wrapper.find('.overview__list li').text()).toContain('92,013 mi')
+		expect(wrapper.find('.overview__list li').text()).not.toContain('km')
 	})
 
 	/**
@@ -252,7 +269,10 @@ describe('the overview', () => {
 		expect(holder.classes()).toContain('overview__holder--overdue')
 	})
 
-	/** Status is never colour alone (docs/ui.md), green included. */
+	/**
+	 * Status is never colour alone (docs/ui.md#details-that-decide-whether-it-feels-easy), green
+	 * included.
+	 */
 	it('says a vehicle with nothing open has nothing due', async () => {
 		const wrapper = rows([VEHICLE])
 		await flushPromises()

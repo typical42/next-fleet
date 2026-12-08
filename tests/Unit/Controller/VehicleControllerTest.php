@@ -14,7 +14,7 @@ use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IRequest;

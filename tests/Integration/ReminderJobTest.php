@@ -18,15 +18,15 @@ use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderEngine;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJobList;
@@ -502,10 +502,10 @@ class ReminderJobTest extends TestCase {
 		[$vehicle, $hu] = $this->huAuLoggedTwoYearsEarlyAndDeleted();
 
 		\OCP\Server::get(MaintenanceService::class)->record(self::OWNER, $vehicle->getUuid(), $this->huAuWork('2026-11-20', $hu['uuid']));
-		$this->runAt('2028-11-20');
+		$this->runAt('2028-11-30');
 
 		$this->assertSame(['B-XY 123: Hauptuntersuchung (HU/AU) ist heute fällig'], array_column($this->notifications(self::OWNER), 'subject'));
-		$this->assertSame([2, '2028-11-20'], $this->occurrenceAndDay($vehicle->getId()));
+		$this->assertSame([2, '2028-11-30'], $this->occurrenceAndDay($vehicle->getId()));
 	}
 
 	/** The same with "Skip this time" instead of the new record: the skipped-to due rings. */
@@ -514,10 +514,10 @@ class ReminderJobTest extends TestCase {
 		$reminder = $this->reminders->list(self::OWNER, $vehicle->getUuid())[0];
 
 		$this->reminders->dismiss(self::OWNER, $vehicle->getUuid(), $hu['uuid'], $reminder['updated_at']);
-		$this->runAt('2028-12-15');
+		$this->runAt('2028-12-31');
 
 		$this->assertSame(['B-XY 123: Hauptuntersuchung (HU/AU) ist heute fällig'], array_column($this->notifications(self::OWNER), 'subject'));
-		$this->assertSame([2, '2028-12-15'], $this->occurrenceAndDay($vehicle->getId()));
+		$this->assertSame([2, '2028-12-31'], $this->occurrenceAndDay($vehicle->getId()));
 	}
 
 	/** The undo of a delete closes at the due that rang: it does not ring twice. */
@@ -526,14 +526,14 @@ class ReminderJobTest extends TestCase {
 		$hu = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2026-12-15']);
 		$maintenance = \OCP\Server::get(MaintenanceService::class);
 		$record = $maintenance->record(self::OWNER, $vehicle->getUuid(), $this->huAuWork('2026-11-20', $hu['uuid']));
-		$this->runAt('2028-11-20');
+		$this->runAt('2028-11-30');
 		$this->assertCount(1, $this->notifications(self::OWNER));
 
 		$deleted = $maintenance->delete(self::OWNER, $vehicle->getUuid(), $record['uuid'], $record['updated_at']);
 		$maintenance->restore(self::OWNER, $vehicle->getUuid(), $record['uuid'], $deleted['updated_at']);
-		$this->runAt('2028-11-20 01:00');
+		$this->runAt('2028-11-30 01:00');
 
-		$this->assertSame([2, '2028-11-20'], $this->occurrenceAndDay($vehicle->getId()));
+		$this->assertSame([2, '2028-11-30'], $this->occurrenceAndDay($vehicle->getId()));
 		$this->assertSame([], $this->notifications(self::OWNER));
 	}
 
@@ -543,15 +543,15 @@ class ReminderJobTest extends TestCase {
 		$hu = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2026-12-15']);
 		$maintenance = \OCP\Server::get(MaintenanceService::class);
 		$record = $maintenance->record(self::OWNER, $vehicle->getUuid(), $this->huAuWork('2026-11-20', $hu['uuid']));
-		$this->runAt('2028-11-20');
+		$this->runAt('2028-11-30');
 		$this->assertCount(1, $this->notifications(self::OWNER));
 
 		$unticked = $maintenance->update(self::OWNER, $vehicle->getUuid(), $record['uuid'], $record['updated_at'], $this->huAuWork('2026-11-20', null));
 		$this->assertSame([1, '2026-12-15'], $this->occurrenceAndDay($vehicle->getId()));
 		$maintenance->update(self::OWNER, $vehicle->getUuid(), $record['uuid'], $unticked['updated_at'], $this->huAuWork('2026-11-20', $hu['uuid']));
-		$this->runAt('2028-11-20 01:00');
+		$this->runAt('2028-11-30 01:00');
 
-		$this->assertSame([2, '2028-11-20'], $this->occurrenceAndDay($vehicle->getId()));
+		$this->assertSame([2, '2028-11-30'], $this->occurrenceAndDay($vehicle->getId()));
 		$this->assertSame([], $this->notifications(self::OWNER));
 	}
 
@@ -603,9 +603,9 @@ class ReminderJobTest extends TestCase {
 	}
 
 	/**
-	 * A HU/AU due 2026-12-15, every 24 months. On 2026-11-20 the work is logged for 2024-11-20, so
-	 * the reminder is due that day and rings; the record is then deleted, which puts the reminder
-	 * back to 2026-12-15.
+	 * A HU/AU due 2026-12-15, every 24 months. The work is logged for 2024-11-20, so the reminder is
+	 * due at the end of that month two years on and rings on 2026-11-30; the record is then deleted,
+	 * which puts the reminder back to 2026-12-15.
 	 *
 	 * @return array{\OCA\NextFleet\Db\Vehicle, array<string, mixed>} the vehicle and the reminder
 	 */
@@ -614,9 +614,9 @@ class ReminderJobTest extends TestCase {
 		$hu = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2026-12-15']);
 		$maintenance = \OCP\Server::get(MaintenanceService::class);
 		$wrong = $maintenance->record(self::OWNER, $vehicle->getUuid(), $this->huAuWork('2024-11-20', $hu['uuid']));
-		$this->runAt('2026-11-20');
+		$this->runAt('2026-11-30');
 		$this->assertSame(['B-XY 123: Hauptuntersuchung (HU/AU) ist heute fällig'], array_column($this->notifications(self::OWNER), 'subject'));
-		$this->assertSame([2, '2026-11-20'], $this->occurrenceAndDay($vehicle->getId()));
+		$this->assertSame([2, '2026-11-30'], $this->occurrenceAndDay($vehicle->getId()));
 
 		$maintenance->delete(self::OWNER, $vehicle->getUuid(), $wrong['uuid'], $wrong['updated_at']);
 		$this->assertSame([1, '2026-12-15'], $this->occurrenceAndDay($vehicle->getId()));
@@ -718,7 +718,7 @@ class ReminderJobTest extends TestCase {
 			\OCP\Server::get(IUserManager::class),
 		);
 		// The digest is ReminderMailTest's; a real one here would mail the whole instance.
-		(new ReminderJob($clock, $service, $mail, $this->createMock(\OCA\NextFleet\Service\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
+		(new ReminderJob($clock, $service, $mail, $this->createMock(\OCA\NextFleet\Service\Reminders\BudgetWarnings::class)))->start(\OCP\Server::get(IJobList::class));
 	}
 
 	/** Mid-morning on that day. */

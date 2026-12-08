@@ -18,7 +18,7 @@ import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -34,9 +34,9 @@ const period = computed({
 /** The month the one-month period shows, as its first day. */
 const month = ref(firstOfMonth(new Date()))
 
-/** @type {import('vue').Ref<import('../services/api.js').Kpis|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Kpis|null>} */
 const now = ref(null)
-/** @type {import('vue').Ref<import('../services/api.js').Kpis|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Kpis|null>} */
 const before = ref(null)
 const failure = ref('')
 

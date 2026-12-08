@@ -12,8 +12,8 @@ use OCP\DB\Types;
 
 /**
  * One vehicle's master data, one property per column of `fleet_vehicles`
- * (docs/architecture.md#data-model). Money is integer cents, volumes millilitres, energy
- * watt-hours; `odoValue` is a cache of the newest Reading and is written by the odometer, never
+ * (docs/architecture.md#data-model). Money is integer cents, volumes thousandths of
+ * `volumeUnit`, CNG thousandths of `gasUnit`, energy watt-hours; `odoValue` is a cache of the newest Reading and is written by the odometer, never
  * by a client.
  *
  * @method string getUserId()
@@ -44,6 +44,12 @@ use OCP\DB\Types;
  * @method void setOdoValue(?int $odoValue)
  * @method string getOdoUnit()
  * @method void setOdoUnit(string $odoUnit)
+ * @method string getVolumeUnit()
+ * @method void setVolumeUnit(string $volumeUnit)
+ * @method string getGasUnit()
+ * @method void setGasUnit(string $gasUnit)
+ * @method string getConsumptionUnit()
+ * @method void setConsumptionUnit(string $consumptionUnit)
  * @method int|null getPurchasePrice()
  * @method void setPurchasePrice(?int $purchasePrice)
  * @method int|null getResidualEst()
@@ -129,6 +135,12 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 	protected ?string $vin = null;
 	protected ?int $odoValue = null;
 	protected string $odoUnit = '';
+	/** What `tankMl` and a liquid fill-up count thousandths of; the column defaults to it too. */
+	protected string $volumeUnit = 'l';
+	/** What a CNG fill-up counts thousandths of; the column defaults to it too. */
+	protected string $gasUnit = 'kg';
+	/** How a liquid's consumption is shown (Units::consumption()); it holds no value. */
+	protected string $consumptionUnit = 'l_100km';
 	protected ?int $purchasePrice = null;
 	protected ?int $residualEst = null;
 	protected ?string $currency = null;
@@ -206,6 +218,19 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 	 */
 	private bool $usesCostCentres = false;
 	/**
+	 * Which units the edit refuses, because a value is recorded in them (UnitRows::frozen()). The
+	 * sheet shows those read-only. Not a column, like `may`.
+	 *
+	 * @var array{odo_unit: bool, volume_unit: bool, gas_unit: bool}
+	 */
+	private array $unitsFrozen = ['odo_unit' => false, 'volume_unit' => false, 'gas_unit' => false];
+	/**
+	 * The id of the newest unit change (AuditMapper::lastUnitChanges()), null where that is an
+	 * undo, for the owner, who makes them: after a lost answer the client recognises its own change
+	 * by it. Not a column, like `may`.
+	 */
+	private ?int $unitChange = null;
+	/**
 	 * The owner's default for their vehicles' bookings, which a null `bookingApproval` follows
 	 * (VehicleMapper reads it with the row). Not a column, like `may`.
 	 */
@@ -227,6 +252,9 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('vin', Types::STRING);
 		$this->addType('odoValue', Types::BIGINT);
 		$this->addType('odoUnit', Types::STRING);
+		$this->addType('volumeUnit', Types::STRING);
+		$this->addType('gasUnit', Types::STRING);
+		$this->addType('consumptionUnit', Types::STRING);
 		$this->addType('purchasePrice', Types::BIGINT);
 		$this->addType('residualEst', Types::BIGINT);
 		$this->addType('currency', Types::STRING);
@@ -323,6 +351,15 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->usesCostCentres = $usesCostCentres;
 	}
 
+	/** @param array{odo_unit: bool, volume_unit: bool, gas_unit: bool} $unitsFrozen */
+	public function setUnitsFrozen(array $unitsFrozen): void {
+		$this->unitsFrozen = $unitsFrozen;
+	}
+
+	public function setUnitChange(?int $unitChange): void {
+		$this->unitChange = $unitChange;
+	}
+
 	/** @return array{uuid: string, starts_at: int, starts_at_off: int, ends_at: int, ends_at_off: int, approval: ?string}|null */
 	public function getMyNextBooking(): ?array {
 		return $this->myNextBooking;
@@ -357,6 +394,9 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 			'vin' => $this->vin,
 			'odo_value' => $this->odoValue,
 			'odo_unit' => $this->odoUnit,
+			'volume_unit' => $this->volumeUnit,
+			'gas_unit' => $this->gasUnit,
+			'consumption_unit' => $this->consumptionUnit,
 			// What the car cost and is still worth are costs.
 			'purchase_price' => $this->showsCosts() ? $this->purchasePrice : null,
 			'residual_est' => $this->showsCosts() ? $this->residualEst : null,
@@ -390,14 +430,17 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 			'my_next_booking' => $this->myNextBooking,
 			'ever_granted' => $this->everGranted,
 			'uses_cost_centres' => $this->usesCostCentres,
+			'units_frozen' => $this->unitsFrozen,
+			'unit_change' => $this->unitChange,
 		];
 	}
 
 	/**
-	 * `may`, and `book` where BookingService::bookable() takes a booking. A word the screen hides
-	 * by, not an operation - VehicleAccess never sees it. Derived here, at the last moment,
-	 * so an edit that lays the car up answers without it. `'log'` is VehicleAccess::LOG, spelt
-	 * out so an entity does not reach into the service layer.
+	 * `may`, and `book` where BookingService takes a new booking: `log`, and in service, as its
+	 * mayStillBook() asks under the hold. A word the screen hides by, not an operation -
+	 * VehicleAccess never sees it. Derived here, at the last moment, so an edit that lays the car
+	 * up answers without it. `'log'` is VehicleAccess::LOG, spelt out so an entity does not reach
+	 * into the service layer.
 	 *
 	 * @return list<string>
 	 */

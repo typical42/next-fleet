@@ -52,7 +52,7 @@ test('a HU/AU from the sticker is told by notification and by mail, once', async
 	await page.getByRole('option', { name: monthName, exact: true }).click()
 	await banner.getByRole('textbox', { name: 'Year' }).fill(String(sticker.getUTCFullYear()))
 	await banner.getByRole('button', { name: 'Add HU/AU reminder' }).click()
-	// Due is the month's last day (docs/ui.md, the due banner).
+	// Due is the month's last day (docs/ui.md#one-timeline-not-a-tab-per-table, the due banner).
 	await expect(banner.getByRole('listitem')).toHaveCount(1)
 	await expect(banner.getByRole('listitem')).toContainText('Technical inspection (HU/AU)')
 	await expect(banner.getByRole('listitem')).toContainText('Planned')
@@ -136,7 +136,7 @@ test('an oil change closed from the banner schedules the next one, and the overv
 		return oiled < 0 || due < 0 ? null : oiled < due
 	}
 
-	// Coming up beats planned, whatever the dates (docs/ui.md, the overview).
+	// Coming up beats planned, whatever the dates (docs/ui.md#screens).
 	await page.goto(appPage)
 	await expect(page.getByRole('heading', { name: 'Vehicles' })).toBeVisible()
 	await expect.poll(oilFirst).toBe(true)

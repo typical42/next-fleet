@@ -22,6 +22,7 @@ import { listPartners, settingsUrl } from './services/api.js'
 import { useInboxStore } from './store/inbox.js'
 import { useVehiclesStore } from './store/index.js'
 import { usePreferencesStore } from './store/preferences.js'
+import { failureWords } from './utils/failures.js'
 import InboxView from './views/InboxView.vue'
 import OverviewView from './views/OverviewView.vue'
 import PartnersView from './views/PartnersView.vue'
@@ -36,7 +37,7 @@ const preferences = usePreferencesStore()
 const inbox = useInboxStore()
 
 /**
- * The vehicle the content area shows; empty means the overview (docs/ui.md). A reminder
+ * The vehicle the content area shows; empty means the overview (docs/ui.md#screens). A reminder
  * notification opens the app on its vehicle with `?vehicle=`.
  */
 const landing = new URLSearchParams(window.location.search)
@@ -101,7 +102,7 @@ async function load() {
 	try {
 		await store.load()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		loading.value = false
 	}
@@ -134,7 +135,7 @@ async function load() {
 }
 
 /**
- * @param {import('./services/api.js').Vehicle} created - the vehicle the sheet just added
+ * @param {import('./services/api.types.js').Vehicle} created - the vehicle the sheet just added
  */
 function open(created) {
 	creating.value = false
@@ -257,7 +258,8 @@ function partners() {
 			     (docs/architecture.md#logbook-mode). -->
 			<ReportsView v-else-if="reporting" :vehicles="store.list" />
 			<InboxView v-else-if="sorting" :vehicles="store.visible" />
-			<!-- The whole fleet, for the reason the reports take it. -->
+			<!-- The whole fleet rather than the visible one: a sold vehicle's years still
+			     count. -->
 			<StatisticsView v-else-if="counting" :vehicles="store.list" :vehicle="counted" />
 			<!-- The whole fleet, to name the vehicle of each trip, sold ones included. -->
 			<PartnersView v-else-if="partnering" :key="partnerVisit" :vehicles="store.list" />

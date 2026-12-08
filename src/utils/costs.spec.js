@@ -9,21 +9,21 @@ import { barsOf, co2Of, labelsOf, tableOf } from './costs.js'
 
 /**
  * @param {object} [sum] - what differs from a priced period with nothing in it
- * @return {import('../services/api.js').CostSum} the period's cost
+ * @return {import('../services/api.types.js').CostSum} the period's cost
  */
 function sum(sum = {}) {
 	return { total: 0, energy: 0, maintenance: 0, expenses: [], incomplete: false, unstated: false, ...sum }
 }
 
-/** A period with no rows: no sums at all (lib/Service/StatisticsService.php). */
+/** A period with no rows: no sums at all (lib/Service/Figures/StatisticsService.php). */
 const EMPTY = sum({ total: null, energy: null, maintenance: null, expenses: null })
 
 /**
- * @param {Record<number, import('../services/api.js').CostSum>} sums - the buckets that differ from
+ * @param {Record<number, import('../services/api.types.js').CostSum>} sums - the buckets that differ from
  *   empty, by index
- * @param {import('../services/api.js').CostSum} [range] - the range's
+ * @param {import('../services/api.types.js').CostSum} [range] - the range's
  * @param {number} [count] - how many buckets
- * @return {import('../services/api.js').CostSeries} one currency's series
+ * @return {import('../services/api.types.js').CostSeries} one currency's series
  */
 function series(sums, range = sum(), count = 12) {
 	return { currency: 'EUR', buckets: Array.from({ length: count }, (_, i) => sums[i] ?? EMPTY), range }
@@ -32,7 +32,7 @@ function series(sums, range = sum(), count = 12) {
 /**
  * @param {string[]} starts - each bucket's first day, then the day after the last, in UTC
  * @param {'month'|'year'} [bucket] - what the buckets are
- * @return {import('../services/api.js').Statistics} a range as the route answers it, without costs
+ * @return {import('../services/api.types.js').Statistics} a range as the route answers it, without costs
  */
 function statistics(starts, bucket = 'month') {
 	const at = starts.map((day) => Date.parse(`${day}T00:00:00Z`) / 1000)
@@ -194,9 +194,10 @@ describe('the CO₂ estimate', () => {
 		expect(co2.sources).toEqual([{ label: 'Fuel factors', href: FUELS }])
 	})
 
-	it('says it left out what has no factor', () => {
+	/** CNG in cubic metres has no factor though CNG has one: the note names both causes. */
+	it('says it left out what has no factor for its energy or unit', () => {
 		expect(co2Of({ grams: 1000, unstated: true, source: FUELS, year: null, grid: null }, 'en').notes)
-			.toContain('Leaves out fill-ups of an energy with no emission factor')
+			.toContain('Leaves out fill-ups with no emission factor for their energy or unit')
 	})
 
 	/** A CNG-only year had fill-ups; none of them has a factor. */
@@ -204,7 +205,7 @@ describe('the CO₂ estimate', () => {
 		const co2 = co2Of({ grams: null, unstated: true, source: FUELS, year: null, grid: null }, 'en')
 
 		expect(co2.figure).toBe('Not stated')
-		expect(co2.notes).toContain('Leaves out fill-ups of an energy with no emission factor')
+		expect(co2.notes).toContain('Leaves out fill-ups with no emission factor for their energy or unit')
 	})
 
 	it('has no figure for a year with nothing burnt', () => {

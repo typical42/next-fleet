@@ -13,7 +13,8 @@ use OCP\DB\Types;
 /**
  * One recorded change, one property per column of `fleet_audit`
  * (docs/architecture.md#data-model). Written where a logbook needs the change - the mode's flips,
- * the vehicle's facts, a trip under the mode - and for a transfer. Only ever inserted: who and
+ * the vehicle's facts, a trip under the mode - for a transfer, and for each row a unit change
+ * converts, which its undo reads back (Service\Units\UnitChange). Only ever inserted: who and
  * when are `createdBy` and `createdAt`, which the row carries anyway and which no update may touch.
  *
  * `entity` says which table `entityId` points into. There is no foreign key - the trail has to
@@ -29,6 +30,12 @@ use OCP\DB\Types;
 class Audit extends BaseEntity {
 	public const VEHICLE = 'vehicle';
 	public const TRIP = 'trip';
+	public const READING = 'reading';
+	public const ENERGY = 'energy';
+	public const MAINTENANCE = 'maintenance';
+	public const EXPENSE = 'expense';
+	public const REMINDER = 'reminder';
+	public const BOOKING = 'booking';
 	/**
 	 * Who wrote what a transfer writes, its audit, grant and recipient rows (TransferService). No
 	 * account did, and `:` keeps any account from taking the name (IUserManager::validateUserId()).
@@ -39,6 +46,12 @@ class Audit extends BaseEntity {
 
 	/** Who linked what the repair step UnlinkedPartners links; no account did, as above. */
 	public const REPAIRED_BY = 'occ:repair';
+
+	/** Who changed a vehicle's units through `occ nextfleet:units`; no account did, as above. */
+	public const UNITS_BY = 'occ:units';
+
+	/** The `change` of a vehicle's row of a unit change or its undo (Service\Units\UnitChange). */
+	public const UNIT_CHANGE = 'units';
 
 	protected string $entity = '';
 	protected int $entityId = 0;

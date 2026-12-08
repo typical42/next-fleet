@@ -15,6 +15,7 @@ use OCA\NextFleet\Exception\AlreadyCreatedException;
 use OCA\NextFleet\Exception\BookingConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\ResponseDefinitions;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
@@ -61,19 +62,23 @@ trait OcsAnswers {
 		} catch (AccessDeniedException) {
 			throw new OCSForbiddenException('Not yours');
 		} catch (RefusedException $e) {
-			return new DataResponse(['message' => $e->getMessage(), 'reason' => $e->reason], Http::STATUS_BAD_REQUEST);
+			return new DataResponse($e->answer(), Http::STATUS_BAD_REQUEST);
 		} catch (\InvalidArgumentException $e) {
 			return new DataResponse(['message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
 	}
 
-	/** What a 404 says; overridden as EntryAnswers::missing() is. */
+	/**
+	 * What a 404 says. A controller whose routes name a record of their own overrides it, so a
+	 * record gone elsewhere is not worded as a vehicle gone.
+	 */
 	private function missing(): string {
 		return 'No such vehicle';
 	}
 
 	/**
-	 * And the one every write can meet: a token, its own or a row it follows, that lost the race.
+	 * The refusals any write can meet: read()'s, and a 412 for a token, its own or a row it
+	 * follows, that lost the race.
 	 *
 	 * @template T of DataResponse
 	 * @param \Closure(): T $call
@@ -84,6 +89,8 @@ trait OcsAnswers {
 	private function write(\Closure $call): DataResponse {
 		try {
 			return $this->read($call);
+		} catch (UnitsChangedException $e) {
+			return new DataResponse(['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => $e->reason], Http::STATUS_PRECONDITION_FAILED);
 		} catch (StaleUpdateException) {
 			// `conflict` sets this apart from a failed CSRF check (docs/architecture.md#concurrency).
 			return new DataResponse(['message' => 'Changed since you read it', 'conflict' => true], Http::STATUS_PRECONDITION_FAILED);
@@ -91,7 +98,8 @@ trait OcsAnswers {
 	}
 
 	/**
-	 * And a write that can meet a booking in the way: a booking's own, or a trip logged from one.
+	 * The refusals of a write that can meet a booking in the way, a booking's own or a trip logged
+	 * from one: write()'s, and a 409 that names the booking.
 	 *
 	 * @template T of DataResponse
 	 * @param \Closure(): T $call
@@ -110,8 +118,8 @@ trait OcsAnswers {
 
 	/**
 	 * A create's answer: the row under `$status`, or - for a create sent again under the client
-	 * uuid of a row it wrote - that row under 200 (Service\Once). Inside write() or booked(), which
-	 * answer the refusals.
+	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside read(), write() or booked(),
+	 * which answer the refusals.
 	 *
 	 * @template S of Http::STATUS_CREATED|Http::STATUS_OK
 	 * @template B of array

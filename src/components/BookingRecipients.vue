@@ -13,6 +13,7 @@ import { addBookingRecipient, listBookingRecipients, removeBookingRecipient, sea
 import { t } from '../utils/l10n.js'
 import { latestSearch } from '../utils/search.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason } from '../utils/failures.js'
 
 const props = defineProps({
 	/** The vehicle's uuid. */
@@ -33,7 +34,7 @@ const events = defineModel('events', { type: Array, required: true })
  * The list as the server last answered, or null while unread or refused. The sheet mounts this for
  * the owner only; a refusal is a fault then, so it is said, and the vehicle's events go back as read.
  *
- * @type {import('vue').Ref<import('../services/api.js').BookingRecipient[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').BookingRecipient[]|null>}
  */
 const recipients = ref(null)
 const { found, search } = latestSearch(searchGrantees)
@@ -43,7 +44,7 @@ const failure = ref('')
 const unread = ref('')
 
 /**
- * @param {import('../services/api.js').BookingRecipient} one - an account or a group
+ * @param {import('../services/api.types.js').BookingRecipient} one - an account or a group
  * @return {object} it as the picker shows it; the id carries the type, as VehicleGrants' does
  */
 function option(one) {
@@ -77,7 +78,7 @@ onMounted(async () => {
 	try {
 		recipients.value = await listBookingRecipients(props.vehicle)
 	} catch (error) {
-		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: error.message })
+		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: failureReason(error) })
 	}
 })
 
@@ -105,7 +106,7 @@ const rows = computed(() => recipients.value?.length === 0
 	})))
 
 /**
- * @param {{ events: string[], recipient: import('../services/api.js').BookingRecipient|null }} row - the row ticked
+ * @param {{ events: string[], recipient: import('../services/api.types.js').BookingRecipient|null }} row - the row ticked
  * @param {string} id - the event
  * @param {boolean} on - whether it is ticked now
  */
@@ -119,7 +120,7 @@ async function tick(row, id, on) {
 }
 
 /**
- * @param {import('../services/api.js').BookingRecipient} one - an account or a group
+ * @param {import('../services/api.types.js').BookingRecipient} one - an account or a group
  * @return {{ recipient: string, recipient_type: 'user'|'group' }} the name the routes take
  */
 function whom(one) {
@@ -129,7 +130,7 @@ function whom(one) {
 /**
  * One write to the list; the list becomes what the server answers.
  *
- * @param {() => Promise<import('../services/api.js').BookingRecipient[]>} send - the write
+ * @param {() => Promise<import('../services/api.types.js').BookingRecipient[]>} send - the write
  */
 async function write(send) {
 	writing.value = true
@@ -137,7 +138,7 @@ async function write(send) {
 	try {
 		recipients.value = await send()
 	} catch (error) {
-		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: error.message })
+		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: failureReason(error) })
 	} finally {
 		writing.value = false
 	}
@@ -157,7 +158,7 @@ const REFUSALS = {
  * taken off, which is the write. The server gives one added the vehicle's events as saved; the first
  * one takes the "You (owner)" row's ticks instead, as that row goes away with it.
  *
- * @param {{ id: string, recipient: import('../services/api.js').BookingRecipient }[]} selection - what the picker now holds
+ * @param {{ id: string, recipient: import('../services/api.types.js').BookingRecipient }[]} selection - what the picker now holds
  */
 async function pick(selection) {
 	const before = chosen.value.map((one) => one.id)

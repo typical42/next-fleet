@@ -12,14 +12,24 @@ use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\VehicleController;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
+use OCA\NextFleet\Db\OdoReading;
+use OCA\NextFleet\Db\Reminder;
+use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
+use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\MoneyRows;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Exception\UnitInUseException;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Units\MoneyRows;
+use OCA\NextFleet\Service\Units\UnitRows;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\IDBConnection;
@@ -35,16 +45,20 @@ use PHPUnit\Framework\TestCase;
  * It writes to the instance it runs against (docs/development.md#testing).
  */
 class VehicleTest extends TestCase {
+	use CountsQueries;
+
 	/** Not a Nextcloud account: `user_id` is a string column with no key on it. */
 	private const OWNER = 'nextfleet-test-alice';
 	private const STRANGER = 'nextfleet-test-bob';
 
 	private VehicleService $service;
 	private AuditMapper $audit;
+	private VehicleMapper $mapper;
 
 	protected function setUp(): void {
 		$this->service = \OCP\Server::get(VehicleService::class);
 		$this->audit = \OCP\Server::get(AuditMapper::class);
+		$this->mapper = \OCP\Server::get(VehicleMapper::class);
 		$this->forgetTestVehicles();
 	}
 
@@ -56,7 +70,7 @@ class VehicleTest extends TestCase {
 	private function forgetTestVehicles(): void {
 		$db = \OCP\Server::get(IDBConnection::class);
 		$people = [self::OWNER, self::STRANGER];
-		foreach (['fleet_vehicles' => 'user_id', 'fleet_audit' => 'created_by', 'fleet_expenses' => 'created_by', 'fleet_energy' => 'created_by', 'fleet_maintenance' => 'created_by', 'fleet_odo_readings' => 'created_by'] as $table => $column) {
+		foreach (['fleet_vehicles' => 'user_id', 'fleet_audit' => 'created_by', 'fleet_expenses' => 'created_by', 'fleet_energy' => 'created_by', 'fleet_maintenance' => 'created_by', 'fleet_odo_readings' => 'created_by', 'fleet_reminders' => 'created_by', 'fleet_bookings' => 'created_by', 'fleet_trips' => 'created_by'] as $table => $column) {
 			$qb = $db->getQueryBuilder();
 			$qb->delete($table)
 				->where($qb->expr()->in($column, $qb->createNamedParameter($people, $qb::PARAM_STR_ARRAY)));
@@ -246,6 +260,218 @@ class VehicleTest extends TestCase {
 		$other = $this->service->create(self::OWNER, ['plate' => 'B-XY 124', 'currency' => 'EUR']);
 		\OCP\Server::get(MaintenanceService::class)->record(self::OWNER, $other->getUuid(), ['done_at' => 1750000000, 'done_at_off' => 120, 'title' => 'Oil change', 'cost' => 18990]);
 		$this->assertTrue($money->exist((int)$other->getId()));
+	}
+
+	/**
+	 * A vehicle in miles keeps its Readings as read, and its counter unit once one is recorded.
+	 * Only the main counter freezes it: hours beside the miles are a chain of their own.
+	 */
+	public function testAReadingInMilesKeepsItsValueAndTheUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 126', 'odo_unit' => 'mi', 'second_unit' => 'h']);
+		$uuid = $vehicle->getUuid();
+		$odometer = \OCP\Server::get(OdometerService::class);
+
+		$odometer->record(self::OWNER, $uuid, ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 812, 'counter' => OdoReading::SECOND]);
+		$this->assertFalse($units->counter((int)$vehicle->getId()));
+		$odometer->record(self::OWNER, $uuid, ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 92013]);
+		$this->assertTrue($units->counter((int)$vehicle->getId()));
+
+		$read = $this->service->find(self::OWNER, $uuid);
+		$this->assertSame(['mi', 92013], [$read->getOdoUnit(), $read->getOdoValue()]);
+		try {
+			$this->service->update(self::OWNER, $uuid, $read->getUpdatedAt(), ['odo_unit' => 'km']);
+			$this->fail('the counter unit changed under a recorded Reading');
+		} catch (UnitInUseException) {
+		}
+		$this->assertSame('mi', $this->service->find(self::OWNER, $uuid)->getOdoUnit());
+	}
+
+	/** A voided trip holds the unit too: an undo brings it back in the unit it was written in. */
+	public function testAVoidedTripKeepsTheCounterUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 127', 'odo_unit' => 'mi']);
+		$trips = \OCP\Server::get(TripService::class);
+
+		$trip = $trips->record(self::OWNER, $vehicle->getUuid(), [
+			'started_at' => 1750000000, 'started_at_off' => 0, 'ended_at' => 1750003600, 'ended_at_off' => 0,
+			'category' => Trip::PRIVATE, 'start_odo' => 92013, 'end_odo' => 92064,
+		]);
+		$this->assertSame(51, $trip->travelled());
+		$trips->delete(self::OWNER, $vehicle->getUuid(), $trip->getUuid(), $trip->getUpdatedAt());
+
+		$this->assertTrue($units->counter((int)$vehicle->getId()));
+	}
+
+	/**
+	 * A reminder's point is in the counter unit before any Reading is: changing the unit would
+	 * silently give 15000 km the meaning 15000 mi.
+	 */
+	public function testAReminderByTheCounterKeepsTheCounterUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 130', 'odo_unit' => 'mi']);
+		$reminders = \OCP\Server::get(ReminderService::class);
+
+		$reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Tyres', 'mode' => Reminder::DATE, 'due_date' => '2031-05-31']);
+		$this->assertFalse($units->counter((int)$vehicle->getId()));
+		$reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => Reminder::ODO, 'due_odo' => 10000, 'recur_odo' => 10000]);
+
+		$this->assertTrue($units->counter((int)$vehicle->getId()));
+		$read = $this->service->find(self::OWNER, $vehicle->getUuid());
+		$this->expectException(UnitInUseException::class);
+		$this->service->update(self::OWNER, $vehicle->getUuid(), $read->getUpdatedAt(), ['odo_unit' => 'km']);
+	}
+
+	/** A handover writes no Reading, only the booking's own counter. */
+	public function testAHandoverKeepsTheCounterUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 131', 'odo_unit' => 'mi']);
+		$bookings = \OCP\Server::get(BookingService::class);
+		$now = time() - time() % 60;
+		$booking = $bookings->book(self::OWNER, $vehicle->getUuid(), ['starts_at' => $now, 'starts_at_off' => 60, 'ends_at' => $now + 3600, 'ends_at_off' => 60]);
+		$this->assertFalse($units->counter((int)$vehicle->getId()));
+
+		$bookings->checkOut(self::OWNER, $vehicle->getUuid(), $booking['uuid'], ['odo' => 52140, 'at_off' => 60]);
+
+		$this->assertTrue($units->counter((int)$vehicle->getId()));
+	}
+
+	/**
+	 * A service's counter and dues and a fill-up's counter hold the unit too. Each of them comes
+	 * with a Reading or a reminder that holds it already, so the value is set here on a row that
+	 * holds no other: it is the one value on file.
+	 *
+	 * @dataProvider counterValuesOnAnEntry
+	 */
+	public function testACounterValueOnAServiceOrAFillUpKeepsTheCounterUnit(string $table, string $column): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 133', 'odo_unit' => 'mi']);
+		$uuid = $vehicle->getUuid();
+		$table === 'fleet_maintenance'
+			? \OCP\Server::get(MaintenanceService::class)->record(self::OWNER, $uuid, ['done_at' => 1750000000, 'done_at_off' => 0, 'title' => 'Service'])
+			: \OCP\Server::get(EnergyService::class)->record(self::OWNER, $uuid, ['filled_at' => 1750000000, 'filled_at_off' => 0, 'energy' => 'petrol', 'amount' => 10532]);
+		$this->assertFalse($units->counter((int)$vehicle->getId()));
+		$db = \OCP\Server::get(IDBConnection::class);
+		$qb = $db->getQueryBuilder();
+		$qb->update($table)
+			->set($column, $qb->createNamedParameter(15000, $qb::PARAM_INT))
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)))
+			->executeStatement();
+
+		$this->assertTrue($units->counter((int)$vehicle->getId()));
+		$read = $this->service->find(self::OWNER, $uuid);
+		$this->assertTrue($read->jsonSerialize()['units_frozen']['odo_unit']);
+		$this->expectException(UnitInUseException::class);
+		$this->service->update(self::OWNER, $uuid, $read->getUpdatedAt(), ['odo_unit' => 'km']);
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function counterValuesOnAnEntry(): array {
+		return [
+			'a service\'s counter' => ['fleet_maintenance', 'odo'],
+			'the due a service closed' => ['fleet_maintenance', 'closed_due_odo'],
+			'the next due a service set' => ['fleet_maintenance', 'next_due_odo'],
+			'a fill-up\'s counter' => ['fleet_energy', 'odo'],
+		];
+	}
+
+	/**
+	 * A charge is no liquid and leaves the volume unit free; a petrol fill-up holds it, deleted or
+	 * not, and comes back as written.
+	 */
+	public function testALiquidFillUpKeepsItsValuesAndTheVolumeUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$energy = \OCP\Server::get(EnergyService::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 128', 'volume_unit' => 'us_gal', 'energy_types' => ['petrol', 'electric']]);
+		$uuid = $vehicle->getUuid();
+
+		$energy->record(self::OWNER, $uuid, ['filled_at' => 1750000000, 'filled_at_off' => 0, 'energy' => 'electric', 'amount' => 30500]);
+		$this->assertFalse($units->volume((int)$vehicle->getId()));
+		$fill = $energy->record(self::OWNER, $uuid, ['filled_at' => 1750003600, 'filled_at_off' => 0, 'energy' => 'petrol', 'amount' => 10532, 'unit_price' => 3459, 'total' => 3643]);
+		$this->assertSame([10532, 3459, 3643], [$fill['amount'], $fill['unit_price'], $fill['total']]);
+		$energy->delete(self::OWNER, $uuid, $fill['uuid'], $fill['updated_at']);
+
+		$this->assertTrue($units->volume((int)$vehicle->getId()));
+		$read = $this->service->find(self::OWNER, $uuid);
+		try {
+			$this->service->update(self::OWNER, $uuid, $read->getUpdatedAt(), ['volume_unit' => 'l']);
+			$this->fail('the volume unit changed under a recorded fill-up');
+		} catch (UnitInUseException) {
+		}
+		$this->assertSame('us_gal', $this->service->find(self::OWNER, $uuid)->getVolumeUnit());
+	}
+
+	/**
+	 * A petrol fill-up leaves the gas unit free; a CNG fill-up holds it, deleted or not, and comes
+	 * back as written.
+	 */
+	public function testACngFillUpKeepsItsValuesAndTheGasUnit(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$energy = \OCP\Server::get(EnergyService::class);
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 129', 'engine' => 'cng', 'gas_unit' => 'gge']);
+		$uuid = $vehicle->getUuid();
+
+		$energy->record(self::OWNER, $uuid, ['filled_at' => 1750000000, 'filled_at_off' => 0, 'energy' => 'petrol', 'amount' => 10532]);
+		$this->assertFalse($units->gas((int)$vehicle->getId()));
+		$fill = $energy->record(self::OWNER, $uuid, ['filled_at' => 1750003600, 'filled_at_off' => 0, 'energy' => 'cng', 'amount' => 8250, 'unit_price' => 2899, 'total' => 2392]);
+		$this->assertSame([8250, 2899, 2392], [$fill['amount'], $fill['unit_price'], $fill['total']]);
+		$energy->delete(self::OWNER, $uuid, $fill['uuid'], $fill['updated_at']);
+
+		$this->assertTrue($units->gas((int)$vehicle->getId()));
+		$read = $this->service->find(self::OWNER, $uuid);
+		try {
+			$this->service->update(self::OWNER, $uuid, $read->getUpdatedAt(), ['gas_unit' => 'kg']);
+			$this->fail('the gas unit changed under a recorded fill-up');
+		} catch (UnitInUseException) {
+		}
+		$this->assertSame('gge', $this->service->find(self::OWNER, $uuid)->getGasUnit());
+	}
+
+	/**
+	 * Every answer that carries the vehicle says which units the edit refuses, deleted rows
+	 * included, so the sheet shows those read-only. The tank holds the volume unit as a fill-up does.
+	 */
+	public function testEveryAnswerSaysWhichUnitsAreFrozen(): void {
+		$tanked = $this->service->create(self::OWNER, ['plate' => 'B-XY 132', 'tank_ml' => 50000, 'engine' => 'cng']);
+		$this->assertSame(['odo_unit' => false, 'volume_unit' => true, 'gas_unit' => false], $tanked->jsonSerialize()['units_frozen']);
+
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 133', 'engine' => 'cng']);
+		$uuid = $vehicle->getUuid();
+		$this->assertSame(['odo_unit' => false, 'volume_unit' => false, 'gas_unit' => false], $vehicle->jsonSerialize()['units_frozen']);
+		\OCP\Server::get(ReminderService::class)->create(self::OWNER, $uuid, ['title' => 'Oil', 'mode' => Reminder::ODO, 'due_odo' => 10000]);
+		$energy = \OCP\Server::get(EnergyService::class);
+		$fill = $energy->record(self::OWNER, $uuid, ['filled_at' => 1750000000, 'filled_at_off' => 0, 'energy' => 'cng', 'amount' => 8250]);
+		$energy->delete(self::OWNER, $uuid, $fill['uuid'], $fill['updated_at']);
+		$frozen = ['odo_unit' => true, 'volume_unit' => false, 'gas_unit' => true];
+
+		$listed = array_column(array_map(static fn (Vehicle $one): array => $one->jsonSerialize(), $this->service->list(self::OWNER)), 'units_frozen', 'uuid');
+		$this->assertSame([$tanked->getUuid() => $tanked->jsonSerialize()['units_frozen'], $uuid => $frozen], $listed);
+		$read = $this->service->find(self::OWNER, $uuid);
+		$this->assertSame($frozen, $read->jsonSerialize()['units_frozen']);
+		$edited = $this->service->update(self::OWNER, $uuid, $read->getUpdatedAt(), ['color' => 'blue']);
+		$this->assertSame($frozen, $edited->jsonSerialize()['units_frozen']);
+		$deleted = $this->service->delete(self::OWNER, $uuid, $edited->getUpdatedAt());
+		$this->assertSame($frozen, $deleted->jsonSerialize()['units_frozen']);
+		$restored = $this->service->restore(self::OWNER, $uuid, (int)$deleted->getUpdatedAt());
+		$this->assertSame($frozen, $restored->jsonSerialize()['units_frozen']);
+	}
+
+	/** The fleet reads the freezes of all its vehicles at once: four cost the queries one does. */
+	public function testTheFreezesOfFourVehiclesCostTheQueriesOfOne(): void {
+		$units = \OCP\Server::get(UnitRows::class);
+		$odometer = \OCP\Server::get(OdometerService::class);
+		$fleet = [];
+		foreach (['B-XY 134', 'B-XY 135', 'B-XY 136', 'B-XY 137'] as $plate) {
+			$vehicle = $this->service->create(self::OWNER, ['plate' => $plate]);
+			$odometer->record(self::OWNER, $vehicle->getUuid(), ['read_at' => 1750000000, 'read_at_off' => 0, 'value' => 1000]);
+			$fleet[] = $vehicle;
+		}
+
+		$once = self::queriesOf(fn () => $units->frozen([$fleet[0]]));
+		$four = self::queriesOf(fn () => $units->frozen($fleet));
+
+		$this->assertSame($once, $four);
+		$this->assertSame(array_fill(0, 4, true), array_map(static fn (Vehicle $one): bool => $one->jsonSerialize()['units_frozen']['odo_unit'], $fleet));
 	}
 
 	/** The create sheet's four fields are enough for a first fill-up: the engine names the energy. */
@@ -441,6 +667,20 @@ class VehicleTest extends TestCase {
 		$this->assertTrue($response->getData()['conflict']);
 		$this->expectException(DoesNotExistException::class);
 		$this->service->find(self::OWNER, $vehicle->getUuid());
+	}
+
+	/**
+	 * An edit that read the vehicle live while a delete committed before its write: what it writes
+	 * to is gone, a 404 as for an edit read after the delete, not a 412 that says it changed.
+	 */
+	public function testAnEditWhoseVehicleWasTrashedBeforeItsWriteFindsNoSuchVehicle(): void {
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 123']);
+		$read = $this->mapper->findByUuid($vehicle->getUuid());
+		$this->service->delete(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt());
+		$read->setPlate('B-XY 999');
+
+		$this->expectException(DoesNotExistException::class);
+		$this->mapper->updateChecked($read, $vehicle->getUpdatedAt());
 	}
 
 	/**

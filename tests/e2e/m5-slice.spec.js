@@ -211,10 +211,10 @@ test('the vehicle\'s costs link opens Statistics on it, which reads a month and 
 	await expect(cell('Maintenance')).toHaveText('€120.00')
 	await expect(cell('Total')).toHaveText('€190.00')
 
-	const trips = page.getByRole('region', { name: 'Distance by trip category, by month' })
+	const trips = page.getByRole('region', { name: 'Distance by trip category (km), by month' })
 	await expect(trips.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Business', exact: true }) }).locator('td').nth(2)).toHaveText('250 km')
 	// The owner sees every driver's figures; here they are the only one.
-	await expect(page.getByRole('region', { name: 'Distance by driver' }).locator('tbody td')).toHaveText(['1', '250 km', '100%'])
+	await expect(page.getByRole('region', { name: 'Distance by driver (km)' }).locator('tbody td')).toHaveText(['1', '250 km', '100%'])
 
 	await page.getByRole('button', { name: 'Export' }).click()
 	const [download] = await Promise.all([
@@ -314,7 +314,8 @@ async function soonDue(page, uuid) {
 }
 
 // Every screen and sheet in both themes, at the narrowest width and at the store screenshots'
-// (tools/screenshots.mjs). One major, for the reason tests/e2e/m1-slice.spec.js gives.
+// (tools/screenshots.mjs). One major: the answer is CSS, one copy of it, and a second run would
+// double the slowest suite.
 for (const viewport of [{ width: 320, height: 640 }, { width: 1280, height: 800 }]) {
 	// Below Nextcloud's 1024 px breakpoint the navigation folds behind a toggle.
 	const folded = viewport.width < 1024
@@ -378,7 +379,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 1280, height: 800 
 				await check(page, 'the reminder sheet', withSheet)
 				await reminder.getByRole('button', { name: 'Cancel' }).click()
 
-				// With the account picker in it (docs/ui.md).
+				// With the account picker in it (docs/ui.md#the-access-section).
 				const edit = await sheet(page, 'Edit vehicle', 'Edit vehicle')
 				await check(page, 'the vehicle sheet', withSheet)
 				await edit.getByRole('button', { name: 'Cancel' }).click()

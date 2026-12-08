@@ -11,13 +11,14 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createReminder } from '../services/api.js'
+import { ConflictError, createReminder, OfflineError, UnansweredError, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import InspectionSticker from './InspectionSticker.vue'
 
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	createReminder: vi.fn(),
+	updateEntry: vi.fn(),
 }))
 
 /** @type {any} */
@@ -101,7 +102,7 @@ describe('the HU/AU sticker question', () => {
 
 		await save(wrapper)
 
-		expect(createReminder).toHaveBeenCalledWith('v-1', { template_key: 'hu_au', due_date: '2028-02-29' })
+		expect(createReminder).toHaveBeenCalledWith('v-1', { template_key: 'hu_au', due_date: '2028-02-29', client_uuid: expect.any(String) })
 		expect(wrapper.emitted('saved')).toHaveLength(1)
 		expect(useVehiclesStore().reminded).toBe(1)
 	})
@@ -133,5 +134,120 @@ describe('the HU/AU sticker question', () => {
 		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The server answered 500')
 		expect(year(wrapper).props('modelValue')).toBe('2027')
 		expect(wrapper.emitted('saved')).toBeUndefined()
+	})
+})
+
+describe('the HU/AU sticker after a lost answer', () => {
+	/** The reminder as the server stores the first try: the template filled the rest. */
+	const STORED = {
+		uuid: 'r-hu',
+		template_key: 'hu_au',
+		title: null,
+		mode: 'date',
+		due_date: '2027-03-31',
+		due_odo: null,
+		lead_odo: null,
+		recur_months: 24,
+		recur_odo: null,
+		warn_month_before: true,
+		warn_month_start: false,
+		warn_due_date: true,
+		updated_at: 1700,
+		deleted_at: null,
+	}
+
+	it('sends every try under one client_uuid, so a retry adds no second HU/AU', async () => {
+		vi.mocked(createReminder)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (STORED))
+		const wrapper = sticker('2024-03-15')
+
+		await save(wrapper)
+		await save(wrapper)
+		await save(wrapper)
+
+		const uuids = vi.mocked(createReminder).mock.calls.map(([, fields]) => /** @type {any} */ (fields).client_uuid)
+		expect(uuids).toHaveLength(3)
+		expect(uuids[0]).toEqual(expect.any(String))
+		expect(new Set(uuids).size).toBe(1)
+		expect(updateEntry).not.toHaveBeenCalled()
+		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	it('writes a month corrected after the lost answer over the reminder the lost try wrote', async () => {
+		vi.mocked(createReminder)
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (STORED))
+		vi.mocked(updateEntry).mockImplementation(async (uuid, type, row, fields) => /** @type {any} */ ({ ...row, ...fields, updated_at: 1800 }))
+		const wrapper = sticker('2024-03-15')
+		await save(wrapper)
+
+		await month(wrapper).vm.$emit('update:modelValue', month(wrapper).props('options')[4])
+		await save(wrapper)
+
+		// An edit is a full replace, so the rest of the reminder travels as it stands.
+		expect(updateEntry).toHaveBeenCalledWith('v-1', 'reminder', STORED, {
+			mode: 'date',
+			due_date: '2027-05-31',
+			recur_months: 24,
+			warn_month_before: true,
+			warn_month_start: false,
+			warn_due_date: true,
+		})
+		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	it('tells the banner to read the list again only once the correction is written', async () => {
+		vi.mocked(createReminder)
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (STORED))
+		/** @type {number[]} */
+		const seen = []
+		vi.mocked(updateEntry).mockImplementation(async (uuid, type, row, fields) => {
+			seen.push(useVehiclesStore().reminded)
+
+			return /** @type {any} */ ({ ...row, ...fields, updated_at: 1800 })
+		})
+		const wrapper = sticker('2024-03-15')
+		await save(wrapper)
+
+		await month(wrapper).vm.$emit('update:modelValue', month(wrapper).props('options')[4])
+		await save(wrapper)
+
+		expect(seen).toEqual([0])
+		expect(useVehiclesStore().reminded).toBe(1)
+	})
+
+	it('says the reminder stands when the correction is refused', async () => {
+		vi.mocked(createReminder)
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (STORED))
+		vi.mocked(updateEntry).mockRejectedValueOnce(new ConflictError('changed'))
+		const wrapper = sticker('2024-03-15')
+		await save(wrapper)
+
+		await month(wrapper).vm.$emit('update:modelValue', month(wrapper).props('options')[4])
+		await save(wrapper)
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toContain('This was saved already, without your last changes.')
+		expect(wrapper.findComponent(NcButton).props('disabled')).toBe(false)
+		expect(wrapper.emitted('saved')).toBeUndefined()
+		// The banner lists the reminder that stands, so it asks no more.
+		expect(useVehiclesStore().reminded).toBe(1)
+	})
+
+	it('claims nothing about the correction whose own answer was lost', async () => {
+		vi.mocked(createReminder)
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (STORED))
+		vi.mocked(updateEntry).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+		const wrapper = sticker('2024-03-15')
+		await save(wrapper)
+
+		await month(wrapper).vm.$emit('update:modelValue', month(wrapper).props('options')[4])
+		await save(wrapper)
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).not.toContain('without your last changes')
 	})
 })

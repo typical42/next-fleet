@@ -79,6 +79,18 @@ It does not estimate the private share from other records ([H 8.1 (9-10) LStH 20
 A test seal that a vendor shows is not a legal requirement.
 NextFleet has no such seal.
 
+**A counter in miles stays in miles.**
+No source we found says how a tax office wants a logbook kept for a counter in miles, such as on an imported car.
+The Fahrtenbuch and the mileage claim keep the Readings and distances as read, because a converted Reading is a value nobody read.
+Each trip also shows its kilometres: its miles × 1.609344, rounded half up to a whole kilometre, trip by trip.
+The claim values these kilometres at the rate per kilometre.
+Both papers say that the counter counts miles and name the factor, so a tax officer can check any line.
+Under Logbook mode the app converts no recorded value to another unit.
+An owner who picked the wrong unit can only rename it, and the printed logbook dates that change in a line of its own ([the unit change](architecture.md#the-unit-change)).
+Outside Logbook mode the owner can convert the counter.
+Then both papers of every year with a converted trip date the conversion, and the note says that the Readings and distances entered up to that moment were converted, not read.
+An undone conversion gave every number back as read, so the note does not name it.
+
 **Some steps make the risk smaller.**
 They do not remove it.
 

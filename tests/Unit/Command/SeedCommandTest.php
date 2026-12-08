@@ -19,34 +19,37 @@ use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Jurisdiction\Jurisdictions;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetService;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\CostCentreLinks;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantNotices;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\MoneyRows;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\SyncEpoch;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreLinks;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\GrantNotices;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Units\MoneyRows;
+use OCA\NextFleet\Service\Units\UnitDefaults;
+use OCA\NextFleet\Service\Units\UnitRows;
 use OCA\NextFleet\Tests\Stub\RegisteredProfiles;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IUser;
 use OCP\IUserManager;
+use OCP\L10N\IFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -61,6 +64,21 @@ class SeedCommandTest extends TestCase {
 	private const DRIVER = 'bob';
 	private const SECOND = 'cara';
 	private const ACCOUNTS = [self::OWNER, self::DRIVER, self::SECOND];
+
+	/**
+	 * The vehicles that each measure in their own way, by plate: counter, volume, gas and consumption
+	 * unit, currency and country.
+	 */
+	private const MEASURED = [
+		'NF-SD 801' => ['mi', 'us_gal', 'kg', 'mpg_us', 'USD', 'generic'],
+		'NF-SL 802' => ['mi', 'l', 'kg', 'mpg_uk', 'GBP', 'generic'],
+		'NF-SC 803' => ['km', 'l', 'kg', 'mpg_uk', 'CAD', 'generic'],
+		'NF-SO 804' => ['km', 'l', 'kg', 'km_l', 'JPY', 'generic'],
+		self::IMPORTED => ['mi', 'l', 'kg', 'l_100km', 'EUR', 'de'],
+	];
+
+	/** The car brought in from abroad, still counting miles under German law. */
+	private const IMPORTED = 'NF-SM 805';
 
 	/** The vehicles the mapper was handed, in the order the command wrote them. @var list<Vehicle> */
 	private array $written = [];
@@ -90,6 +108,13 @@ class SeedCommandTest extends TestCase {
 	private BookingService&MockObject $bookings;
 	/** Every trip the command wrote: who entered it, on which plate, and the fields. @var list<array{by: string, plate: string, fields: array<string, mixed>}> */
 	private array $driven = [];
+	/**
+	 * Every booking the command made, by its uuid: who made it, on which plate, and what each step
+	 * sent.
+	 *
+	 * @var array<string, array{by: string, plate: string, booked: array<string, mixed>, out?: array<string, mixed>, in?: array<string, mixed>}>
+	 */
+	private array $handed = [];
 
 	protected function setUp(): void {
 		$this->written = [];
@@ -159,6 +184,24 @@ class SeedCommandTest extends TestCase {
 		);
 		$this->grants = $this->createMock(GrantService::class);
 		$this->bookings = $this->createMock(BookingService::class);
+		$this->handed = [];
+		$this->bookings->method('book')->willReturnCallback(
+			function (string $userId, string $uuid, array $fields): array {
+				$booking = 'booking-' . count($this->handed);
+				$this->handed[$booking] = ['by' => $userId, 'plate' => $this->plateOf($uuid), 'booked' => $fields];
+
+				return ['uuid' => $booking];
+			},
+		);
+		foreach (['checkOut' => 'out', 'checkIn' => 'in'] as $method => $moment) {
+			$this->bookings->method($method)->willReturnCallback(
+				function (string $userId, string $uuid, string $booking, array $fields) use ($moment): array {
+					$this->handed[$booking][$moment] = $fields;
+
+					return ['uuid' => $booking];
+				},
+			);
+		}
 	}
 
 	/** @return \Closure(string, string, array<string, mixed>): array<string, mixed> */
@@ -194,6 +237,16 @@ class SeedCommandTest extends TestCase {
 		return $fields;
 	}
 
+	/**
+	 * The bookings ahead: every one the command made but the Handovers it took itself, which it
+	 * checked out at once.
+	 *
+	 * @return list<array{by: string, plate: string, booked: array<string, mixed>, out?: array<string, mixed>, in?: array<string, mixed>}>
+	 */
+	private function bookedAhead(): array {
+		return array_values(array_filter($this->handed, static fn (array $booking): bool => !isset($booking['out'])));
+	}
+
 	/** What the command wrote, by plate. @return array<string, Vehicle> */
 	private function fleet(): array {
 		$byPlate = [];
@@ -204,10 +257,17 @@ class SeedCommandTest extends TestCase {
 		return $byPlate;
 	}
 
-	/** @param string $setting the jurisdiction the seeding account has chosen for itself */
-	private function tester(string $setting = Jurisdictions::DEFAULT, ?RecipientService $recipients = null): CommandTester {
+	/**
+	 * The seeding account reads American, so a unit the fleet does not state would come out in
+	 * miles or gallons (UnitDefaults).
+	 *
+	 * @param string $setting the jurisdiction the seeding account has chosen for itself
+	 */
+	private function tester(string $setting = 'de', ?RecipientService $recipients = null): CommandTester {
 		$config = $this->createMock(IConfig::class);
-		$config->method('getUserValue')->willReturn($setting);
+		$config->method('getUserValue')->willReturnCallback(
+			static fn (string $uid, string $app, string $key): string => $app === 'core' ? 'en_US' : $setting,
+		);
 
 		$access = $this->createMock(VehicleAccess::class);
 		$access->method('may')->willReturn(true);
@@ -223,8 +283,8 @@ class SeedCommandTest extends TestCase {
 		$fleet = new VehicleService(
 			$this->mapper,
 			$access,
+			new VehicleGate($this->mapper, $access, $this->users),
 			$config,
-			RegisteredProfiles::jurisdictions(),
 			$this->createMock(AuditMapper::class),
 			$this->createMock(IDBConnection::class),
 			$this->createMock(ReminderRecipientMapper::class),
@@ -233,12 +293,15 @@ class SeedCommandTest extends TestCase {
 			$this->createMock(GrantNotices::class),
 			$this->createMock(BookingNotices::class),
 			$this->createMock(BookingMapper::class),
+			$this->createMock(BookingService::class),
 			$time,
 			$this->users,
 			$this->createMock(MoneyRows::class),
 			$this->createMock(AccessMapper::class),
 			$this->createMock(SyncEpoch::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(UnitRows::class),
+			new UnitDefaults($config, $this->createMock(IFactory::class), $this->users, RegisteredProfiles::jurisdictions()),
 		);
 
 		return new CommandTester(new SeedCommand(
@@ -319,10 +382,11 @@ class SeedCommandTest extends TestCase {
 	/** Without an account to give access to, the fleet is the owner's alone. */
 	public function testWithoutAnAccountToGrantNobodyIsGranted(): void {
 		$this->grants->expects($this->never())->method('grant');
-		$this->bookings->expects($this->never())->method('book');
 
 		$this->assertSame(0, $this->tester()->execute(['user' => self::OWNER]));
 		$this->assertSame([self::OWNER], array_values(array_unique(array_column($this->driven, 'by'))));
+		// Not even a handover: bookings show only on a vehicle somebody else may drive.
+		$this->assertSame([], $this->handed);
 	}
 
 	/**
@@ -345,7 +409,8 @@ class SeedCommandTest extends TestCase {
 		$this->assertSame(0, $tester->execute(['user' => self::OWNER, '--grant-to' => [self::DRIVER]]), $tester->getDisplay());
 		// And the Volvo, whose costs the owner keeps from drivers, so the switch has a car to show
 		// on - and where this driver asks for each Take it now.
-		$this->assertSame([['NF-DE 100', true], ['NF-PH 200', false]], $granted);
+		// And the vehicles that measure in their own units, so their bookings show the handovers.
+		$this->assertSame([['NF-DE 100', true], ['NF-PH 200', false], ...array_map(static fn (string $plate): array => [$plate, true], array_keys(self::MEASURED))], $granted);
 		$this->assertFalse($this->fleet()['NF-PH 200']->sharesCosts());
 		$this->assertTrue($this->fleet()['NF-DE 100']->sharesCosts());
 
@@ -358,7 +423,7 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * And a booking of theirs, so the Bookings section and the overview have a pool to show: the
+	 * A booking of theirs, so the Bookings section and the overview have a pool to show: the
 	 * Passat tomorrow from 09:00 to 12:00 in Berlin. The clock reads 01:00 on 2026-01-01 there
 	 * (CET, +60 minutes), so tomorrow 09:00 is 08:00 UTC on the 2nd. And the Volvo from 14:00 to
 	 * 17:00, which waits for the owner's answer. The owner booked the Volvo for them from 18:00 to
@@ -366,16 +431,12 @@ class SeedCommandTest extends TestCase {
 	 */
 	public function testTheAccountItIsAskedToGrantBooksThePassatTomorrowMorningAndAsksForTheVolvo(): void {
 		$tester = $this->tester();
-		$booked = [];
-		$this->bookings->expects($this->exactly(3))->method('book')->willReturnCallback(
-			function (string $userId, string $uuid, array $fields) use (&$booked): array {
-				$booked[] = [$userId, $fields['user_id'] ?? null, $this->plateOf($uuid), $fields['starts_at'], $fields['starts_at_off'], $fields['ends_at'], $fields['ends_at_off']];
-
-				return [];
-			},
-		);
 
 		$this->assertSame(0, $tester->execute(['user' => self::OWNER, '--grant-to' => [self::DRIVER]]), $tester->getDisplay());
+		$booked = array_map(
+			static fn (array $booking): array => [$booking['by'], $booking['booked']['user_id'] ?? null, $booking['plate'], $booking['booked']['starts_at'], $booking['booked']['starts_at_off'], $booking['booked']['ends_at'], $booking['booked']['ends_at_off']],
+			$this->bookedAhead(),
+		);
 		$this->assertSame([
 			[self::DRIVER, null, 'NF-DE 100', 1767340800, 60, 1767351600, 60],
 			[self::DRIVER, null, 'NF-PH 200', 1767358800, 60, 1767369600, 60],
@@ -423,21 +484,18 @@ class SeedCommandTest extends TestCase {
 				return [];
 			},
 		);
-		$bookedFor = [];
-		$this->bookings->method('book')->willReturnCallback(
-			function (string $userId, string $uuid, array $fields) use (&$bookedFor): array {
-				if (isset($fields['user_id'])) {
-					$bookedFor[] = [$userId, $fields['user_id'], $this->plateOf($uuid)];
-				}
-
-				return [];
-			},
-		);
 
 		$this->assertSame(0, $tester->execute(['user' => self::OWNER, '--grant-to' => [self::DRIVER, self::SECOND]]), $tester->getDisplay());
+		$bookedFor = [];
+		foreach ($this->bookedAhead() as $booking) {
+			if (isset($booking['booked']['user_id'])) {
+				$bookedFor[] = [$booking['by'], $booking['booked']['user_id'], $booking['plate']];
+			}
+		}
 		$this->assertSame([
 			[self::DRIVER, 'NF-DE 100', true],
 			[self::DRIVER, 'NF-PH 200', false],
+			...array_map(static fn (string $plate): array => [self::DRIVER, $plate, true], array_keys(self::MEASURED)),
 			[self::SECOND, 'NF-PH 200', true],
 		], $granted);
 		$this->assertSame([[self::OWNER, self::SECOND, 'NF-PH 200']], $bookedFor);
@@ -509,9 +567,9 @@ class SeedCommandTest extends TestCase {
 	public function testAGrantTheSharingSettingsRefuseIsExplainedAfterTheFleetIsWritten(): void {
 		$tester = $this->tester();
 		$this->grants->method('grant')->willThrowException(new \InvalidArgumentException('grantee is no user you may grant to'));
-		$this->bookings->expects($this->never())->method('book');
 
 		$this->assertSame(1, $tester->execute(['user' => self::OWNER, '--grant-to' => [self::DRIVER]]));
+		$this->assertSame([], $this->bookedAhead());
 
 		$this->assertNotEmpty($this->written);
 		$this->assertSame([self::OWNER], array_values(array_unique(array_column($this->driven, 'by'))));
@@ -563,8 +621,9 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * One vehicle as left after the four-field create (docs/ui.md): no identity, no age, no
-	 * capacity. The "complete this vehicle" hint (src/utils/complete.js) and the E2E need one.
+	 * One vehicle as left after the four-field create
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy): no identity, no age, no capacity. The
+	 * "complete this vehicle" hint (src/utils/complete.js) and the E2E need one.
 	 */
 	public function testTheFleetHoldsOneVehicleTheHintHasSomethingToAskAbout(): void {
 		$this->tester()->execute(['user' => self::OWNER]);
@@ -594,11 +653,10 @@ class SeedCommandTest extends TestCase {
 			'petrol' => 'tank_ml',
 			'diesel' => 'tank_ml',
 			'lpg' => 'tank_ml',
-			'cng' => 'tank_ml',
 			'electric' => 'battery_wh',
 		];
 		$asked = ['vin' => $vehicle->getVin(), 'first_reg' => $vehicle->getFirstReg()];
-		foreach ($vehicle->getEnergyTypes() ?? [] as $energy) {
+		foreach (array_intersect($vehicle->getEnergyTypes() ?? [], array_keys($capacity)) as $energy) {
 			$asked[$capacity[$energy]] = $capacity[$energy] === 'tank_ml' ? $vehicle->getTankMl() : $vehicle->getBatteryWh();
 		}
 		$asked['currency'] = $vehicle->getCurrency();
@@ -649,7 +707,7 @@ class SeedCommandTest extends TestCase {
 		$this->assertSame(['home', 'public'], $this->sorted(array_values(array_unique(array_column($charges, 'location_kind')))));
 		$this->assertContains(true, array_column($charges, 'is_dc'));
 		// A charge whose counter nobody read is the common case at home, and the sheet says what
-		// it costs (docs/ui.md): a segment that ends on it yields no number.
+		// it costs: a segment that ends on it yields no number.
 		$this->assertNotEmpty(array_filter($charges, static fn (array $fill): bool => !isset($fill['odo'])));
 	}
 
@@ -718,15 +776,115 @@ class SeedCommandTest extends TestCase {
 		$tester = $this->tester('generic');
 
 		$this->assertSame(0, $tester->execute(['user' => self::OWNER]), $tester->getDisplay());
-		foreach ($this->written as $vehicle) {
-			$this->assertSame('de', $vehicle->getJurisdiction(), (string)$vehicle->getPlate());
+		foreach (array_diff_key($this->fleet(), self::MEASURED) as $plate => $vehicle) {
+			$this->assertSame('de', $vehicle->getJurisdiction(), $plate);
 		}
+	}
+
+	/** The fleet's fill-ups are in litres and its counters in kilometres, whoever seeds it. */
+	public function testTheFleetKeepsItsUnitsWhateverTheLocaleOfTheAccountSeedingIt(): void {
+		$this->tester()->execute(['user' => self::OWNER]);
+
+		foreach (array_diff_key($this->fleet(), self::MEASURED) as $vehicle) {
+			$this->assertContains($vehicle->getOdoUnit(), ['km', 'h'], (string)$vehicle->getPlate());
+			$this->assertSame(
+				['l', 'kg', 'l_100km', 'EUR'],
+				[$vehicle->getVolumeUnit(), $vehicle->getGasUnit(), $vehicle->getConsumptionUnit(), $vehicle->getCurrency()],
+				(string)$vehicle->getPlate(),
+			);
+		}
+	}
+
+	/**
+	 * Beside it, a vehicle for each way of measuring the screens have to speak (ADR 0014): each keeps
+	 * its own units, currency and country whatever the seeding account reads and has chosen. The
+	 * last one is a car brought in from abroad, whose counter still reads miles under German law.
+	 *
+	 * @param array{string, string, string, string, string, string} $measured
+	 */
+	#[DataProvider('measured')]
+	public function testAVehicleOfEachWayOfMeasuringKeepsItsUnits(string $plate, array $measured): void {
+		$tester = $this->tester();
+		$this->assertSame(0, $tester->execute(['user' => self::OWNER]), $tester->getDisplay());
+		$vehicle = $this->fleet()[$plate] ?? null;
+
+		$this->assertNotNull($vehicle, 'the demo fleet has no ' . $plate);
+		$this->assertSame($measured, [
+			$vehicle->getOdoUnit(),
+			$vehicle->getVolumeUnit(),
+			$vehicle->getGasUnit(),
+			$vehicle->getConsumptionUnit(),
+			$vehicle->getCurrency(),
+			$vehicle->getJurisdiction(),
+		]);
+	}
+
+	/** @return array<string, array{string, array{string, string, string, string, string, string}}> */
+	public static function measured(): array {
+		$cases = [];
+		foreach (self::MEASURED as $plate => $measured) {
+			$cases[$plate] = [$plate, $measured];
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Each of them has every screen to fill: Readings, full fill-ups a consumption is worked out
+	 * between, two trips that set off where the counter stood, a reminder by the counter ahead of
+	 * it, and, once somebody else may drive it, a handover of the owner's that took the car out where
+	 * the last trip ended and brought it back further on. Every one of those numbers is in the
+	 * vehicle's own unit.
+	 */
+	#[DataProvider('measured')]
+	public function testAVehicleOfEachWayOfMeasuringHasEveryScreenToFill(string $plate): void {
+		$tester = $this->tester();
+		$this->assertSame(0, $tester->execute(['user' => self::OWNER, '--grant-to' => [self::DRIVER]]), $tester->getDisplay());
+		$readings = array_column($this->readOn($plate), 'value');
+		$fills = array_filter(
+			$this->costsOf('energy', $plate),
+			static fn (array $fill): bool => $fill['full_tank'] && isset($fill['odo']),
+		);
+		$trips = array_values(array_filter($this->driven, static fn (array $trip): bool => $trip['plate'] === $plate));
+		$handovers = array_values(array_filter($this->handed, static fn (array $booking): bool => $booking['plate'] === $plate));
+
+		$this->assertNotEmpty($readings);
+		$this->assertGreaterThanOrEqual(3, count($fills), 'two segments to work a consumption out of');
+		$this->assertCount(2, $trips);
+		$this->assertSame(max($readings), $trips[0]['fields']['start_odo']);
+		$this->assertSame($trips[0]['fields']['end_odo'], $trips[1]['fields']['start_odo']);
+		$counter = $trips[1]['fields']['end_odo'];
+
+		$this->assertGreaterThan($counter, $this->plannedOn($plate, 'oil_change')['due_odo']);
+		$this->assertSame('odo', $this->plannedOn($plate, 'oil_change')['mode']);
+
+		$this->assertCount(1, $handovers);
+		$this->assertSame(self::OWNER, $handovers[0]['by']);
+		$this->assertSame($counter, $handovers[0]['out']['odo'] ?? null, 'checked out where the last trip ended');
+		$this->assertGreaterThan($counter, $handovers[0]['in']['odo'] ?? null, 'checked in further on');
+	}
+
+	/**
+	 * The car from abroad under German law has the papers to print: a business trip with what the
+	 * Fahrtenbuch asks of it, which the mileage claim values.
+	 */
+	public function testTheCarFromAbroadHasABusinessTripForTheGermanPapers(): void {
+		$this->tester()->execute(['user' => self::OWNER]);
+		$business = array_values(array_filter(
+			$this->driven,
+			static fn (array $trip): bool => $trip['plate'] === self::IMPORTED && $trip['fields']['category'] === 'business',
+		));
+
+		$this->assertCount(1, $business);
+		$this->assertNotEmpty($business[0]['fields']['purpose']);
+		$this->assertNotEmpty($business[0]['fields']['partner']);
+		$this->assertNotEmpty($business[0]['fields']['to_label']);
 	}
 
 	/**
 	 * A due date the fleet definition cannot hold either: a demo whose inspection fell due two
 	 * years ago teaches nothing. The clock here reads 2026-01-01, so three weeks out is the 22nd,
-	 * and a sticker names a month's end (docs/ui.md).
+	 * and a sticker names a month's end (docs/ui.md#one-timeline-not-a-tab-per-table).
 	 */
 	public function testTheInspectionsAreDueThreeWeeksAndFiveMonthsOut(): void {
 		$this->tester()->execute(['user' => self::OWNER]);
@@ -810,9 +968,10 @@ class SeedCommandTest extends TestCase {
 	}
 
 	/**
-	 * The navigation's second line (docs/ui.md) has each of its sources to show: a display name, and
-	 * where there is none, make and model with the body type. One display name takes all 64
-	 * characters the field allows, so the line has something to truncate.
+	 * The navigation's second line (docs/ui.md#one-timeline-not-a-tab-per-table) has each of its
+	 * sources to show: a display name, and where there is none, make and model with the body type.
+	 * One display name takes all 64 characters the field allows, so the line has something to
+	 * truncate.
 	 */
 	public function testTheFleetCarriesItsRegistrationTypesAndDisplayNames(): void {
 		$tester = $this->tester();
@@ -828,7 +987,7 @@ class SeedCommandTest extends TestCase {
 			}
 		}
 
-		$this->assertSame(['NF-DE 100', 'NF-PH 200', 'NF-LK 700'], array_keys($named));
+		$this->assertSame(['NF-DE 100', 'NF-PH 200', 'NF-LK 700', ...array_keys(self::MEASURED)], array_keys($named));
 		$this->assertSame(64, $named['NF-LK 700'], 'no display name long enough to truncate');
 		// More bytes than characters: Oracle's column counts bytes, and the upgrade check seeds
 		// Oracle too.

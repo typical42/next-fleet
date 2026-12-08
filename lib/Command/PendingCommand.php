@@ -8,9 +8,9 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Command;
 
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\Pending;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
 use OCP\IUserManager;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -18,7 +18,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * What a failure left marked (Service\Pending), and PendingJob's run on demand.
+ * What a failure left marked (Service\Account\Pending), and PendingJob's run on demand.
  */
 class PendingCommand extends Command {
 	public function __construct(

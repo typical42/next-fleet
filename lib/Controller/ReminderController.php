@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Controller;
 
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -31,6 +31,11 @@ class ReminderController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** ReminderService does not say whether the vehicle or its reminder is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reminder';
 	}
 
 	#[NoAdminRequired]
@@ -90,7 +95,9 @@ class ReminderController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function snooze(string $uuid, string $reminder): DataResponse {
-		return $this->checked(fn (int $token): array => $this->service->snooze($this->userId(), $uuid, $reminder, $token, $this->request->getParams()['until'] ?? null));
+		$params = $this->request->getParams();
+
+		return $this->checked(fn (int $token): array => $this->service->snooze($this->userId(), $uuid, $reminder, $token, $params['until'] ?? null, $params['off'] ?? null));
 	}
 
 	/**

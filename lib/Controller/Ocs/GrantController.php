@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\GrantService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -24,8 +24,9 @@ use OCP\IUserSession;
  * Who else may use one vehicle, through the OCS door: the twin of the internal GrantController
  * (docs/api.md). The owner reads and writes the list; a grantee reads and leaves their own access.
  * Each answer is what the caller now holds or the list as it now stands, and no write carries a
- * token, for the reason the twin gives; a 412 is still answered as the twin answers it
- * (RecipientController).
+ * token: only the owner writes the list, and each write names its grantee. A write still maps
+ * every refusal the twin maps, a 412 included, so the two doors cannot answer one failure
+ * differently.
  *
  * @psalm-import-type NextFleetGrant from ResponseDefinitions
  * @psalm-import-type NextFleetHeld from ResponseDefinitions
@@ -42,6 +43,11 @@ class GrantController extends OCSController {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** GrantService does not say whether the vehicle or its grant is gone. */
+	private function missing(): string {
+		return 'No such vehicle or grant';
 	}
 
 	/**
@@ -72,7 +78,7 @@ class GrantController extends OCSController {
 	 * @param string|null $grantee_type required: user or group
 	 * @param string|null $role required: manager, driver or viewer
 	 * @param bool|null $take_now whether a driver's Take it now, back by midnight, skips approval; unless sent, true for a new grant and kept for a grantee who holds one
-	 * @param string|null $client_uuid a uuid of the client's for the new row: a retry under it answers that row
+	 * @param string|null $client_uuid a uuid of the client's for the new grant: a retry under it writes nothing and answers the list, so a role changed in between follows as an update; not taken when the grantee holds a grant already
 	 * @return DataResponse<Http::STATUS_OK, list<NextFleetGrant>, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller does not own this vehicle
 	 * @throws OCSNotFoundException no such vehicle

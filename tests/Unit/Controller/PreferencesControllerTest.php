@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller\PreferencesController;
-use OCA\NextFleet\Service\PreferencesService;
+use OCA\NextFleet\Service\Account\PreferencesService;
 use OCP\AppFramework\Http;
 use OCP\IRequest;
 use OCP\IUser;

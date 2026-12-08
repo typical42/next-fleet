@@ -5,7 +5,8 @@
 
 /**
  * Which capacity each energy implies. The Energy Types, not the Engine, decide it (CONTEXT.md): a
- * plug-in hybrid has a tank and a battery, a trailer has neither.
+ * plug-in hybrid has a tank and a battery, a trailer has neither. CNG implies none: the tank holds
+ * liquids only, and a gas cylinder's size is not asked.
  *
  * @type {Record<string, string>}
  */
@@ -13,7 +14,6 @@ const CAPACITY = {
 	petrol: 'tank_ml',
 	diesel: 'tank_ml',
 	lpg: 'tank_ml',
-	cng: 'tank_ml',
 	electric: 'battery_wh',
 }
 
@@ -21,21 +21,22 @@ const CAPACITY = {
 const ORDER = ['vin', 'first_reg', 'tank_ml', 'battery_wh', 'currency']
 
 /**
- * What creating a vehicle in five fields left out (docs/ui.md): its identity, its age, its
- * capacities and its currency, asked of every vehicle since a trailer has costs too. The hint is a
- * question, not a validation: a vehicle is usable without any of it.
+ * What creating a vehicle in five fields left out
+ * (docs/ui.md#details-that-decide-whether-it-feels-easy): its identity, its age, its capacities and
+ * its currency, asked of every vehicle since a trailer has costs too. The hint is a question, not a
+ * validation: a vehicle is usable without any of it.
  *
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @return {string[]} the columns still unanswered, as the API spells them
  */
 export function missingFrom(vehicle) {
-	const asked = ['vin', 'first_reg', 'currency', ...(vehicle.energy_types ?? []).map((one) => CAPACITY[one])]
+	const asked = ['vin', 'first_reg', 'currency', ...(vehicle.energy_types ?? []).flatMap((one) => CAPACITY[one] ?? [])]
 
 	return ORDER.filter((column) => asked.includes(column) && !answered(vehicle, column))
 }
 
 /**
- * @param {Partial<import('../services/api.js').Vehicle>} vehicle - the vehicle as it was read
+ * @param {Partial<import('../services/api.types.js').Vehicle>} vehicle - the vehicle as it was read
  * @param {string} column - the column to look at
  * @return {boolean} whether somebody has answered it; a zero is an answer, if maybe a wrong one
  */

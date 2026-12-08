@@ -11,30 +11,34 @@ import { computed, ref } from 'vue'
 import { documentUrl } from '../services/api.js'
 import { may } from '../utils/access.js'
 import { savePaper } from '../utils/papers.js'
-import { categoryWord, entryName, fieldWords, formatConsumption, formatCount, formatEnergyAmount, formatMoney, isoInstant, maintenanceWord, shortDate } from '../utils/format.js'
+import { isoInstant, shortDate } from '../utils/dates.js'
+import { formatMoney } from '../utils/numbers.js'
+import { formatConsumption, formatCounter, formatEnergyAmount } from '../utils/unitWords.js'
+import { categoryWord, entryName, fieldWords, maintenanceWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Entry>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Entry>} */
 	entry: { type: Object, required: true },
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The Gap this trip's claim opened, if any; handed over only under Logbook Mode
 	 * (docs/architecture.md#logbook-mode).
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Gap|null>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Gap|null>}
 	 */
 	gap: { type: Object, default: null },
 	/**
 	 * The documents linked to this entry. The row only opens them; the documents section adds them.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Document[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Document[]>}
 	 */
 	papers: { type: Array, default: () => [] },
 })
 
-// `open` is the row itself, tapped: the Entry is edited in the sheet it was entered in (docs/ui.md).
+// `open` is the row itself, tapped: the Entry is edited in the sheet it was entered in
+// (docs/ui.md#the-entry-sheet-in-detail).
 // `reset` answers a Reading in question with "the counter was replaced".
 defineEmits(['closeGap', 'open', 'reset', 'void'])
 
@@ -47,13 +51,13 @@ const opens = computed(() => may(props.entry, 'edit'))
 /** Why the last paper tapped was not saved, said on the row it was tapped on. */
 const unsaved = ref('')
 
-/** @param {import('../services/api.js').Document} paper - the one tapped */
+/** @param {import('../services/api.types.js').Document} paper - the one tapped */
 async function save(paper) {
 	unsaved.value = ''
 	unsaved.value = await savePaper(props.vehicle.uuid, paper)
 }
 
-const unaccounted = computed(() => (props.gap === null ? '' : `${formatCount(props.gap.distance)} ${props.vehicle.odo_unit}`))
+const unaccounted = computed(() => (props.gap === null ? '' : formatCounter(props.gap.distance, props.vehicle.odo_unit)))
 
 const trip = computed(() => props.entry.trip)
 const odometer = computed(() => props.entry.odometer)
@@ -75,7 +79,7 @@ const FLAG_WORDS = {
  */
 const overtaken = computed(() => (props.entry.flags ?? []).includes('overtaken'))
 
-// A trip is placed where it set off, a Reading where it was read (lib/Service/TimelineService.php),
+// A trip is placed where it set off, a Reading where it was read (lib/Service/Figures/TimelineService.php),
 // on the day its own offset gives, not the reader's clock (docs/architecture.md#time).
 const day = computed(() => shortDate(props.entry.occurred_at, props.entry.occurred_at_off))
 
@@ -89,7 +93,7 @@ const name = computed(() => entryName(props.entry))
  */
 const figure = computed(() => {
 	if (energy.value !== undefined) {
-		return formatEnergyAmount(energy.value.amount, energy.value.energy)
+		return formatEnergyAmount(energy.value.amount, energy.value.energy, props.vehicle)
 	}
 	if (maintenance.value !== undefined) {
 		return maintenance.value.cost === null ? '' : formatMoney(maintenance.value.cost, props.vehicle.currency)
@@ -108,7 +112,7 @@ const figure = computed(() => {
 
 	return value === null || value === undefined
 		? ''
-		: `${formatCount(value)} ${unit}`
+		: formatCounter(value, unit)
 })
 
 /**
@@ -121,8 +125,8 @@ const tail = computed(() => {
 	}
 	if (energy.value !== undefined) {
 		return [
-			props.entry.consumption ? formatConsumption(props.entry.consumption, energy.value.energy) : '',
-			props.entry.consumption_per_hour ? formatConsumption(props.entry.consumption_per_hour, energy.value.energy) : '',
+			props.entry.consumption ? formatConsumption(props.entry.consumption, energy.value.energy, props.vehicle) : '',
+			props.entry.consumption_per_hour ? formatConsumption(props.entry.consumption_per_hour, energy.value.energy, props.vehicle) : '',
 			energy.value.station,
 			// Not flags but what the driver said; they are why a fill-up closes no consumption
 			// segment, so the row says them.
@@ -160,13 +164,13 @@ const questioned = computed(() => (may(props.entry, 'edit')
 	: null))
 
 /** Said only under Logbook Mode (docs/architecture.md#logbook-mode). */
-const missingWords = computed(() => (props.vehicle.logbook_mode === true ? fieldWords(props.entry.missing ?? [], props.vehicle.odo_unit) : ''))
+const missingWords = computed(() => (props.vehicle.logbook_mode === true ? fieldWords(props.entry.missing ?? [], props.vehicle) : ''))
 </script>
 
 <template>
 	<li class="row" :class="{ 'row--opens': opens }">
 		<!-- The whole moment, offset and all, so the markup states what the text does
-		     (src/utils/format.js). -->
+		     (src/utils/dates.js). -->
 		<time class="row__day" :datetime="isoInstant(entry.occurred_at, entry.occurred_at_off)">{{ day }}</time>
 		<!-- The name is the button, so it is what a keyboard and a screen reader reach the row by;
 		     its hit area is stretched over the whole row. -->
@@ -180,7 +184,8 @@ const missingWords = computed(() => (props.vehicle.logbook_mode === true ? field
 		<span class="row__figure">{{ figure }}</span>
 		<span class="row__tail">
 			<span v-for="(said, index) in tail" :key="index">{{ said }}</span>
-			<!-- A word, not a colour: status is never colour alone (docs/ui.md). -->
+			<!-- A word, not a colour: status is never colour alone
+			     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 			<span v-for="flag in flagWords" :key="flag" class="row__flag">{{ flag }}</span>
 			<!-- Closed a Gap: the counter's arithmetic, not a journey somebody recorded (CONTEXT.md). -->
 			<span v-if="trip?.reconciled === true">{{ t('nextfleet', 'Reconciled') }}</span>
@@ -248,7 +253,8 @@ const missingWords = computed(() => (props.vehicle.logbook_mode === true ? field
 	display: grid;
 	/* The day is as wide as a date and no wider, the name takes what is left, and the figure keeps
 	   its own column so a column of numbers lines up. At 320 px the tail wraps under the rest
-	   rather than squeezing the name to nothing (docs/ui.md). */
+	   rather than squeezing the name to nothing
+	   (docs/ui.md#details-that-decide-whether-it-feels-easy). */
 	grid-template-columns: max-content 1fr max-content;
 	gap: 0 calc(var(--default-grid-baseline) * 2);
 	align-items: baseline;
@@ -330,7 +336,7 @@ button.row__open::after {
 
 .row__papers a {
 	display: inline-flex;
-	/* A finger's worth of target around a small icon (docs/ui.md). */
+	/* A finger's worth of target around a small icon. */
 	min-width: var(--default-clickable-area);
 	min-height: var(--default-clickable-area);
 	align-items: center;

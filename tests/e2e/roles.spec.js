@@ -123,7 +123,8 @@ test('a manager is offered everything but the vehicle\'s delete and its access',
 test('a driver logs and changes their own entries, and nobody else\'s', async ({ page, browser }, testInfo) => {
 	const { screen, vehicle } = await holding(page, browser, testInfo.project.name, 'driver')
 
-	// A paper takes its entry's rule, so a driver files the receipt of their own fill-up (docs/ui.md).
+	// A paper takes its entry's rule, so a driver files the receipt of their own fill-up
+	// (docs/ui.md#screens-follow-the-role).
 	for (const name of ['New entry', 'QR sticker', 'Add document']) {
 		await expect(button(screen, name)).toBeVisible()
 	}

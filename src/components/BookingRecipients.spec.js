@@ -25,9 +25,9 @@ vi.mock('@nextcloud/auth', async (original) => ({
 	getCurrentUser: () => ({ uid: 'olga', displayName: 'Olga' }),
 }))
 
-/** @type {import('../services/api.js').BookingRecipient} */
+/** @type {import('../services/api.types.js').BookingRecipient} */
 const BEN = { recipient: 'ben', recipient_type: 'user', display_name: 'Ben', events: ['booked', 'returned'] }
-/** @type {import('../services/api.js').BookingRecipient} */
+/** @type {import('../services/api.types.js').BookingRecipient} */
 const CREW = { recipient: 'crew', recipient_type: 'group', display_name: 'Crew', events: ['taken'] }
 
 /**

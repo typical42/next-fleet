@@ -13,7 +13,7 @@ export const appPage = '/index.php/apps/nextfleet/'
 
 /**
  * Nextcloud's personal settings page, where the app mounts a second bundle in its own section
- * (lib/Settings/Personal.php, docs/ui.md).
+ * (lib/Settings/Personal.php, docs/ui.md#screens).
  */
 export const settingsPage = '/index.php/settings/user/additional'
 
@@ -175,8 +175,9 @@ export function toggle(within, label) {
 
 /**
  * Picks a trip's category in the entry sheet. A new trip opens on none until the person has used
- * one on the vehicle (docs/ui.md), and the prefill that names it may land after a quick fill, so a
- * spec that saves a trip picks it. The options list is rendered outside the dialog.
+ * one on the vehicle (docs/ui.md#the-entry-sheet-in-detail), and the prefill that names it may land
+ * after a quick fill, so a spec that saves a trip picks it. The options list is rendered outside
+ * the dialog.
  *
  * @param {import('@playwright/test').Page} page - the page the sheet is on
  * @param {import('@playwright/test').Locator} sheet - the entry sheet

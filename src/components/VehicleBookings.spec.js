@@ -10,7 +10,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { answerBooking, cancelBooking, ConflictError, listBookings, readEntry } from '../services/api.js'
+import { answerBooking, cancelBooking, ConflictError, listBookings, OfflineError, readEntry, UnansweredError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { savePaper } from '../utils/papers.js'
 import BookingSheet from './BookingSheet.vue'
@@ -47,7 +47,7 @@ const NOW = 1790940000
 
 /**
  * @param {object} more - what differs from a plain booking of Anna's
- * @return {import('../services/api.js').Booking} the booking
+ * @return {import('../services/api.types.js').Booking} the booking
  */
 function booking(more) {
 	const plain = {
@@ -78,7 +78,7 @@ const ANNAS = booking({ uuid: 'b-3', starts_at: 1791014400, ends_at: 1791028800 
 
 /**
  * @param {object} [vehicle] - the vehicle, and with it what the session may do on it
- * @param {import('../services/api.js').Document[]} [papers] - the vehicle's, as the screen hands them down
+ * @param {import('../services/api.types.js').Document[]} [papers] - the vehicle's, as the screen hands them down
  * @return {Promise<import('@vue/test-utils').VueWrapper>} the section, once its list was read
  */
 async function section(vehicle = VEHICLE, papers = []) {
@@ -142,8 +142,8 @@ describe('the bookings section', () => {
 	})
 
 	it('shows a booking\'s handover photos on its row, each a link to our download', async () => {
-		const photo = /** @type {import('../services/api.js').Document} */ ({ uuid: 'd-1', kind: 'photo', file_id: 7, name: 'scratch.jpg', mime: 'image/jpeg', linked_type: 'booking', linked_uuid: 'b-1', may: [] })
-		const receipt = /** @type {import('../services/api.js').Document} */ ({ ...photo, uuid: 'd-2', name: 'fuel.pdf', linked_type: 'energy', linked_uuid: 'b-2' })
+		const photo = /** @type {import('../services/api.types.js').Document} */ ({ uuid: 'd-1', kind: 'photo', file_id: 7, name: 'scratch.jpg', mime: 'image/jpeg', linked_type: 'booking', linked_uuid: 'b-1', may: [] })
+		const receipt = /** @type {import('../services/api.types.js').Document} */ ({ ...photo, uuid: 'd-2', name: 'fuel.pdf', linked_type: 'energy', linked_uuid: 'b-2' })
 
 		const wrapper = await section(VEHICLE, [photo, receipt])
 
@@ -155,7 +155,7 @@ describe('the bookings section', () => {
 
 	/** Followed, a refusal would replace the app with a page of JSON (src/utils/papers.js). */
 	it('saves a handover photo through the download, and says on the row why it was not', async () => {
-		const photo = /** @type {import('../services/api.js').Document} */ ({ uuid: 'd-1', kind: 'photo', file_id: 7, name: 'scratch.jpg', mime: 'image/jpeg', linked_type: 'booking', linked_uuid: 'b-1', may: [] })
+		const photo = /** @type {import('../services/api.types.js').Document} */ ({ uuid: 'd-1', kind: 'photo', file_id: 7, name: 'scratch.jpg', mime: 'image/jpeg', linked_type: 'booking', linked_uuid: 'b-1', may: [] })
 		vi.mocked(savePaper).mockResolvedValueOnce('Somebody is saving this file right now. Try again in a moment.')
 		const wrapper = await section(VEHICLE, [photo])
 
@@ -364,6 +364,30 @@ describe('changing and cancelling', () => {
 		expect(wrapper.getComponent(NcNoteCard).props('text')).toContain('changed somewhere else')
 		expect(listBookings).toHaveBeenCalledTimes(2)
 	})
+
+	/** A lost answer is no refusal: the list read after it tells whether the cancel went through. */
+	it('claims no failure for a cancel whose answer was lost when the list shows it cancelled', async () => {
+		vi.mocked(cancelBooking).mockRejectedValue(new UnansweredError('The server answered 502'))
+		const wrapper = await section()
+		vi.mocked(listBookings).mockResolvedValue([PAST, { ...COMING, updated_at: 1790000060, state: 'cancelled', may: [] }, ANNAS])
+
+		await button(row(wrapper, 'b-2'), 'Cancel booking').vm.$emit('click')
+		await button(row(wrapper, 'b-2'), 'Yes, cancel it').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).exists()).toBe(false)
+	})
+
+	it('says a cancel whose answer was lost failed while the list still shows the booking', async () => {
+		vi.mocked(cancelBooking).mockRejectedValue(new OfflineError('No connection to the server.'))
+		const wrapper = await section()
+
+		await button(row(wrapper, 'b-2'), 'Cancel booking').vm.$emit('click')
+		await button(row(wrapper, 'b-2'), 'Yes, cancel it').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The booking was not cancelled: No connection to the server.')
+	})
 })
 
 describe('approval', () => {
@@ -423,6 +447,51 @@ describe('approval', () => {
 		expect(button(row(wrapper, 'b-3'), 'Decline')).toBeDefined()
 	})
 
+	it('claims no failure for an answer whose own answer was lost when the list shows it given', async () => {
+		const waiting = booking({ ...ANNAS, approval: 'requested', may: ['approve', 'ask', 'decline'] })
+		vi.mocked(listBookings).mockResolvedValue([waiting])
+		vi.mocked(answerBooking).mockRejectedValue(new UnansweredError('The server answered 502'))
+		const wrapper = await section()
+		vi.mocked(listBookings).mockResolvedValue([booking({ ...waiting, updated_at: 1790000060, approval: 'asked', approval_by: 'me', approval_comment: 'Or the bus?', may: [] })])
+
+		await button(row(wrapper, 'b-3'), 'Answer').vm.$emit('click')
+		await wrapper.findComponent(NcTextArea).vm.$emit('update:modelValue', ' Or the bus? ')
+		await button(row(wrapper, 'b-3'), 'Ask back').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).exists()).toBe(false)
+		expect(wrapper.findComponent(NcTextArea).exists()).toBe(false)
+	})
+
+	it('keeps the comment of an answer whose own answer was lost when the row stands as it was read', async () => {
+		const asked = booking({ ...ANNAS, approval: 'asked', approval_by: 'me', approval_comment: 'The van instead?', may: ['approve', 'ask', 'decline'] })
+		vi.mocked(listBookings).mockResolvedValue([asked])
+		vi.mocked(answerBooking).mockRejectedValue(new OfflineError('No connection to the server.'))
+		const wrapper = await section()
+
+		await button(row(wrapper, 'b-3'), 'Answer').vm.$emit('click')
+		await wrapper.findComponent(NcTextArea).vm.$emit('update:modelValue', 'The van instead?')
+		await button(row(wrapper, 'b-3'), 'Ask back').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The answer was not saved: No connection to the server.')
+		expect(wrapper.findComponent(NcTextArea).props('modelValue')).toBe('The van instead?')
+	})
+
+	it('says an answer whose own answer was lost failed when somebody else answered otherwise', async () => {
+		const waiting = booking({ ...ANNAS, approval: 'requested', may: ['approve', 'ask', 'decline'] })
+		vi.mocked(listBookings).mockResolvedValue([waiting])
+		vi.mocked(answerBooking).mockRejectedValue(new UnansweredError('The server answered 502'))
+		const wrapper = await section()
+		vi.mocked(listBookings).mockResolvedValue([booking({ ...waiting, approval: 'approved', approval_by: 'ben', may: [] })])
+
+		await button(row(wrapper, 'b-3'), 'Answer').vm.$emit('click')
+		await button(row(wrapper, 'b-3'), 'Ask back').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The answer was not saved: The server did not answer. Try again in a moment.')
+	})
+
 	/** Approval switched off in the vehicle sheet approves every booking that waits. */
 	it('closes the answers and the refusal once the screen reads the list again after a write elsewhere', async () => {
 		const waiting = booking({ ...ANNAS, approval: 'requested', may: ['edit', 'approve', 'ask', 'decline'] })
@@ -456,6 +525,22 @@ describe('approval', () => {
 		await flushPromises()
 
 		expect(answerBooking).toHaveBeenCalledWith('v-1', waiting, 'decline', '')
+	})
+
+	/** A request whose booker may no longer book is only declined (BookingService::wired()). */
+	it('opens the answers with decline alone when the server offers no other', async () => {
+		const lapsed = booking({ ...ANNAS, approval: 'requested', may: ['cancel', 'decline'] })
+		vi.mocked(listBookings).mockResolvedValue([lapsed])
+		vi.mocked(answerBooking).mockResolvedValue(booking({ ...lapsed, state: 'cancelled', approval: 'declined' }))
+		const wrapper = await section()
+
+		await button(row(wrapper, 'b-3'), 'Answer').vm.$emit('click')
+		expect(button(row(wrapper, 'b-3'), 'Approve')).toBeUndefined()
+		expect(button(row(wrapper, 'b-3'), 'Ask back')).toBeUndefined()
+		await button(row(wrapper, 'b-3'), 'Decline').vm.$emit('click')
+		await flushPromises()
+
+		expect(answerBooking).toHaveBeenCalledWith('v-1', lapsed, 'decline', '')
 	})
 })
 
@@ -614,7 +699,10 @@ describe('a booking becomes a trip', () => {
 	const DRAFT = { started_at: 1790935200, started_at_off: 120, ended_at: 1790940000, ended_at_off: 120, start_odo: 52000, end_odo: 52140, purpose: null }
 	const BACK = booking({ uuid: 'b-8', user_id: 'me', user_name: 'Me', starts_at: 1790935200, ends_at: 1790949600, state: 'returned', trip_draft: DRAFT, may: ['log_trip'] })
 
-	/** The check-in is the prompt; the trip is the driver's to finish (docs/ui.md). */
+	/**
+	 * The check-in is the prompt; the trip is the driver's to finish
+	 * (docs/ui.md#the-bookings-section).
+	 */
 	it('asks for the trip once the car is back', async () => {
 		vi.mocked(listBookings).mockResolvedValue([{ ...BACK, state: 'out', trip_draft: null, may: ['check_in'] }])
 		const wrapper = await section()

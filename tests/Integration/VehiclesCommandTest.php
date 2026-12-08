@@ -11,7 +11,7 @@ namespace OCA\NextFleet\Tests\Integration;
 use OCA\NextFleet\Command\VehiclesCommand;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;

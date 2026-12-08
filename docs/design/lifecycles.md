@@ -29,7 +29,7 @@ stateDiagram-v2
         state "snoozed<br/>Reminder::SNOOZED<br/>until snoozed_until" as snoozed
         axes --> snoozed : snooze
         snoozed --> snoozed : snooze
-        snoozed --> axes : sweep on snoozed_until
+        snoozed --> axes : sweep once snoozed_until starts at snoozed_off
     }
     state "done<br/>Reminder::DONE" as done
     state "dismissed<br/>Reminder::DISMISSED" as dismissed
@@ -42,6 +42,7 @@ stateDiagram-v2
     done --> open : takeBack of the close that did it, it does not recur
 ```
 
+The close steps are `ReminderCloses`'s.
 `closeBy` is a maintenance record that names the reminder.
 `restoreBy` is the undo of its delete: it starts the occurrence after the one the record closed, at the due that close set (`ReminderEngine::reclose`).
 It counts the due from the record's own day and counter for a record from before, and on an axis the reminder now recurs by where a one-off close set none (`ReminderEngine::recurred`).
@@ -67,9 +68,9 @@ stateDiagram-v2
     state "returned<br/>Booking::RETURNED<br/>in_at, in_odo, in_level" as returned
     state "cancelled<br/>Booking::CANCELLED" as cancelled
     [*] --> booked : book
-    booked --> booked : change
-    booked --> cancelled : cancel, decline, or PendingJob at ends_at while it waits
-    booked --> out : checkOut, not while it waits for approval
+    booked --> booked : change, while the booker holds log
+    booked --> cancelled : cancel, decline, lapse, or PendingJob at ends_at while it waits
+    booked --> out : checkOut, while the booker holds log, not while it waits for approval
     out --> returned : checkIn
     returned --> returned : tie, trip_id set by TripService
 ```
@@ -92,8 +93,8 @@ stateDiagram-v2
     [*] --> none : book, no approval asked, or take it now back by midnight, not blocked
     [*] --> requested : book, approval on, by anyone but an approver
     [*] --> approved : book, approval on, by an approver
-    none --> requested : change of span, approval turned on since
-    none --> approved : the same, by an approver
+    none --> requested : change of span, approval turned on since, unless taken now
+    none --> approved : the same, by an approver, unless taken now
     requested --> approved : approve, or a change of span by an approver
     requested --> asked : ask back
     requested --> requested : change of span by the booker
@@ -102,15 +103,17 @@ stateDiagram-v2
     asked --> requested : change by the booker, a new purpose too
     requested --> declined : decline, or PendingJob at ends_at
     asked --> declined : decline, or PendingJob at ends_at
-    approved --> requested : change of span, by anyone but an approver
+    approved --> requested : change of span, by anyone but an approver, unless taken now
     approved --> approved : change of span by an approver
     requested --> approved : approval turned off
     asked --> approved : approval turned off
 ```
 
 Approval turns on or off by the vehicle's rule, or by the owner's default while the vehicle follows it.
+Every arrow into `approved` or `asked` other than a new booking needs a booker who still holds `log`: without it, an approve, an ask back and a change are refused, and approval turned off cancels the booking as a lapse does, `approval` kept as history ([bookings](../architecture.md#bookings)).
 
 A new purpose alone leaves `approved` as it is.
+A change of span by the booker to one *Take it now* would make, back by midnight, leaves `none` and `approved` as they are ("unless taken now"); a request stays one.
 `PendingJob` declines by nobody and with no comment.
 `declined` is the end: the booking is `cancelled`, so nothing changes it again.
 
@@ -170,4 +173,4 @@ stateDiagram-v2
     live --> [*] : grant, the grantee gone by its commit
 ```
 
-Back to the [index](README.md).
+Next: [Architecture](../architecture.md), or back to the [index](README.md).

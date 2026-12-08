@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
+use OCA\NextFleet\Service\Support\Field;
 
 /**
  * One source row, read by the name of the value a column holds rather than by position. A cell
@@ -17,7 +17,7 @@ use OCA\NextFleet\Service\Field;
  */
 final class Cells {
 	/** The entry services' bound per dimension (Field), so the preview refuses what the write would. */
-	private const BOUNDS = ['distance' => Field::COUNTER, 'volume' => Field::AMOUNT, 'energy' => Field::AMOUNT, 'money' => Field::MONEY];
+	private const BOUNDS = ['distance' => Field::COUNTER, 'volume' => Field::AMOUNT, 'gas' => Field::AMOUNT, 'energy' => Field::AMOUNT, 'money' => Field::MONEY];
 
 	/**
 	 * @param list<string> $row as CsvReader yields it; a short row lacks its last cells
@@ -26,6 +26,7 @@ final class Cells {
 	 * @param array<string, ?string> $marks value => the decimal mark its column shows
 	 * @param string $order of slash dates, `dmy` or `mdy`
 	 * @param ?string $currency the vehicle's, from Answers::currency(); null when it states none
+	 * @param array<string, string> $units the vehicle's, from Answers::vehicleUnits()
 	 */
 	public function __construct(
 		private array $row,
@@ -34,6 +35,7 @@ final class Cells {
 		private string $order,
 		private \DateTimeZone $zone,
 		private ?string $currency,
+		private array $units,
 	) {
 	}
 
@@ -55,7 +57,8 @@ final class Cells {
 	}
 
 	/**
-	 * Which header became which field and which became nothing, as IImporter::columns() answers.
+	 * Which header became which field and which became nothing. A header it cannot place is named,
+	 * never guessed into a field.
 	 *
 	 * @param list<string> $header
 	 * @param array<string, int> $positions from positions()
@@ -165,12 +168,13 @@ final class Cells {
 	}
 
 	/**
-	 * A count in its canonical unit, as the entry services take it: never negative.
+	 * A count in the vehicle's unit, as the entry services take it: never negative.
 	 *
-	 * @param string $dimension a key of Values::UNITS
+	 * @param string $dimension a kind of Units, `energy` or `money` (Values::stored())
+	 * @param string $unit the one the file counts in
 	 */
 	public function count(string $value, string $dimension, string $unit): ?int {
-		return $this->blaming($value, fn (string $cell): ?int => $this->counted($value, $cell, $dimension, $unit));
+		return $this->blaming($value, fn (string $cell): ?int => $this->storedCount($value, $cell, $dimension, $unit));
 	}
 
 	/**
@@ -183,7 +187,7 @@ final class Cells {
 			[$number, $mark] = Values::money($cell);
 			$this->vehicleCurrency($mark);
 
-			return $this->counted($value, $number, 'money', 'major');
+			return $this->storedCount($value, $number, 'money', 'major');
 		});
 		if ($cents !== null && !$this->coded()) {
 			throw new UnreadableCellException('currency');
@@ -197,9 +201,14 @@ final class Cells {
 		$this->blaming($value, fn (string $cell) => $this->vehicleCurrency(trim($cell) === '' ? null : trim($cell)));
 	}
 
-	/** @return ?array{at: int, off: int} */
+	/**
+	 * @return ?array{at: int, off: int, tz: string} the moment, and the zone it was read in, which
+	 *                                               a later move of it reads its offset from
+	 */
 	public function moment(string $value): ?array {
-		return $this->blaming($value, fn (string $cell): ?array => Values::moment($cell, $this->order, $this->zone));
+		$moment = $this->blaming($value, fn (string $cell): ?array => Values::moment($cell, $this->order, $this->zone));
+
+		return $moment === null ? null : $moment + ['tz' => $this->zone->getName()];
 	}
 
 	public function flag(string $value): ?bool {
@@ -234,12 +243,12 @@ final class Cells {
 		return $this->currency === null || Field::isCurrency($this->currency);
 	}
 
-	private function counted(string $value, string $cell, string $dimension, string $unit): ?int {
+	private function storedCount(string $value, string $cell, string $dimension, string $unit): ?int {
 		$decimal = Values::decimal($cell, $this->marks[$value] ?? null);
 		if ($decimal === null) {
 			return null;
 		}
-		$count = Values::canonical($decimal, $dimension, $unit);
+		$count = Values::stored($decimal, $dimension, $unit, $this->units[$dimension] ?? null);
 		if ($count < 0) {
 			throw new UnreadableCellException('negative');
 		}

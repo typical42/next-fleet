@@ -18,8 +18,8 @@ const hours = { plate: `${demo}LW 300`, made: 'Fendt 313 Vario', counter: '1,668
 const trailer = { plate: `${demo}AH 400`, made: 'Humbaur HA 752513' }
 const disposed = `${demo}XY 500`
 
-// The one spec on the stack's admin, whose fleet the seed writes: it only reads, and signs out so
-// its session leaves no token behind.
+// On the stack's admin, whose fleet the seed writes, as units.spec.js is: it only reads, and signs
+// out so its session leaves no token behind.
 test.beforeEach(async ({ page }) => {
 	await login(page, 'admin', 'admin')
 	await page.goto(appPage)
@@ -43,7 +43,8 @@ test('the demo fleet is on screen with the rows that are awkward on purpose', as
 	// the overview has to say so in its own row, beside cars that count kilometres.
 	await expect(row(hours.plate)).toContainText(hours.made)
 	await expect(row(hours.plate)).toContainText(hours.counter)
-	await expect(row(`${demo}DE 100`)).toContainText('112,180 km')
+	// Where the trip of the seed's first driver ended (tests/e2e/README.md).
+	await expect(row(`${demo}DE 100`)).toContainText('112,236 km')
 
 	// A trailer counts neither, so it has no counter at all - and a zero would read as one that
 	// has never moved rather than as one that is not kept.
@@ -52,7 +53,7 @@ test('the demo fleet is on screen with the rows that are awkward on purpose', as
 	await expect(row(trailer.plate)).not.toContainText('km')
 
 	// Sold, kept for the retention period: off the fleet list, and in the Disposed of list below
-	// it, where it still opens (docs/ui.md).
+	// it, where it still opens (docs/ui.md#screens).
 	await expect(row(disposed)).toHaveCount(0)
 	await expect(page.locator('#nextfleet').getByRole('main').locator('.overview__disposed')).toContainText(disposed)
 })
@@ -70,7 +71,7 @@ test('a flagged reading is the demo fleet, not a broken write', async ({ page })
 })
 
 test('the navigation shows its footer whole beside the demo fleet', async ({ page }) => {
-	// At the store screenshots' size (tools/screenshots.mjs), six vehicles and the footer's links
+	// At the store screenshots' size (tools/screenshots.mjs), the demo vehicles and the footer's links
 	// compete for the height; the vehicles are the list that scrolls.
 	await page.setViewportSize({ width: 1280, height: 800 })
 	const footer = page.locator('.app-navigation-list')

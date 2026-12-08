@@ -16,7 +16,9 @@ import { getPreferences, readInbox, savePreferences } from '../services/api.js'
 import CostCentreList from '../components/CostCentreList.vue'
 import SettingsView from './SettingsView.vue'
 
-vi.mock('../services/api.js', () => ({
+vi.mock('../services/api.js', async (original) => ({
+	// The error classes, which src/utils/failures.js tells apart.
+	...(await original()),
 	getPreferences: vi.fn(),
 	readInbox: vi.fn(),
 	savePreferences: vi.fn(),
@@ -39,8 +41,8 @@ const NO_INBOX = { folder: null, files: [], count: 0 }
 // and @nextcloud/vue loads it too.
 
 const settings = {
-	// The route's whole shape (lib/Service/PreferencesService.php), though the screen reads less.
-	preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null },
+	// The route's whole shape (lib/Service/Account/PreferencesService.php), though the screen reads less.
+	preferences: { jurisdiction: 'de', odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'kg', consumption_unit: 'mpg_us', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 	jurisdictions: [
 		{ key: 'de', name: 'Germany', logbook_export: true, mileage_claim: true, logbook_rules: true, grid_factor: { grams: 363, year: 2024, source: 'https://example.org/grid' } },
 		{ key: 'generic', name: 'Generic', logbook_export: false, mileage_claim: false, logbook_rules: false, grid_factor: null },
@@ -66,6 +68,15 @@ async function screen() {
  */
 function dropdown(wrapper) {
 	return wrapper.findComponent(NcSelect)
+}
+
+/**
+ * @param {import('@vue/test-utils').VueWrapper} wrapper - the mounted screen
+ * @param {string} label - the dropdown's label
+ * @return {any} the dropdown with that label, if shown
+ */
+function select(wrapper, label) {
+	return wrapper.findAllComponents(NcSelect).find((/** @type {any} */ one) => one.props('inputLabel') === label)
 }
 
 /**
@@ -125,7 +136,7 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	vi.mocked(getPreferences).mockResolvedValue(settings)
 	vi.mocked(savePreferences).mockImplementation(
-		async (/** @type {Partial<import('../services/api.js').Settings['preferences']>} */ fields) =>
+		async (/** @type {Partial<import('../services/api.types.js').Settings['preferences']>} */ fields) =>
 			({ ...settings, preferences: { ...settings.preferences, ...fields } }),
 	)
 	vi.mocked(readInbox).mockResolvedValue(NO_INBOX)
@@ -195,6 +206,37 @@ describe('settings screen', () => {
 
 		expect(dropdown(wrapper).props('modelValue').id).toBe('de')
 		expect(note(wrapper)).toBe('jurisdiction is one of de, generic')
+	})
+
+	it('shows the units a new vehicle takes beside the country', async () => {
+		const wrapper = await screen()
+
+		expect(wrapper.findAllComponents(NcSelect).map((/** @type {any} */ one) => one.props('inputLabel')))
+			.toEqual(['Country', 'Counter unit', 'Volume unit', 'Gas unit', 'Consumption unit'])
+		expect(['Counter unit', 'Volume unit', 'Gas unit', 'Consumption unit'].map((label) => select(wrapper, label).props('modelValue').id))
+			.toEqual(['mi', 'us_gal', 'kg', 'mpg_us'])
+	})
+
+	/** Hours come with a machine, not with a person (lib/Service/Units/UnitDefaults.php). */
+	it('offers kilometres and miles for the counter, and no hours', async () => {
+		const wrapper = await screen()
+
+		expect(select(wrapper, 'Counter unit').props('options').map((/** @type {{id: string}} */ one) => one.id)).toEqual(['km', 'mi'])
+	})
+
+	it('saves a unit as it is chosen, and puts it back when refused', async () => {
+		const wrapper = await screen()
+
+		await select(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'l', label: 'Litres' })
+		await flushPromises()
+		expect(savePreferences).toHaveBeenCalledWith({ volume_unit: 'l' })
+		expect(select(wrapper, 'Volume unit').props('modelValue').id).toBe('l')
+
+		vi.mocked(savePreferences).mockRejectedValue(new Error('odo_unit is one of km, mi'))
+		await select(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'km', label: 'Kilometres' })
+		await flushPromises()
+		expect(select(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
+		expect(note(wrapper)).toBe('odo_unit is one of km, mi')
 	})
 
 	it('shows that this user reclaims VAT, and saves a change as it is made', async () => {

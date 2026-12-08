@@ -19,7 +19,7 @@
 #   tools/upgrade-check.sh [--db mariadb|pgsql|oracle] <tarball> [<base>]
 #
 # <tarball> is the package to check: pass the file you are about to sign, not a rebuild of it.
-# <base> is the version users have, as a git ref or a tarball. It defaults to v0.6.2, the last
+# <base> is the version users have, as a git ref or a tarball. It defaults to v1.0.0, the last
 # release; each release moves it on.
 #
 # The servers are tools/upgrade-check.compose.yml, its own project with its own volumes. They are
@@ -51,7 +51,7 @@ if [ $# -lt 1 ] || [ ! -f "$1" ]; then
 	usage
 fi
 tarball=$(realpath "$1")
-base=${2:-v0.6.2}
+base=${2:-v1.0.0}
 # --db goes first; after the tarball it would be taken for the base.
 case $base in -*) usage ;; esac
 if [ -f "$base" ]; then
@@ -304,6 +304,73 @@ partners_after() {
 		fail "$1: $unlinked trips name a partner but link no record of that name in their owner's list"
 }
 
+# Version000014 names every vehicle's units. Each vehicle keeps the units its numbers were typed in
+# before: litres, and consumption per 100 km, so no screen of it changes. CNG reads kilograms, its
+# amounts unchanged. rows() proves that no number and no counter unit moved; this proves what the
+# new columns say.
+units_after() {
+	grep -q '^000014' "$work/new.migrations" && ! grep -q '^000014' "$work/base.migrations" || return 0
+	other=$(sql "$1" "select count(*) from \"oc_fleet_vehicles\" where \"volume_unit\" <> 'l'
+		or \"gas_unit\" <> 'kg' or \"consumption_unit\" <> 'l_100km'")
+	[ "$other" = 0 ] || fail "$1: the upgrade gave $other vehicles other units than litres, kilograms and l/100 km"
+	# The check above gives a CNG fill-up its kilograms and rows() keeps its amount; without one
+	# neither proves the relabel.
+	gas=$(sql "$1" "select count(*) from \"oc_fleet_energy\" e where e.\"energy\" = 'cng'")
+	[ "$gas" -gt 0 ] || fail "$1: no CNG fill-up survived the upgrade, so the relabel is unproven"
+	since=$(sql "$1" "select count(*) from \"oc_appconfig\" where \"appid\" = 'nextfleet' and \"configkey\" = 'units_since'")
+	[ "$since" = 1 ] || fail "$1: the upgrade did not date when the vehicles began to name their units"
+}
+
+# The upgrade from before 1.1.0, a base without Version000014, moves each HU/AU due that a
+# maintenance record counted to its month's end (lib/Repair/InspectionMonthEnds.php): in the
+# reminder, whose token moves as after a hand edit, and in the records. The day it moves from is
+# not the base's to know, so rows() leaves these columns of an HU/AU out of both snapshots through
+# moved(), and month_ends_after() proves where they went.
+moves_month_ends() {
+	grep -q '^000014' "$work/new.migrations" && ! grep -q '^000014' "$work/base.migrations"
+}
+
+moved() {
+	list=$2
+	if moves_month_ends; then
+		hu="'hu_au'"
+		closes="\"reminder_id\" in (select \"id\" from \"oc_fleet_reminders\" where \"template_key\" = $hu)"
+		case $1 in
+			oc_fleet_reminders)
+				list=$(echo "$list" | sed \
+					-e "s/\"due_date\"/case when \"template_key\" = $hu then null else \"due_date\" end/" \
+					-e "s/\"updated_at\"/case when \"template_key\" = $hu then null else \"updated_at\" end/")
+				;;
+			oc_fleet_maintenance)
+				list=$(echo "$list" | sed \
+					-e "s/\"next_due_date\"/case when $closes then null else \"next_due_date\" end/" \
+					-e "s/\"closed_due_date\"/case when $closes then null else \"closed_due_date\" end/")
+				;;
+		esac
+	fi
+	echo "$list"
+}
+
+# The base's run closes a recurring reminder with a record (seed()), which on every seed so far is
+# an HU/AU. Without one, the move is unproven.
+month_ends_after() {
+	moves_month_ends || return 0
+	case $db in
+		pgsql) end="(date_trunc('month', %s) + interval '1 month - 1 day')::date" ;;
+		*) end="last_day(%s)" ;;
+	esac
+	# shellcheck disable=SC2059 # $end is the format: it places the column.
+	due_end=$(printf "$end" 'r."due_date"')
+	# shellcheck disable=SC2059
+	next_end=$(printf "$end" 'm."next_due_date"')
+	closed="from \"oc_fleet_reminders\" r join \"oc_fleet_maintenance\" m on m.\"reminder_id\" = r.\"id\"
+		where r.\"template_key\" = 'hu_au' and m.\"next_due_date\" is not null"
+	counted=$(sql "$1" "select count(*) $closed")
+	[ "$counted" -gt 0 ] || fail "$1: no record closes an HU/AU, so the move to the month's end is unproven"
+	astray=$(sql "$1" "select count(*) $closed and (r.\"due_date\" <> $due_end or m.\"next_due_date\" <> $next_end)")
+	[ "$astray" = 0 ] || fail "$1: $astray HU/AU due dates that a record counted are not at their month's end"
+}
+
 # One line per table: its name, its row count and a checksum over every row's content in the
 # columns it had before the upgrade. A line that differs after the upgrade is a row lost or
 # changed. The snapshot before the upgrade passes a third argument, so that it reads the rows
@@ -319,6 +386,7 @@ rows() {
 	for table in $(cat "$work/$1.names"); do
 		count=$(sql "$1" "select count(*) from \"$table\"")
 		listed=$(columns "$1" "$table")
+		listed=$(moved "$table" "$listed")
 		if [ -n "${3:-}" ]; then
 			listed=$(meant "$table" "$listed")
 		fi
@@ -482,6 +550,12 @@ history() {
 		*) occ "$1" nextfleet:seed admin ;;
 	esac
 
+	# No seed fills up with CNG, whose amount a vehicle naming its units reads in kilograms.
+	send "$1" POST api/vehicles '{"plate":"UPGRADE-CNG","engine":"cng","energy_types":["cng"]}' 201
+	gas=$(sql "$1" "select \"uuid\" from \"oc_fleet_vehicles\" where \"plate\" = 'UPGRADE-CNG'")
+	send "$1" POST "api/vehicles/$gas/energy" \
+		"{\"energy\":\"cng\",\"amount\":12500,\"total\":1849,\"full_tank\":true,\"filled_at\":$(date +%s),\"filled_at_off\":0}" 201
+
 	trip=$(sql "$1" "select \"uuid\" from \"oc_fleet_trips\" where \"deleted_at\" is null
 		order by \"id\" fetch first 1 rows only")
 	[ -n "$trip" ] || fail "$1: the $old seed wrote no trip"
@@ -630,6 +704,8 @@ for path in $paths; do
 	loads "$server" "$plate"
 	flawless "$server" "$@"
 	partners_after "$server" "$path"
+	units_after "$server"
+	month_ends_after "$server"
 
 	rows "$server" "$work/$path.after"
 	lost=$(comm -23 "$work/$path.before" "$work/$path.after")

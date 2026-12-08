@@ -14,16 +14,16 @@ use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\UserZone;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
-use OCP\L10N\IFactory;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
 use PHPUnit\Framework\TestCase;
@@ -63,7 +63,7 @@ class MailTestCommandTest extends TestCase {
 		$user?->setSystemEMailAddress(self::USER . '@example.org');
 	}
 
-	/** And the day's digest still goes: its mark is untouched. */
+	/** The test mail leaves the day's digest to go: its mark is untouched. */
 	public function testItMailsTheDigestsAddress(): void {
 		$this->assertSame(0, $this->command->execute(['uid' => self::USER]), $this->command->getDisplay());
 
@@ -139,13 +139,14 @@ class MailTestCommandTest extends TestCase {
 			\OCP\Server::get(VehicleAccess::class),
 			$mailer,
 			\OCP\Server::get(IUserManager::class),
-			\OCP\Server::get(IFactory::class),
+			\OCP\Server::get(Catalogues::class),
 			\OCP\Server::get(IConfig::class),
 			\OCP\Server::get(UserZone::class),
 			\OCP\Server::get(IURLGenerator::class),
 			\OCP\Server::get(ITimeFactory::class),
 			\OCP\Server::get(IDBConnection::class),
 			\OCP\Server::get(LoggerInterface::class),
+			\OCP\Server::get(\OCA\NextFleet\Db\HeldPreferences::class),
 		), \OCP\Server::get(IUserManager::class)));
 	}
 

@@ -11,15 +11,15 @@ namespace OCA\NextFleet\Tests\Integration;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\TimelineService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -63,7 +63,7 @@ class TimelineTest extends TestCase {
 		$this->vehicles = \OCP\Server::get(VehicleService::class);
 
 		$this->forgetTestRows();
-		$this->uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 123'])->getUuid();
+		$this->uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 123', 'jurisdiction' => 'de'])->getUuid();
 	}
 
 	protected function tearDown(): void {

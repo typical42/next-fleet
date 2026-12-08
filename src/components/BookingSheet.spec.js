@@ -11,7 +11,8 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings } from '../services/api.js'
+import { inZone } from '../../tests/js/zone.js'
+import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings, OfflineError, UnansweredError } from '../services/api.js'
 import BookingSheet from './BookingSheet.vue'
 
 vi.mock('../services/api.js', async (original) => ({
@@ -40,11 +41,13 @@ const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, plate: 'B-XY 123', lifecy
  */
 const NOW = 1790940000
 
-/** 16:00 and 19:30 that Friday in Berlin: instants for the reason NOW is, so ahead of it in any zone. */
+/** 16:00 and 19:30 that Friday in Berlin, as instants, so they are ahead of NOW in any zone. */
 const FRIDAY_FOUR = new Date((NOW + 160 * 60) * 1000)
 const FRIDAY_SEVEN = new Date((NOW + 370 * 60) * 1000)
+/** The browser's zone, which a new booking is planned in. */
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** @type {import('../services/api.js').Booking} */
+/** @type {import('../services/api.types.js').Booking} */
 const MINE = /** @type {any} */ ({
 	uuid: 'b-1',
 	updated_at: 1790000000,
@@ -134,9 +137,12 @@ describe('booking a vehicle', () => {
 		expect(createBooking).toHaveBeenCalledWith('v-1', {
 			starts_at: FRIDAY_FOUR.getTime() / 1000,
 			starts_at_off: -FRIDAY_FOUR.getTimezoneOffset(),
+			starts_at_tz: HERE,
 			ends_at: FRIDAY_SEVEN.getTime() / 1000,
 			ends_at_off: -FRIDAY_SEVEN.getTimezoneOffset(),
+			ends_at_tz: HERE,
 			purpose: 'Client visit',
+			client_uuid: expect.any(String),
 		})
 		expect(wrapper.emitted('saved')).toEqual([[MINE]])
 	})
@@ -290,6 +296,130 @@ describe('booking a vehicle', () => {
 
 		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('A booking does not start in the past.')
 	})
+
+	/**
+	 * A retry answers the booking a lost try wrote (docs/api.md#retried-creates); without the
+	 * uuid it would be refused as booked by the person themselves.
+	 */
+	describe('whose answer was lost', () => {
+		/**
+		 * @param {Error} lost - what the first try got
+		 * @return {Promise<import('@vue/test-utils').VueWrapper>} the sheet after the lost try
+		 */
+		async function lostOnce(lost) {
+			vi.mocked(createBooking).mockRejectedValueOnce(lost)
+			const wrapper = sheet()
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', FRIDAY_FOUR)
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', FRIDAY_SEVEN)
+			await press(wrapper, 'Book')
+
+			return wrapper
+		}
+
+		it('names the booking before it is sent, the same on a retry', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+
+			await press(wrapper, 'Try again')
+
+			const sent = vi.mocked(createBooking).mock.calls.map(([, fields]) => /** @type {{client_uuid: string}} */ (fields).client_uuid)
+			expect(sent[0]).toMatch(/^[0-9a-f-]{36}$/)
+			expect(sent[1]).toBe(sent[0])
+			expect(changeBooking).not.toHaveBeenCalled()
+			expect(wrapper.emitted('saved')).toEqual([[MINE]])
+		})
+
+		it('follows the answered retry with a change that carries the correction', async () => {
+			const wrapper = await lostOnce(new OfflineError('No connection to the server.'))
+			const later = new Date(FRIDAY_SEVEN.getTime() + 3600 * 1000)
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', later)
+
+			await press(wrapper, 'Try again')
+
+			expect(changeBooking).toHaveBeenCalledWith('v-1', MINE, expect.objectContaining({ ends_at: later.getTime() / 1000 }))
+			expect(vi.mocked(changeBooking).mock.calls[0][2]).not.toHaveProperty('client_uuid')
+			expect(wrapper.emitted('saved')).toEqual([[MINE]])
+		})
+
+		it('says the booking is saved already when the correction is refused', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new Error('starts_at is in the past'))
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Client visit')
+
+			await press(wrapper, 'Try again')
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('A booking does not start in the past. This was saved already, without your last changes.')
+		})
+
+		it('says the booking is saved already when the correction clashes', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new BookingConflictError('the vehicle is booked then', {
+				uuid: 'b-2',
+				user_id: 'anna',
+				user_name: 'Anna',
+				starts_at: 1790942400,
+				starts_at_off: 120,
+				ends_at: 1790956800,
+				ends_at_off: 120,
+				state: 'booked',
+				approval: null,
+			}))
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', new Date(FRIDAY_SEVEN.getTime() + 3600 * 1000))
+
+			await press(wrapper, 'Try again')
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('Booked by Anna, Fri 02/10, 14:00–18:00 This was saved already, without your last changes.')
+		})
+
+		it('says the booking is saved already when it changed before the correction', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new ConflictError('changed'))
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Client visit')
+
+			await press(wrapper, 'Try again')
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toMatch(/ This was saved already, without your last changes\.$/)
+		})
+
+		/** Each retry answers the row afresh, so a change made elsewhere says nothing about the try after it. */
+		it('offers no Save anyway once a later try is refused for another reason', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new ConflictError('changed'))
+				.mockRejectedValueOnce(new Error('starts_at is in the past'))
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Client visit')
+			await press(wrapper, 'Try again')
+
+			await press(wrapper, 'Save anyway')
+
+			expect(changeBooking).toHaveBeenCalledTimes(2)
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('A booking does not start in the past. This was saved already, without your last changes.')
+			expect(button(wrapper, 'Try again')).toBeDefined()
+			expect(button(wrapper, 'Save anyway')).toBeUndefined()
+		})
+
+		it('offers no Save anyway once a later try fails its own check', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new ConflictError('changed'))
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Client visit')
+			await press(wrapper, 'Try again')
+
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', null)
+			await press(wrapper, 'Save anyway')
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toMatch(/^A booking needs a start and an end\./)
+			expect(button(wrapper, 'Save anyway')).toBeUndefined()
+		})
+
+		/** That correction may have gone through. */
+		it('claims nothing about the correction whose own answer was lost', async () => {
+			const wrapper = await lostOnce(new UnansweredError('The server answered 502'))
+			vi.mocked(changeBooking).mockRejectedValueOnce(new OfflineError('No connection to the server.'))
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Client visit')
+
+			await press(wrapper, 'Try again')
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).not.toContain('without your last changes')
+		})
+	})
 })
 
 describe('booking for a driver', () => {
@@ -348,6 +478,19 @@ describe('booking for a driver', () => {
 		expect(listBookers).not.toHaveBeenCalled()
 	})
 
+	/** A change keeps whom a booking is for, so the person a lost try named stays. */
+	it('keeps whom it is for until a save goes through, and says why', async () => {
+		vi.mocked(createBooking).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+		const wrapper = sheet(null, POOL)
+		await flushPromises()
+		await whom(wrapper).vm.$emit('update:modelValue', whom(wrapper).props('options')[2])
+
+		await press(wrapper, 'Book')
+
+		expect(whom(wrapper).props('disabled')).toBe(true)
+		expect(wrapper.text()).toContain('The last save may have gone through, so whom it is for stays until a save succeeds.')
+	})
+
 	it('says the list could not be read, and books for the session', async () => {
 		vi.mocked(listBookers).mockRejectedValue(new Error('the server went away'))
 		const wrapper = sheet(null, POOL)
@@ -372,7 +515,10 @@ describe('changing a booking', () => {
 		expect(wrapper.emitted('saved')).toEqual([[MINE]])
 	})
 
-	/** As every sheet does (docs/ui.md): what is on screen wins, once the person has been told. */
+	/**
+	 * As every sheet does (docs/ui.md#the-entry-sheet-in-detail): what is on screen wins, once the
+	 * person has been told.
+	 */
 	it('says it moved on, and the next save writes over it at the token read back', async () => {
 		vi.mocked(changeBooking).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
 		vi.mocked(listBookings).mockResolvedValue([{ ...MINE, updated_at: 1790000999 }])
@@ -385,6 +531,28 @@ describe('changing a booking', () => {
 
 		expect(changeBooking).toHaveBeenLastCalledWith('v-1', expect.objectContaining({ updated_at: 1790000999 }), expect.anything())
 		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes the change as saved when the booking read back holds it', 'Workshop', 1],
+		['still offers to save anyway when the booking read back holds somebody else\'s', 'Errand', 0],
+	])('%s, after a lost answer', async (title, stored, saved) => {
+		vi.mocked(changeBooking)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(listBookings).mockResolvedValue([{ ...MINE, purpose: stored, updated_at: 1790000999 }])
+		const wrapper = sheet(MINE)
+		await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Workshop')
+
+		await press(wrapper, 'Save')
+		await press(wrapper, 'Try again')
+
+		expect(changeBooking).toHaveBeenCalledTimes(2)
+		// The list starts a week back by default; a booking running longer started before.
+		expect(listBookings).toHaveBeenCalledWith('v-1', { from: MINE.starts_at })
+		expect(wrapper.emitted('saved') ?? []).toHaveLength(saved)
+		expect(button(wrapper, 'Save anyway') === undefined).toBe(saved === 1)
 	})
 
 	/** The booker answers a question by changing the booking (docs/api.md#booking-approval). */
@@ -428,11 +596,59 @@ describe('changing a booking', () => {
 
 		expect(changeBooking).toHaveBeenCalledWith('v-1', long, expect.objectContaining({ purpose: 'Season', ends_at: long.ends_at }))
 
-		await picker(wrapper, 'End').vm.$emit('update:modelValue', new Date((long.ends_at + 3600) * 1000))
+		await picker(wrapper, 'End').vm.$emit('update:modelValue', new Date(picker(wrapper, 'End').props('modelValue').getTime() + 3600 * 1000))
 		await press(wrapper, 'Save')
 
 		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('A booking lasts 90 days at most.')
 		expect(changeBooking).toHaveBeenCalledTimes(1)
+	})
+
+	/** Each end lives in the offset it was planned at (docs/architecture.md#time), not the browser's. */
+	describe('planned in another time zone', () => {
+		inZone('Europe/Berlin')
+
+		const LISBON = { ...MINE, starts_at_off: 0, ends_at_off: 0 }
+
+		it('shows each end at its own clock, and keeps its offset when only the purpose changes', async () => {
+			const wrapper = sheet(LISBON)
+			// 14:00 and 17:30 in Lisbon.
+			expect(picker(wrapper, 'Start').props('modelValue').getHours()).toBe(14)
+			expect(picker(wrapper, 'End').props('modelValue').getHours()).toBe(17)
+			await wrapper.getComponent(NcTextField).vm.$emit('update:modelValue', 'Season')
+
+			await press(wrapper, 'Save')
+
+			expect(changeBooking).toHaveBeenCalledWith('v-1', LISBON, expect.objectContaining({ starts_at: LISBON.starts_at, starts_at_off: 0, ends_at: LISBON.ends_at, ends_at_off: 0 }))
+		})
+
+		it('reads an end the editor moved at that end\'s offset', async () => {
+			const wrapper = sheet(LISBON)
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', new Date(2026, 9, 2, 18, 30))
+
+			await press(wrapper, 'Save')
+
+			// 18:30 at offset 0.
+			expect(changeBooking).toHaveBeenCalledWith('v-1', LISBON, expect.objectContaining({ ends_at: LISBON.ends_at + 3600, ends_at_off: 0 }))
+		})
+
+		/** Planned in Lisbon's summer time, and moved past the night it ends. */
+		it('moves an end by the summer time of the zone it was planned in', async () => {
+			const zoned = { ...MINE, starts_at_off: 60, starts_at_tz: 'Europe/Lisbon', ends_at_off: 60, ends_at_tz: 'Europe/Lisbon' }
+			const wrapper = sheet(zoned)
+			await picker(wrapper, 'End').vm.$emit('update:modelValue', new Date(2026, 9, 27, 18, 0))
+
+			await press(wrapper, 'Save')
+
+			// 27 October, 18:00 in Lisbon, at +0.
+			expect(changeBooking).toHaveBeenCalledWith('v-1', zoned, expect.objectContaining({
+				starts_at: zoned.starts_at,
+				starts_at_off: 60,
+				starts_at_tz: 'Europe/Lisbon',
+				ends_at: 1793124000,
+				ends_at_off: 0,
+				ends_at_tz: 'Europe/Lisbon',
+			}))
+		})
 	})
 })
 

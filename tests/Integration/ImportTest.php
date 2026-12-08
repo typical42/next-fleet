@@ -8,25 +8,27 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Integration;
 
-use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
+use OCA\NextFleet\Db\Energy;
+use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Exception\StaleUpdateException;
+use OCA\NextFleet\Exception\UnitsChangedException;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
-use OCP\ICacheFactory;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use OCP\Security\ISecureRandom;
@@ -61,7 +63,10 @@ class ImportTest extends TestCase {
 		$this->odometer = \OCP\Server::get(OdometerService::class);
 	}
 
-	/** The accounts live for the whole class, for the reason DocumentTest gives. */
+	/**
+	 * The accounts live for the whole class: the server caches a user folder per uid, and an
+	 * account deleted and made again under the same uid cannot write to it.
+	 */
 	public static function setUpBeforeClass(): void {
 		self::forgetAccounts();
 		$users = \OCP\Server::get(IUserManager::class);
@@ -308,6 +313,37 @@ class ImportTest extends TestCase {
 		$this->assertSame(52310, $this->vehicles->find(self::OWNER, $vehicle->getUuid())->getOdoValue());
 	}
 
+	/** A file in the vehicle's own units keeps each number as written; nothing goes through km. */
+	public function testAFileInMilesAndUsGallonsKeepsEachNumberInSuchAVehicle(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['petrol'], 'odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'currency' => 'USD']);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$asked = $this->request($file, answers: ['units' => ['distance' => 'mi', 'volume' => 'us_gal']]);
+		$preview = $this->import->preview(self::OWNER, $vehicle->getUuid(), $asked);
+
+		$done = $this->import->import(self::OWNER, $vehicle->getUuid(), ['etag' => $preview['etag']] + $asked);
+
+		$entries = array_map(fn (array $created): array => $this->entry($vehicle, $created), $done['created']);
+		$this->assertSame([[52000, 10500, 4250], [52310, 9800, 3920]], array_map(
+			static fn (array $entry): array => [$entry['odo'], $entry['amount'], $entry['total']],
+			$entries,
+		));
+		$this->assertSame(52310, $this->vehicles->find(self::OWNER, $vehicle->getUuid())->getOdoValue());
+	}
+
+	/** The same file into a vehicle in kilometres and litres converts each value once. */
+	public function testAFileInMilesAndUsGallonsConvertsIntoAVehicleInKilometresAndLitres(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['petrol']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$asked = $this->request($file, answers: ['units' => ['distance' => 'mi', 'volume' => 'us_gal']]);
+		$preview = $this->import->preview(self::OWNER, $vehicle->getUuid(), $asked);
+
+		$done = $this->import->import(self::OWNER, $vehicle->getUuid(), ['etag' => $preview['etag']] + $asked);
+
+		// 52000 mi = 83685.888 km, 10.5 US gal = 39.746824 l.
+		$first = $this->entry($vehicle, $done['created'][0]);
+		$this->assertSame([83686, 39747], [$first['odo'], $first['amount']]);
+	}
+
 	/**
 	 * The user saw a preview of another file: they preview again rather than import unseen rows.
 	 * An etag that is not the file's stands in for a file written since, because within one PHP
@@ -374,11 +410,17 @@ class ImportTest extends TestCase {
 		$this->assertCount(2, $included['created']);
 	}
 
-	/** A phone that lost the answer sends the import again: it gets the first one's, and no duplicates. */
-	public function testAnImportSentAgainIsAnsweredWithoutImportingTwice(): void {
+	/**
+	 * A phone that lost the answer sends the import again: it gets the first one's, and no
+	 * duplicates. The rows are found by their uuids, so no memory cache takes part, whatever the
+	 * request asked about duplicates.
+	 *
+	 * @dataProvider duplicateAnswers
+	 */
+	public function testAnImportSentAgainIsAnsweredWithoutImportingTwice(bool $includeDuplicates): void {
 		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
 		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
-		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag'], 'include_duplicates' => $includeDuplicates]);
 		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
 
 		$again = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
@@ -388,26 +430,179 @@ class ImportTest extends TestCase {
 	}
 
 	/**
-	 * Sent again while the first still runs: it waits on the hold, and finds the first one's answer
-	 * there. Here the answer appears as the hold is taken, as the first import's would on its commit.
+	 * The row the first try skipped as a duplicate is deleted before the retry. The retry's counts
+	 * still say what its first try did: the toast counts the entries its undo takes back.
+	 */
+	public function testARetryCountsWhatItsFirstTryCreated(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$byHand = $this->fillUps->record(self::OWNER, $vehicle->getUuid(), ['filled_at' => 1773507600, 'filled_at_off' => 60, 'energy' => 'diesel', 'amount' => 10000, 'odo' => 52000]);
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		$this->fillUps->delete(self::OWNER, $vehicle->getUuid(), $byHand['uuid'], $byHand['updated_at']);
+
+		$again = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+
+		$this->assertSame(['new' => 1, 'duplicate' => 1, 'unreadable' => 2, 'creates' => 1], $first['counts']);
+		$this->assertSame($first, $again);
+	}
+
+	/** Sent again over an hour later, it is a new import, which finds the first one's rows as duplicates. */
+	public function testTheSameImportAnHourLaterIsANewOne(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		$later = $this->createMock(ITimeFactory::class);
+		$later->method('getTime')->willReturn(time() + 3601);
+
+		$again = $this->built([ITimeFactory::class => $later])->import(self::OWNER, $vehicle->getUuid(), $request);
+
+		$this->assertSame(['counts' => ['new' => 0, 'duplicate' => 2, 'unreadable' => 2, 'creates' => 0], 'created' => []], $again);
+		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/** @return array<string, array{bool}> */
+	public static function duplicateAnswers(): array {
+		return ['duplicates left out' => [false], 'duplicates included' => [true]];
+	}
+
+	/**
+	 * Sent again while the first still runs: it waits on the hold, and finds the first one's rows
+	 * there. Here the first runs as the hold is taken, as it would have committed meanwhile.
 	 */
 	public function testAnImportSentAgainWhileTheFirstRunsIsAnsweredToo(): void {
 		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
 		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
 		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
-		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
-		$answers = \OCP\Server::get(ICacheFactory::class)->createDistributed(Application::APP_ID . '-import');
-		$remembered = $answers->get((string)$vehicle->getId());
-		$answers->remove((string)$vehicle->getId());
+		$first = null;
+		$firstLands = function () use (&$first, $vehicle, $request): void {
+			$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		};
 
-		$again = $this->importHolding(static fn () => $answers->set((string)$vehicle->getId(), $remembered))
-			->import(self::OWNER, $vehicle->getUuid(), $request);
+		$again = $this->importHolding($firstLands)->import(self::OWNER, $vehicle->getUuid(), $request);
 
 		$this->assertSame($first, $again);
 		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
 	}
 
-	/** Once undone, the same file imports again: the answer remembered names entries that are gone. */
+	/** Another import that fails takes nothing from the answer of the one before it. */
+	public function testAFailedImportLeavesTheAnswerOfTheOneBefore(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		try {
+			$this->importHolding(static fn () => throw new \RuntimeException('the database went away'))
+				->import(self::OWNER, $vehicle->getUuid(), ['include_duplicates' => true] + $request);
+			$this->fail('the second import went through');
+		} catch (\RuntimeException) {
+		}
+
+		$again = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+
+		$this->assertSame($first, $again);
+	}
+
+	/**
+	 * The undo of one import leaves another's retry answered with the rows it wrote. Its counts are
+	 * worked out now: the undone rows are no duplicates any more.
+	 */
+	public function testAnUndoLeavesTheAnswerOfAnotherImport(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$older = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		$doubled = ['include_duplicates' => true] + $request;
+		$newer = $this->import->import(self::OWNER, $vehicle->getUuid(), $doubled);
+
+		$this->import->undo(self::OWNER, $vehicle->getUuid(), ['created' => $older['created']]);
+
+		$this->assertSame(
+			['counts' => ['new' => 2, 'duplicate' => 0, 'unreadable' => 2, 'creates' => 2], 'created' => $newer['created']],
+			$this->import->import(self::OWNER, $vehicle->getUuid(), $doubled),
+		);
+		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * The rows were converted into the units the vehicle had when it was read. A unit change
+	 * committed before the hold would give each number the meaning of the new unit.
+	 */
+	public function testAUnitChangeBeforeTheHoldRefusesTheImport(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$changed = static function () use ($vehicle): void {
+			$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->update('fleet_vehicles')
+				->set('odo_unit', $qb->createNamedParameter('mi'))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)));
+			$qb->executeStatement();
+		};
+
+		try {
+			$this->importHolding($changed)->import(self::OWNER, $vehicle->getUuid(), $request);
+			$this->fail('imported rows converted into units the vehicle no longer has');
+		} catch (UnitsChangedException) {
+		}
+		$this->assertSame([], $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * The amounts were read in the currency the vehicle had when it was read. A currency change is
+	 * refused once costs are recorded, so one committed before the hold would leave the amounts
+	 * in a currency they were never in. A new import reads the file against the new currency.
+	 */
+	public function testACurrencyChangeBeforeTheHoldRefusesTheImport(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$changed = static function () use ($vehicle): void {
+			$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->update('fleet_vehicles')
+				->set('currency', $qb->createNamedParameter($vehicle->getCurrency() === 'USD' ? 'EUR' : 'USD'))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)));
+			$qb->executeStatement();
+		};
+
+		try {
+			$this->importHolding($changed)->import(self::OWNER, $vehicle->getUuid(), $request);
+			$this->fail('imported amounts in a currency the vehicle no longer has');
+		} catch (StaleUpdateException) {
+		}
+		$this->assertSame([], $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * A twin that read the vehicle before its first try committed, then waited on the hold while a
+	 * unit change committed too: the import landed, so the twin gives its answer and keeps it.
+	 */
+	public function testATwinWhoseImportLandedGetsItsAnswerAfterAUnitChange(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
+		$first = null;
+		$landed = function () use (&$first, $vehicle, $request): void {
+			$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+			$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+			$qb->update('fleet_vehicles')
+				->set('volume_unit', $qb->createNamedParameter('us_gal'))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), $qb::PARAM_INT)));
+			$qb->executeStatement();
+		};
+
+		$twin = $this->importHolding($landed)->import(self::OWNER, $vehicle->getUuid(), $request);
+
+		$this->assertSame($first, $twin);
+		$this->assertSame($first, $this->import->import(self::OWNER, $vehicle->getUuid(), $request));
+		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * Once undone, the same request imports again, under other uuids: the first try's are taken by
+	 * its deleted rows. A retry of that import is answered in turn.
+	 */
 	public function testAnUndoneImportImportsAgain(): void {
 		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
 		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
@@ -418,8 +613,27 @@ class ImportTest extends TestCase {
 		$again = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
 
 		$this->assertCount(2, $again['created']);
-		$this->assertNotSame($first['created'], $again['created']);
+		$this->assertSame([], array_intersect(array_column($first['created'], 'uuid'), array_column($again['created'], 'uuid')));
+		$this->assertSame($again, $this->import->import(self::OWNER, $vehicle->getUuid(), $request));
 		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
+	}
+
+	/**
+	 * Undone, imported again, and the first try's entries restored one by one: a retry is answered
+	 * with the newest try's entries, the ones its undo is to take back.
+	 */
+	public function testARetryAfterAnOlderTryWasRestoredGetsTheNewestTry(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
+		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag'], 'include_duplicates' => true]);
+		$first = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		$this->import->undo(self::OWNER, $vehicle->getUuid(), ['created' => $first['created']]);
+		$second = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
+		foreach ($first['created'] as $created) {
+			$this->fillUps->restore(self::OWNER, $vehicle->getUuid(), $created['uuid'], $this->entryAnyState($vehicle, $created)->getUpdatedAt());
+		}
+
+		$this->assertSame($second['created'], $this->import->import(self::OWNER, $vehicle->getUuid(), $request)['created']);
 	}
 
 	/** An entry deleted since, one by one rather than by undo, is imported again: the answer named it. */
@@ -434,30 +648,6 @@ class ImportTest extends TestCase {
 		$again = $this->import->import(self::OWNER, $vehicle->getUuid(), $request);
 
 		$this->assertCount(1, $again['created']);
-		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
-	}
-
-	/**
-	 * An attempt rolled back after it remembered its answer - a commit a retry ran again, or one a
-	 * twin waited on - left an answer naming entries that never were. It is no answer to give.
-	 */
-	public function testAnAnswerNamingEntriesThatNeverWereIsNotGiven(): void {
-		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
-		$file = $this->file(self::OWNER, 'lubelogger-fuel.csv');
-		$request = $this->request($file, answers: ['etag' => $this->import->preview(self::OWNER, $vehicle->getUuid(), $this->request($file))['etag']]);
-		$answers = \OCP\Server::get(ICacheFactory::class)->createDistributed(Application::APP_ID . '-import');
-		$rolledBack = [
-			'request' => hash('sha256', json_encode([self::OWNER, $request], JSON_THROW_ON_ERROR)),
-			'answer' => ['counts' => ['new' => 2, 'duplicate' => 0, 'unreadable' => 2, 'creates' => 2], 'created' => [
-				['type' => 'energy', 'uuid' => '00000000-0000-4000-8000-000000000001'],
-				['type' => 'energy', 'uuid' => '00000000-0000-4000-8000-000000000002'],
-			]],
-		];
-
-		$done = $this->importHolding(static fn () => $answers->set((string)$vehicle->getId(), $rolledBack))
-			->import(self::OWNER, $vehicle->getUuid(), $request);
-
-		$this->assertNotSame($rolledBack['answer'], $done);
 		$this->assertCount(2, $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']);
 	}
 
@@ -563,6 +753,34 @@ class ImportTest extends TestCase {
 		$this->assertSame([$byHand['uuid']], array_map(static fn (array $row): string => $row['energy']->getUuid(), $this->timeline->page(self::OWNER, $vehicle->getUuid(), null, null)['rows']));
 		$this->assertCount(1, $this->odometer->list(self::OWNER, $vehicle->getUuid()));
 		$this->assertSame(50000, $this->vehicles->find(self::OWNER, $vehicle->getUuid())->getOdoValue());
+	}
+
+	/**
+	 * An undo whose answer was lost is sent again (docs/api.md#retried-deletes): it finds every
+	 * entry deleted, and answers as the undo did, writing nothing.
+	 */
+	public function testAnUndoSentAgainAnswersAsTheUndo(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$done = $this->imported($vehicle, 'lubelogger-fuel.csv');
+		$this->import->undo(self::OWNER, $vehicle->getUuid(), ['created' => $done['created']]);
+		$stamps = array_map(fn (array $one): int => $this->entryAnyState($vehicle, $one)->getUpdatedAt(), $done['created']);
+
+		$this->assertSame(['undone' => 2], $this->import->undo(self::OWNER, $vehicle->getUuid(), ['created' => $done['created']]));
+		$this->assertSame($stamps, array_map(fn (array $one): int => $this->entryAnyState($vehicle, $one)->getUpdatedAt(), $done['created']));
+		// Somebody else's undo is still not theirs.
+		$this->grant($vehicle, self::OTHER, 'manager');
+		$this->expectException(ImportChangedException::class);
+		$this->import->undo(self::OTHER, $vehicle->getUuid(), ['created' => $done['created']]);
+	}
+
+	/** One entry deleted by hand and the rest still there: not an undo that landed. */
+	public function testAnUndoAfterOneEntryWasDeletedAndTheUndoNotIsStillRefused(): void {
+		$vehicle = $this->vehicle(['energy_types' => ['diesel']]);
+		$done = $this->imported($vehicle, 'lubelogger-fuel.csv');
+		$first = $this->entry($vehicle, $done['created'][0]);
+		$this->fillUps->delete(self::OWNER, $vehicle->getUuid(), $first['uuid'], $first['updated_at']);
+
+		$this->assertUndoRefused($vehicle, $done['created']);
 	}
 
 	/**
@@ -782,6 +1000,13 @@ class ImportTest extends TestCase {
 		$row = $this->timeline->one(self::OWNER, $vehicle->getUuid(), $created['type'], $created['uuid']);
 
 		return json_decode((string)json_encode($row[$created['type']]), true);
+	}
+
+	/** @param array{type: string, uuid: string} $created a fill-up the import created */
+	private function entryAnyState(Vehicle $vehicle, array $created): Energy {
+		$this->assertSame('energy', $created['type']);
+
+		return \OCP\Server::get(EnergyMapper::class)->findAnyOnVehicle((int)$vehicle->getId(), $created['uuid']);
 	}
 
 	/** @param array<string, mixed> $fields */

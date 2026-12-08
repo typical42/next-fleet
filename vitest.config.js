@@ -18,6 +18,7 @@ export default defineConfig({
 		// are Playwright's and need a stack up. Specs about the app sit next to it in src/;
 		// tests/js/ holds the ones about the repo itself.
 		include: ['src/**/*.spec.js', 'tests/js/**/*.spec.js'],
+		setupFiles: ['tests/js/setup.js'],
 		// @nextcloud/vue ships its components with their stylesheets imported, and Node
 		// cannot load a `.css` file. Vite can, so the library is transformed rather than
 		// left to the runtime — the price of mounting a component that uses one.

@@ -268,7 +268,8 @@ class ClientTest extends TestCase {
 	/** The other download links: no CSRF token and no OCS header, only the app password. */
 	#[DataProvider('reports')]
 	public function testAReportAnswersAnAppPassword(string $report): void {
-		$vehicle = $this->vehicle('API 5');
+		// The mileage claim is a country's paper, and the account's locale names no country.
+		$vehicle = $this->vehicle('API 5', ['jurisdiction' => 'de']);
 		$this->trip($vehicle['uuid']);
 
 		$answer = self::$server->request('GET', "/index.php/apps/nextfleet/vehicles/{$vehicle['uuid']}/$report", self::$anna);
@@ -432,5 +433,24 @@ class ClientTest extends TestCase {
 		$third = $this->synced($this->sync(self::$anna, $second['cursor']), 'trips', $trip['uuid']);
 		$this->assertNull($third['deleted_at']);
 		$this->assertSame($restored->data()['updated_at'], $third['updated_at']);
+	}
+
+	/**
+	 * A delete sent again after its answer was lost: 200 with the row as the first left it, whose
+	 * token takes the undo (docs/api.md#retried-deletes).
+	 */
+	public function testADeleteSentTwiceAnswersTheDeletedRowAndItsUndo(): void {
+		$vehicle = $this->vehicle('API 14');
+		$trip = $this->trip($vehicle['uuid']);
+		$path = "/vehicles/{$vehicle['uuid']}/trips/{$trip['uuid']}";
+
+		$deleted = self::$server->ocs(self::$anna, 'DELETE', $path, ['updated_at' => $trip['updated_at']]);
+		$again = self::$server->ocs(self::$anna, 'DELETE', $path, ['updated_at' => $trip['updated_at']]);
+
+		$this->assertSame(200, $deleted->status, $deleted->body);
+		$this->assertSame(200, $again->status, $again->body);
+		$this->assertSame($deleted->data(), $again->data());
+		$restored = self::$server->ocs(self::$anna, 'POST', "$path/restore", ['updated_at' => $again->data()['updated_at']]);
+		$this->assertSame(200, $restored->status, $restored->body);
 	}
 }

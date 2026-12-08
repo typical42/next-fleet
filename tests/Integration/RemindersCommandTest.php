@@ -16,12 +16,12 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\UserZone;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
@@ -31,6 +31,7 @@ use OCP\IURLGenerator;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
 use OCP\Mail\IMailer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -87,7 +88,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** Most urgent first, a template's title in words, as the dashboard shows them. */
 	public function testItListsTheUsersDueRemindersMostUrgentFirst(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 1']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 1', 'jurisdiction' => 'de']);
 		$later = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Insurance', 'mode' => 'date', 'due_date' => '2099-01-31']);
 		$overdue = $this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2020-05-31']);
 
@@ -101,6 +102,7 @@ class RemindersCommandTest extends TestCase {
 				'title' => 'Technical inspection (HU/AU)',
 				'due_date' => '2020-05-31',
 				'due_odo' => null,
+				'odo_unit' => 'km',
 				'estimate' => null,
 				'state' => 'overdue',
 				'snoozed_until' => null,
@@ -112,11 +114,31 @@ class RemindersCommandTest extends TestCase {
 				'title' => 'Insurance',
 				'due_date' => '2099-01-31',
 				'due_odo' => null,
+				'odo_unit' => 'km',
 				'estimate' => null,
 				'state' => 'planned',
 				'snoozed_until' => null,
 			],
 		], json_decode($this->command->getDisplay(), true));
+	}
+
+	/** A due reading names the vehicle's unit beside it, so an admin reads 10000 mi as miles and 10000 h as hours. */
+	#[DataProvider('counters')]
+	public function testADueReadingNamesItsUnit(string $unit): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'odo_unit' => $unit]);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 10000]);
+
+		$this->assertSame(0, $this->command->execute(['uid' => self::OWNER, '--output' => 'json']), $this->command->getDisplay());
+
+		$this->assertSame([[10000, $unit]], array_map(
+			static fn (array $row): array => [$row['due_odo'], $row['odo_unit']],
+			json_decode($this->command->getDisplay(), true),
+		));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function counters(): array {
+		return ['kilometres' => ['km'], 'miles' => ['mi'], 'engine hours' => ['h']];
 	}
 
 	public function testPlainSaysWhenNothingIsDue(): void {
@@ -148,7 +170,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** The job's run: states persisted, the digest mailed, and a second run that day mails nobody again. */
 	public function testSendRunsTheJobAndMailsOnceADay(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'reminder_mail' => 'daily']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'reminder_mail' => 'daily', 'jurisdiction' => 'de']);
 		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
 
 		$this->assertSame(0, $this->commandAt('2031-05-03 07:00')->execute(['--send' => true]));
@@ -160,7 +182,7 @@ class RemindersCommandTest extends TestCase {
 
 	/** With a uid too, the list follows the run. */
 	public function testSendWithAUidListsAfterTheRun(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 3']);
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 3', 'jurisdiction' => 'de']);
 		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2020-05-31']);
 
 		$this->assertSame(0, $this->command->execute(['uid' => self::OWNER, '--send' => true, '--output' => 'json']));
@@ -197,13 +219,14 @@ class RemindersCommandTest extends TestCase {
 			\OCP\Server::get(VehicleAccess::class),
 			\OCP\Server::get(IMailer::class),
 			\OCP\Server::get(IUserManager::class),
-			\OCP\Server::get(IFactory::class),
+			\OCP\Server::get(\OCA\NextFleet\Service\Support\Catalogues::class),
 			\OCP\Server::get(IConfig::class),
 			\OCP\Server::get(UserZone::class),
 			\OCP\Server::get(IURLGenerator::class),
 			$clock,
 			\OCP\Server::get(IDBConnection::class),
 			\OCP\Server::get(LoggerInterface::class),
+			\OCP\Server::get(\OCA\NextFleet\Db\HeldPreferences::class),
 		);
 
 		return new CommandTester(new RemindersCommand(
@@ -213,7 +236,7 @@ class RemindersCommandTest extends TestCase {
 			\OCP\Server::get(IFactory::class),
 			\OCP\Server::get(IUserManager::class),
 			// BudgetWarningTest's; a real one here would check the whole instance's budgets.
-			$this->createMock(\OCA\NextFleet\Service\BudgetWarnings::class),
+			$this->createMock(\OCA\NextFleet\Service\Reminders\BudgetWarnings::class),
 		));
 	}
 

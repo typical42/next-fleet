@@ -8,8 +8,10 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Import;
 
+use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Units;
 use OCP\IL10N;
 
 /**
@@ -163,9 +165,10 @@ final class LubeLoggerImporter implements IImporter {
 		$read = $this->reader($recordType, $answers);
 		$zone = Field::zone('tz', $answers['tz'] ?? null);
 		$currency = Answers::currency($answers);
+		$units = Answers::vehicleUnits($answers);
 		$all = [];
 		foreach ($rows as $number => $row) {
-			$cells = new Cells($row, $columns, $marks, $order ?? 'dmy', $zone, $currency);
+			$cells = new Cells($row, $columns, $marks, $order ?? 'dmy', $zone, $currency, $units);
 			try {
 				$cells->fits($header);
 				$fields = array_filter($read($cells), static fn (mixed $field): bool => $field !== null);
@@ -229,6 +232,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'spent_at' => $at['at'],
 					'spent_at_off' => $at['off'],
+					'spent_at_tz' => $at['tz'],
 					'category' => 'tax',
 					'amount' => $cells->must('Cost', $cells->money('Cost')),
 					'notes' => $cells->notes('Notes', $cells->text('Description'), $cells->text('Notes'), $cells->text('Tags')),
@@ -243,6 +247,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'spent_at' => $at['at'],
 					'spent_at_off' => $at['off'],
+					'spent_at_tz' => $at['tz'],
 					'category' => 'other',
 					'amount' => $cells->must('Cost', $cells->money('Cost')),
 					'notes' => $cells->notes(
@@ -274,6 +279,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'done_at' => $at['at'],
 					'done_at_off' => $at['off'],
+					'done_at_tz' => $at['tz'],
 					'type' => $recordType,
 					'title' => $cells->must('Description', $cells->text('Description', self::TITLE_LENGTH)),
 					'odo' => $cells->count('Odometer', 'distance', $distance),
@@ -291,8 +297,13 @@ final class LubeLoggerImporter implements IImporter {
 	 */
 	private function fuel(array $answers, string $distance): \Closure {
 		[$energy] = Answers::energy($answers);
-		// A charging session is kWh, whatever the file's volume unit: LubeLogger keeps both in one column.
-		[$dimension, $unit] = $energy === 'electric' ? ['energy', 'kwh'] : ['volume', Answers::unit($answers, 'volume')];
+		// LubeLogger keeps every energy in one column and states no unit: a charging session is kWh,
+		// CNG is in the gas unit the user names, kilograms when a client names none.
+		[$dimension, $unit] = match ($energy) {
+			'electric' => ['energy', 'kwh'],
+			Energy::GAS => [Units::GAS, Answers::unit($answers, Units::GAS, 'kg')],
+			default => [Units::VOLUME, Answers::unit($answers, 'volume')],
+		};
 
 		return static function (Cells $cells) use ($energy, $distance, $dimension, $unit): array {
 			$at = $cells->must('Date', $cells->moment('Date'));
@@ -301,11 +312,13 @@ final class LubeLoggerImporter implements IImporter {
 			return [
 				'filled_at' => $at['at'],
 				'filled_at_off' => $at['off'],
+				'filled_at_tz' => $at['tz'],
 				'energy' => $energy,
 				'odo' => $cells->count('Odometer', 'distance', $distance),
 				'amount' => $cells->must('FuelConsumed', $cells->count('FuelConsumed', $dimension, $unit)),
 				'total' => $cells->money('Cost'),
-				// A fill-up is full unless the file says otherwise, as in the entry sheet (docs/ui.md).
+				// A fill-up is full unless the file says otherwise, as in the entry sheet
+				// (docs/ui.md#the-entry-sheet-in-detail).
 				'full_tank' => $cells->flag('IsFillToFull') ?? ($partial === null || !$partial),
 				'missed_previous' => $cells->flag('MissedFuelUp') ?? false,
 			];

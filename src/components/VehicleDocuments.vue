@@ -14,15 +14,16 @@ import { attachDocument, documentUrl, listDocuments, NotFoundError } from '../se
 import { useInboxStore } from '../store/inbox.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { DOCUMENT_KINDS, documentKindWord } from '../utils/format.js'
+import { DOCUMENT_KINDS, documentKindWord } from '../utils/words.js'
 import { ownerSearch, readOwners } from '../utils/owners.js'
-import { savePaper } from '../utils/papers.js'
+import { savePaper, unattached } from '../utils/papers.js'
 import { pickNode } from '../utils/picker.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason, failureWords } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 })
 
@@ -35,7 +36,7 @@ const inbox = useInboxStore()
 /**
  * The list as the server last answered, or null until it is read.
  *
- * @type {import('vue').Ref<import('../services/api.js').Document[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Document[]|null>}
  */
 const documents = ref(null)
 const failure = ref('')
@@ -51,7 +52,7 @@ const groups = computed(() => DOCUMENT_KINDS
 	.map((kind) => ({ kind, papers: (documents.value ?? []).filter((one) => one.kind === kind) }))
 	.filter((group) => group.papers.length > 0))
 
-/** @param {import('../services/api.js').Document[]} list - as the server answered */
+/** @param {import('../services/api.types.js').Document[]} list - as the server answered */
 function show(list) {
 	documents.value = list
 	emit('listed', list)
@@ -72,7 +73,7 @@ async function load() {
 		}
 	} catch (error) {
 		if (question === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 			// The paperclips on the timeline would otherwise be the last vehicle's.
 			emit('listed', [])
 		}
@@ -93,7 +94,7 @@ watch(() => store.refiled, (refiled) => {
 })
 
 /**
- * @param {import('../services/api.js').Document} paper - a linked one
+ * @param {import('../services/api.types.js').Document} paper - a linked one
  * @return {string} what it belongs to, in words
  */
 function belongsWord(paper) {
@@ -109,7 +110,7 @@ function belongsWord(paper) {
 }
 
 /**
- * @param {import('../services/api.js').Document} paper - the one to save
+ * @param {import('../services/api.types.js').Document} paper - the one to save
  * @return {Promise<void>} when it is saved, or why not is on screen
  */
 async function save(paper) {
@@ -123,7 +124,7 @@ async function save(paper) {
 }
 
 /**
- * @param {import('../services/api.js').Document} paper - the one to take off
+ * @param {import('../services/api.types.js').Document} paper - the one to take off
  * @return {Promise<void>} when it is off, or the refusal is on screen
  */
 async function detach(paper) {
@@ -132,7 +133,7 @@ async function detach(paper) {
 	try {
 		show(await store.detach(props.vehicle.uuid, paper))
 	} catch (error) {
-		failure.value = t('nextfleet', 'The document was not removed: {reason}', { reason: error.message })
+		failure.value = t('nextfleet', 'The document was not removed: {reason}', { reason: failureReason(error) })
 	} finally {
 		writing.value = false
 	}
@@ -182,7 +183,7 @@ async function add() {
 	try {
 		node = await pickNode(t('nextfleet', 'Choose a document'))
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -217,11 +218,7 @@ async function attach() {
 		// The file may have waited in the inbox folder. Not awaited: the list is the answer.
 		inbox.refresh()
 	} catch (error) {
-		// A file shared with the person is refused like a missing one (docs/architecture.md#documents),
-		// and the server's words for that name only the vehicle.
-		attachFailure.value = error instanceof NotFoundError
-			? t('nextfleet', 'Only a file of your own can be attached, not one shared with you.')
-			: error.message
+		attachFailure.value = error instanceof NotFoundError ? unattached(belongs.value !== null) : failureWords(error)
 	} finally {
 		writing.value = false
 	}

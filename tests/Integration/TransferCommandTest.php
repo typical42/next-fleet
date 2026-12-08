@@ -18,15 +18,15 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\PreferencesService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleAccess;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\PreferencesService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\IDBConnection;
 use OCP\IUserManager;
 use PHPUnit\Framework\TestCase;
@@ -244,7 +244,7 @@ class TransferCommandTest extends TestCase {
 		$mueller = $this->trip(self::OWNER, $vehicle, 1750000000, 'Müller');
 		$weber = $this->trip(self::OWNER, $vehicle, 1750100000, 'Weber');
 		$voided = $this->trip(self::OWNER, $vehicle, 1750200000, 'Müller');
-		\OCP\Server::get(TripService::class)->delete(self::OWNER, $vehicle->getUuid(), $voided->getUuid(), $voided->getUpdatedAt());
+		$void = \OCP\Server::get(TripService::class)->delete(self::OWNER, $vehicle->getUuid(), $voided->getUuid(), $voided->getUpdatedAt());
 		$this->trip(self::OWNER, $this->vehicle(self::OWNER), 1750000000, 'Schulz');
 		$this->describe(self::OWNER, 'Müller', "Hafenstraße 1\n20457 Hamburg", 'Zentrale');
 		$this->describe(self::OWNER, 'Weber', 'Alte Adresse', 'Alt');
@@ -270,6 +270,9 @@ class TransferCommandTest extends TestCase {
 		$this->assertSame(Audit::TRANSFERRED_BY, $last->getCreatedBy());
 		$this->assertSame(['partner_uuid' => [$oldMueller, $list['Müller']['uuid']]], $last->getDiffJson()['fields']);
 		$this->assertFalse($last->getDiffJson()['late']);
+		// The void's undo still holds the voided trip's token.
+		$back = \OCP\Server::get(TripService::class)->restore(self::NEW_OWNER, $vehicle->getUuid(), $voided->getUuid(), $void->getUpdatedAt());
+		$this->assertNull($back->getDeletedAt());
 	}
 
 	/** A partner the former owner deleted stays deleted: the trip names no record, and none is made. */

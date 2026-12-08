@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Controller;
 
-use OCA\NextFleet\Service\PreferencesService;
+use OCA\NextFleet\Service\Account\PreferencesService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;

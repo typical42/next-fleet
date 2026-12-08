@@ -7,7 +7,10 @@ import { t } from './l10n.js'
 
 /** @typedef {[number, number, number]} Day year, month from 0, day - as `new Date()` takes them */
 
-/** The periods the vehicle header offers, the default first (docs/ui.md). */
+/**
+ * The periods the vehicle header offers, the default first
+ * (docs/ui.md#one-timeline-not-a-tab-per-table).
+ */
 export const PERIODS = ['last-12', 'this-year', 'last-year', 'month']
 
 /**
@@ -35,11 +38,14 @@ export function periodWord(period) {
  */
 export function periodOf(period, now, month = null) {
 	const year = now.getFullYear()
+	// Counted as a date, not as day 30 of February, which a step back would carry into March.
+	const next = new Date(year, now.getMonth(), now.getDate() + 1)
 	/** @type {Day} */
-	const tomorrow = [year, now.getMonth(), now.getDate() + 1]
+	const tomorrow = [next.getFullYear(), next.getMonth(), next.getDate()]
 	/** @type {Record<string, [Day, Day, number]>} start, end and step in months */
 	const yearly = {
-		'last-12': [[year - 1, now.getMonth(), now.getDate() + 1], tomorrow, 12],
+		// Twelve months back from tomorrow, by the same step `before` takes, so the two meet.
+		'last-12': [[tomorrow[0] - 1, tomorrow[1], tomorrow[2]], tomorrow, 12],
 		'this-year': [[year, 0, 1], tomorrow, 12],
 		'last-year': [[year - 1, 0, 1], [year, 0, 1], 12],
 	}

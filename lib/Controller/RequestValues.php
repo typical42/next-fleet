@@ -28,6 +28,20 @@ trait RequestValues {
 	}
 
 	/**
+	 * token() where a write may go without one: absent, the state alone decides (a handover,
+	 * BookingService::inState()). A form sends a field it leaves empty as '', which is none.
+	 *
+	 * @throws \InvalidArgumentException
+	 */
+	private function optionalToken(): ?int {
+		if (in_array($this->request->getParams()['updated_at'] ?? null, [null, ''], true)) {
+			return null;
+		}
+
+		return $this->token();
+	}
+
+	/**
 	 * The Gap a reconcile closes, as the driver confirmed it: its kilometres and its two moments.
 	 *
 	 * @return array{int, int, int} distance, from_at, to_at
@@ -41,6 +55,22 @@ trait RequestValues {
 
 		/** @var array{int, int, int} $gap */
 		return $gap;
+	}
+
+	/**
+	 * The unit change an undo takes back, as the change answered it, or null for the newest
+	 * (Service\Units\UnitChange::undo()).
+	 *
+	 * @throws \InvalidArgumentException
+	 */
+	private function unitChange(): ?int {
+		$sent = $this->request->getParams()['change'] ?? null;
+		if ($sent === null) {
+			return null;
+		}
+
+		// filter_var() reads `true` as 1, which would name a row.
+		return (is_bool($sent) ? null : $this->whole('change')) ?? throw new \InvalidArgumentException('change is the id the unit change answered');
 	}
 
 	/** One whole number from the request, or null when it is absent or is not one. */

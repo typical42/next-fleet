@@ -14,8 +14,8 @@ use OCP\IDBConnection;
 use OCP\Security\ISecureRandom;
 
 /**
- * Rows go for good rather than softly, for the reason ReminderRecipientMapper::deleteByUser()
- * gives.
+ * Rows go for good rather than softly: nothing undoes a removal. No unique index keeps out a
+ * double; RecipientService::addBooking() does, under the vehicle's hold.
  *
  * @template-extends BaseMapper<BookingRecipient>
  */
@@ -33,7 +33,6 @@ class BookingRecipientMapper extends BaseMapper {
 	 * Every vehicle whose list names the account.
 	 *
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findVehicleIds(string $userId): array {
 		$qb = $this->db->getQueryBuilder();
@@ -52,7 +51,6 @@ class BookingRecipientMapper extends BaseMapper {
 	 * Takes one user or group off one vehicle's list.
 	 *
 	 * @param Access::USER|Access::GROUP $type
-	 * @throws \OCP\DB\Exception
 	 */
 	public function deleteOne(int $vehicleId, string $type, string $name): void {
 		$qb = $this->db->getQueryBuilder();
@@ -68,7 +66,6 @@ class BookingRecipientMapper extends BaseMapper {
 	 *
 	 * @param Access::USER|Access::GROUP $type
 	 * @param int|null $until only the places given by then, as GrantService::forgetGroup() takes
-	 * @throws \OCP\DB\Exception
 	 */
 	public function deleteEverywhere(string $type, string $name, ?int $until = null): void {
 		$qb = $this->db->getQueryBuilder();

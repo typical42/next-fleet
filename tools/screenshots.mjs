@@ -124,13 +124,21 @@ await shoot(page, 'booking-rules', editing)
 await page.keyboard.press('Escape')
 await editing.waitFor({ state: 'hidden' })
 
-// Statistics over every vehicle for this year, which the seed fills to the current month. The
-// table answers after the chart's frame is up, so wait on a cell. Beside the navigation the
-// twelve months scroll inside their region and the picture ends mid-table, so the navigation
-// closes for it. The store's height ends the frame under the costs table: a taller one would cut
-// the next chart in half.
+// Statistics for the Passat over this year, which the seed fills to the current month. Over every
+// vehicle the sections come by currency, and the seed's vehicle in Canadian dollars sorts before
+// the euros, so the frame would open on two bars; one vehicle opens on a full chart, under the
+// pickers. The table answers after the chart's frame is up, so wait on a cell. Beside the
+// navigation the twelve months scroll inside their region and the picture ends mid-table, so the
+// navigation closes for it.
 const costsLabel = 'Costs in EUR, by month'
 await page.locator('.app-navigation').getByRole('link', { name: 'Statistics' }).click()
+const statistics = page.locator('#nextfleet').getByRole('main')
+await statistics.getByRole('combobox', { name: 'Vehicle' }).click()
+await page.getByRole('option').filter({ hasText: 'NF-DE 100' }).click()
+await statistics.getByRole('combobox', { name: 'Range' }).click()
+await page.getByRole('option').filter({ hasText: 'Calendar year' }).click()
+// The fleet's answer has an EUR table too; only the Passat's year has a budget.
+await statistics.locator('.statistics__budget').getByRole('meter').waitFor()
 await page.getByRole('region', { name: costsLabel }).getByRole('cell').first().waitFor()
 await page.getByRole('button', { name: 'Close navigation' }).click()
 await page.waitForFunction((name) => {
@@ -141,13 +149,9 @@ await page.waitForFunction((name) => {
 await shoot(page, 'statistics')
 await page.getByRole('button', { name: 'Open navigation' }).click()
 
-// The Passat alone over this year, for docs/user/: its budget under the costs chart, and its
-// entries by cost centre, which the pool seed points at Vertrieb.
-const statistics = page.locator('#nextfleet').getByRole('main')
-await statistics.getByRole('combobox', { name: 'Vehicle' }).click()
-await page.getByRole('option').filter({ hasText: 'NF-DE 100' }).click()
-await statistics.getByRole('combobox', { name: 'Range' }).click()
-await page.getByRole('option').filter({ hasText: 'Calendar year' }).click()
+// The same, for docs/user/: the budget under the costs chart, and the entries by cost centre,
+// which the pool seed points at Vertrieb. Each frame is measured once the navigation has slid in.
+await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== 'running'))
 const budget = statistics.locator('.statistics__budget')
 await budget.getByRole('meter').waitFor()
 await budget.evaluate((one) => one.scrollIntoView({ block: 'center' }))
@@ -175,8 +179,28 @@ await page.getByRole('option').filter({ hasText: 'All time' }).click()
 await partners.getByRole('table').getByText('Pforzheim').first().waitFor()
 await shoot(page, 'partner')
 
-// The cost-centre list in the personal settings, for docs/user/.
+// The country and the units new vehicles take, for docs/user/: from the section's heading to the
+// last unit, since what follows has no picture.
 await page.goto(settingsPage)
+const settings = page.locator('#nextfleet-settings')
+const lastUnit = settings.getByRole('combobox', { name: 'Consumption unit' })
+await lastUnit.waitFor()
+const heading = settings.getByRole('heading', { name: 'NextFleet' })
+// The clip is in viewport coordinates, and other apps' sections may come first.
+await heading.evaluate((one) => one.scrollIntoView({ block: 'center' }))
+const from = await heading.boundingBox()
+const to = await lastUnit.boundingBox()
+const across = await settings.boundingBox()
+if (!from || !to || !across) {
+	throw new Error('The NextFleet settings section is not on screen.')
+}
+await page.screenshot({
+	path: `${out}/settings-units.png`,
+	clip: { x: across.x, y: from.y - 8, width: across.width, height: to.y + to.height + 16 - from.y },
+})
+console.log(`${out}/settings-units.png`)
+
+// The cost-centre list in the personal settings, for docs/user/.
 // The section, not CostCentreList inside it, which has the same class.
 const centreList = page.locator('#nextfleet-settings .centres').first()
 await centreList.getByText('4712 Service').waitFor()

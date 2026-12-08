@@ -31,7 +31,6 @@ class ReminderRecipientMapper extends BaseMapper {
 	 * `deleted_at` is not asked: a vehicle in the trash keeps its list for an undo.
 	 *
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findVehicleIds(?string $userId = null): array {
 		$qb = $this->db->getQueryBuilder();
@@ -52,8 +51,6 @@ class ReminderRecipientMapper extends BaseMapper {
 	/**
 	 * Takes one user off a vehicle's list for good. Not a soft delete: nothing undoes it, and the
 	 * unique index on (vehicle_id, user_id) would refuse adding them again beside a hidden row.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function deleteByUser(int $vehicleId, string $userId): void {
 		$qb = $this->db->getQueryBuilder();
@@ -64,10 +61,8 @@ class ReminderRecipientMapper extends BaseMapper {
 	}
 
 	/**
-	 * Takes one account off every vehicle's list, as deleteByUser() does for one. A deleted
-	 * account receives nothing, so an erasure removes these rather than renaming them.
-	 *
-	 * @throws \OCP\DB\Exception
+	 * Takes one account off every vehicle's list, for good. A deleted account receives nothing,
+	 * so an erasure removes these rather than renaming them.
 	 */
 	public function deleteAccount(string $userId): void {
 		$qb = $this->db->getQueryBuilder();

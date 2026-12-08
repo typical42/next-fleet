@@ -5,7 +5,9 @@
 
 import { t } from './l10n.js'
 
-/** The ranges the Statistics screen offers, the default first (docs/ui.md). */
+/**
+ * The ranges the Statistics screen offers, the default first (docs/ui.md#the-statistics-screen).
+ */
 export const RANGES = ['year', 'last-12', 'all', 'between']
 
 /**
@@ -57,7 +59,7 @@ export function daysOf(range, now, { year = now.getFullYear(), from = null, to =
  * A rate's totals are those costs again; only its distance adds a figure. A budget is a figure
  * even before anything is spent against it.
  *
- * @param {import('../services/api.js').Statistics} answer - as the route answers it
+ * @param {import('../services/api.types.js').Statistics} answer - as the route answers it
  * @return {boolean} whether the answer has nothing to show
  */
 export function blank(answer) {

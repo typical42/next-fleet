@@ -9,8 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Repair;
 
 use OCA\NextFleet\AppInfo\Application;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\LookalikeNotices;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Reminders\LookalikeNotices;
 use OCP\Migration\IOutput;
 use OCP\Migration\IRepairStep;
 use Psr\Log\LoggerInterface;

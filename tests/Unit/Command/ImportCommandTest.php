@@ -11,8 +11,8 @@ namespace OCA\NextFleet\Tests\Unit\Command;
 use OCA\NextFleet\Command\ImportCommand;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\UserZone;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -109,6 +109,28 @@ class ImportCommandTest extends TestCase {
 		$this->assertStringContainsString('missing: 1', $display);
 		$this->assertStringContainsString('date: 1', $display);
 		$this->assertStringNotContainsString('Imported', $display);
+	}
+
+	/** A vehicle that counts hours takes a file in hours, so `--units` names them too. */
+	public function testUnitsTakeHoursForAVehicleThatCountsThem(): void {
+		$this->import->expects($this->once())->method('preview')
+			->with(self::USER, self::VEHICLE, $this->callback(static fn (array $fields): bool => $fields['units'] === ['distance' => 'h', 'volume' => 'l']))
+			->willReturn(self::PREVIEW);
+
+		$tester = $this->command(['--units' => 'h,l', '--dry-run' => true]);
+
+		$this->assertSame(0, $tester->getStatusCode());
+	}
+
+	/** A LubeLogger file states no unit for CNG either. */
+	public function testUnitsTakeTheGasUnitOfTheFile(): void {
+		$this->import->expects($this->once())->method('preview')
+			->with(self::USER, self::VEHICLE, $this->callback(static fn (array $fields): bool => $fields['units'] === ['distance' => 'mi', 'gas' => 'gge']))
+			->willReturn(self::PREVIEW);
+
+		$tester = $this->command(['--units' => 'mi,gge', '--dry-run' => true]);
+
+		$this->assertSame(0, $tester->getStatusCode());
 	}
 
 	/** A category the format gives a meaning is not asked, so the dry run says what it becomes. */

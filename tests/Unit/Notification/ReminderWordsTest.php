@@ -12,8 +12,8 @@ use OCA\NextFleet\Jurisdiction\De\InspectionScheme;
 use OCA\NextFleet\Jurisdiction\Generic\ServiceTemplates;
 use OCA\NextFleet\Jurisdiction\ReminderTemplate;
 use OCA\NextFleet\Notification\ReminderWords;
-use OCA\NextFleet\Service\ReminderEngine;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
 use OCP\IL10N;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -53,11 +53,12 @@ class ReminderWordsTest extends TestCase {
 	public static function units(): array {
 		return [
 			'kilometres' => ['km', 'Oil change is due at 15000 km'],
+			'miles' => ['mi', 'Oil change is due at 15000 mi'],
 			'engine hours' => ['h', 'Oil change is due at 15000 h'],
 		];
 	}
 
-	/** A tractor's lead names its hours, as its screens do. */
+	/** The lead names the vehicle's counter unit, as its screens do. */
 	#[DataProvider('units')]
 	public function testTheLeadByCounterNamesTheVehiclesUnit(string $unit, string $expected): void {
 		$l = $this->createMock(IL10N::class);

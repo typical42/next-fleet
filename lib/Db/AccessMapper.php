@@ -23,10 +23,9 @@ class AccessMapper extends BaseMapper {
 	}
 
 	/**
-	 * A grant to the account as well, for the reason VehicleMapper gives. Only a user grant: a
+	 * A grant to the account as well: Nextcloud lets a deleted uid be taken again, and a grant
+	 * left under it would hand the vehicle to the next account of that name. Only a user grant: a
 	 * group may carry the same name and is not the one being erased.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function pseudonymise(string $uid, string $pseudonym): int {
 		$changed = parent::pseudonymise($uid, $pseudonym);
@@ -40,7 +39,7 @@ class AccessMapper extends BaseMapper {
 		return $changed + $qb->executeStatement();
 	}
 
-	/** A grant to the account as well, for the reason pseudonymise() gives. */
+	/** A user grant to the account as well: it names the account as much as `created_by` does. */
 	protected function naming(IQueryBuilder $qb, string $uid): array {
 		return [...parent::naming($qb, $uid), $qb->expr()->andX(
 			$qb->expr()->eq('grantee', $qb->createNamedParameter($uid)),
@@ -49,10 +48,9 @@ class AccessMapper extends BaseMapper {
 	}
 
 	/**
-	 * A user grantee as well, for the reason pseudonymise() gives.
+	 * A user grantee as well: it names the account as much as `created_by` does.
 	 *
 	 * @return list<string>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function accountsStartingWith(string $prefix): array {
 		$qb = $this->db->getQueryBuilder();
@@ -67,8 +65,6 @@ class AccessMapper extends BaseMapper {
 	/**
 	 * Removes one grant for good, where softDelete() would keep it. Only for a grant that never
 	 * took effect - its grantee was gone the moment it committed - so there is no history to keep.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function discard(Access $grant): void {
 		$qb = $this->db->getQueryBuilder();
@@ -78,10 +74,30 @@ class AccessMapper extends BaseMapper {
 	}
 
 	/**
+	 * Every vehicle a live grant in the account's own name reaches, for an erasure to hold
+	 * (ErasureService::erase()).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsOf(string $userId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('grantee', $qb->createNamedParameter($userId)))
+			->andWhere($qb->expr()->eq('grantee_type', $qb->createNamedParameter(Access::USER)))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
+	}
+
+	/**
 	 * findByVehicle() with the revoked grants among them: who had access when.
 	 *
 	 * @return list<Access>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findAnyByVehicle(int $vehicleId): array {
 		return $this->findEntities($this->onVehicle($vehicleId));
@@ -103,7 +119,6 @@ class AccessMapper extends BaseMapper {
 	 * moment: the grants that were live then.
 	 *
 	 * @return list<Access>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByGroup(string $groupId, ?int $liveAt = null): array {
 		$qb = $this->db->getQueryBuilder();
@@ -124,8 +139,6 @@ class AccessMapper extends BaseMapper {
 	/**
 	 * Whether anybody was ever given access to one vehicle, revoked grants included: the trips
 	 * they entered stay on it after the revoke.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function everGranted(int $vehicleId): bool {
 		$qb = $this->db->getQueryBuilder();
@@ -145,7 +158,6 @@ class AccessMapper extends BaseMapper {
 	 *
 	 * @param list<int> $vehicleIds
 	 * @return list<int>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function everGrantedAmong(array $vehicleIds): array {
 		if ($vehicleIds === []) {
@@ -172,7 +184,6 @@ class AccessMapper extends BaseMapper {
 	 *
 	 * @param list<string> $groupIds
 	 * @return list<Access>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findGrants(int $vehicleId, string $userId, array $groupIds): array {
 		$qb = $this->db->getQueryBuilder();
@@ -195,7 +206,6 @@ class AccessMapper extends BaseMapper {
 	 * @param list<string> $roles
 	 * @return array<int, list<array{string, bool}>> by vehicle id, each grant's role and whether it
 	 *                                               allows Take it now (Access::takesNow())
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findReachable(string $userId, array $groupIds, array $roles): array {
 		// No role covers the operation, so no grant can - and an empty IN () would not parse.

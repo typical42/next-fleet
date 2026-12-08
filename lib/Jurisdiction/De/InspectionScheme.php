@@ -18,11 +18,14 @@ use OCA\NextFleet\Jurisdiction\ReminderTemplate;
  * change - not legal advice.
  */
 class InspectionScheme implements IInspectionScheme {
+	/** The template key. The sticker names a month, so it is listed in `Jurisdictions::MONTH_END`. */
+	public const KEY = 'hu_au';
+
 	/** The types inspected yearly; every other one every two years. */
 	private const YEARLY = ['truck', 'tractor'];
 
 	public function template(string $vehicleType): ReminderTemplate {
-		return new ReminderTemplate('hu_au', Reminder::DATE, $this->cadence($vehicleType), null, null);
+		return new ReminderTemplate(self::KEY, Reminder::DATE, $this->cadence($vehicleType), null, null);
 	}
 
 	/** A new car waits 36 months for its first HU; every other type its usual cadence. */

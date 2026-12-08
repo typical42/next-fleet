@@ -18,7 +18,7 @@ A reminder engine you cannot move through time is one you cannot test.
 | E2E | Playwright against the dev stack | One slice per milestone, each role's screens, and every screen through axe |
 | Mail | Mailpit | The digest renders and sends |
 | Upgrade | `tools/upgrade-check.sh` | The data survives an upgrade ([release](#release)) |
-| Country kit | `tests/Country/`, for every country, the UK fixture and `generic` | Each seam copes with "I don't know" ([ADR 0002](adr/0002-uk-is-a-test-jurisdiction.md)) |
+| Country kit | `tests/Country/`, for every country, the test profile and `generic` | Each seam copes with "I don't know" ([contributing](contributing.md#the-second-country-is-a-test)) |
 | Security | The IDOR sweep, CSV escaping, `npm audit`, `composer audit` | The bugs that become a CVE ([security](security.md)) |
 
 ### The suites that need a server
@@ -43,7 +43,7 @@ docker compose -f .docker/compose.yml exec -u www-data -w /var/www/html/custom_a
   Delete the folder.
 - `UserMigrationTest` needs the *user_migration* app and skips without it.
 - The integration schema test and the reminder E2E change `admin`'s rows.
-  Run `occ nextfleet:seed admin` again after them.
+  Run `occ nextfleet:seed admin --grant-to anna --grant-to ben` again after them.
 
 ### Tooling notes
 
@@ -73,6 +73,7 @@ docker compose -f .docker/compose.yml exec -u www-data -w /var/www/html/custom_a
 - **A rule written in PHP and JS reads its cases from one JSON table** in `tests/Fixture/`, so the twins cannot drift apart.
 - Vitest transforms `@nextcloud/vue`, because Node refuses its `.css` imports.
   Mount its components with `shallowMount`.
+  The entry sheet's fields by kind are child components. `tests/js/setup.js` unstubs them, so a shallow mount of the sheet still renders each field, and its spec reaches them as one sheet.
 - `actionlint` and `reuse` run through Docker: `docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:latest` and `docker run --rm -v "$PWD":/data fsfe/reuse:latest lint`.
 - `npm run docs:diagrams` renders every Mermaid block under `docs/`.
   It needs Docker and runs only locally.
@@ -149,10 +150,13 @@ mail      axllent/mailpit     SMTP on :1025, web UI on :8025
 
 **Seed data:** `occ nextfleet:seed <user>` writes a demo fleet over the two years before the run.
 It holds the awkward cases on purpose: a counter that went backwards, a plug-in hybrid, a vehicle in hours, a truck with engine hours, an unfinished vehicle, costs in every month, reminders and two papers.
+Five more measure in their own units: a US, a UK, a Canadian and a Japanese one, and a car imported from the US under the German papers that reads miles.
 It writes through the services, so a fleet it cannot write is a fleet the app cannot hold.
 `--grant-to <uid>` makes the Passat shared, with a trip and a booking by that account, and gives it the Volvo, whose costs drivers do not see and whose bookings need approval, with a booking by that account waiting for it.
+The first such account also drives the five in their own units, each with a handover the owner took: bookings show only on a vehicle somebody else may drive.
 The Volvo then is a pool car with every booking rule set ([`nextfleet:seed`](admin/occ.md#nextfleetseed)).
-`tests/e2e/demo-fleet.spec.js` needs the seed without `--grant-to`, so reseed before E2E.
+E2E reads the seed with `--grant-to anna --grant-to ben`, so reseed that way before it ([tests/e2e](../tests/e2e/README.md)).
+Make the two accounts once per server, as the header of [`tools/screenshots.mjs`](../tools/screenshots.mjs) shows.
 
 **E2E:** `npm run test:e2e` runs one Playwright project per major, so a failure names the version.
 `npm run test:e2e:docker` runs the same specs in Playwright's own image, when you cannot install Chromium's packages.
@@ -167,6 +171,19 @@ Its image tag must match `@playwright/test`; `playwright-pin.spec.js` checks it.
 - Each spec owns a plate prefix (`E2E-`, `M2-E2E-` …) and deletes its own vehicles first.
   Keep the prefixes disjoint: the files run at once.
 - What every spec shares lives in `tests/e2e/app.js`.
+
+### The units of a region
+
+`lib/Service/Units/RegionUnits.php` is written by a script; do not edit it.
+It holds the counter, volume and consumption unit CLDR prefers in each region ([architecture](architecture.md#values)).
+To take a new CLDR release, give the script that release's `common/supplemental/units.xml` and its number:
+
+```bash
+node tools/cldr-units.mjs <cldr>/common/supplemental/units.xml 46
+```
+
+A changed default changes new vehicles only; review the diff as such.
+CI never fetches CLDR.
 
 ## Release
 

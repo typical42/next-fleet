@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\TimelineService;
+use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\DataResponse;
@@ -38,6 +38,11 @@ class TimelineController extends OCSController {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** TimelineService does not say whether the vehicle or its entry is gone. */
+	private function missing(): string {
+		return 'No such vehicle or entry';
 	}
 
 	/**

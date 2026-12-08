@@ -6,7 +6,8 @@
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
 import { stacksOf } from './costs.js'
-import { CATEGORIES, categoryWord, formatCount } from './format.js'
+import { formatCount } from './numbers.js'
+import { CATEGORIES, categoryWord } from './words.js'
 import { t } from './l10n.js'
 import { distanceOf } from './trends.js'
 
@@ -21,7 +22,7 @@ export const TRIP_BANDS = /** @type {Category[]} */ (CATEGORIES)
 /**
  * One stacked bar per bucket, scaled to the longest bucket.
  *
- * @param {import('../services/api.js').DistanceSeries} series - one unit's, as the route answers it
+ * @param {import('../services/api.types.js').DistanceSeries} series - one unit's, as the route answers it
  * @return {import('./costs.js').Bar<Category>[]} one per bucket, in order
  */
 export function tripBarsOf(series) {
@@ -33,7 +34,7 @@ export function tripBarsOf(series) {
 /**
  * Each bar's title: its bucket and how far it went.
  *
- * @param {import('../services/api.js').DistanceSeries} series - one unit's, as the route answers it
+ * @param {import('../services/api.types.js').DistanceSeries} series - one unit's, as the route answers it
  * @param {string[]} labels - one per bucket (labelsOf())
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {string[]} one per bucket
@@ -47,7 +48,7 @@ export function tripTitlesOf(series, labels, locale = getCanonicalLocale()) {
  * of it; the categories down, then their total. A bucket without trips has no distance, which is
  * not a zero.
  *
- * @param {import('../services/api.js').DistanceSeries} series - one unit's, as the route answers it
+ * @param {import('../services/api.types.js').DistanceSeries} series - one unit's, as the route answers it
  * @param {string[]} labels - one per bucket (labelsOf())
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {import('./trends.js').Table} the table
@@ -58,7 +59,7 @@ export function tripTableOf(series, labels, locale = getCanonicalLocale()) {
 	const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 })
 
 	/**
-	 * @param {(sum: import('../services/api.js').TripDistance) => number} read - the row's distance
+	 * @param {(sum: import('../services/api.types.js').TripDistance) => number} read - the row's distance
 	 * @param {string} none - what a period without trips says instead
 	 * @param {boolean} share - whether the row has a share of the whole
 	 * @return {string[]} the cells
@@ -86,7 +87,7 @@ export function tripTableOf(series, labels, locale = getCanonicalLocale()) {
 /**
  * Each driver's range: how many trips, how far, and what share of it was business.
  *
- * @param {import('../services/api.js').DriverSeries} series - one unit's, as the route answers it
+ * @param {import('../services/api.types.js').DriverSeries} series - one unit's, as the route answers it
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {import('./trends.js').Table} the table
  */
@@ -108,7 +109,7 @@ export function driversTableOf(series, locale = getCanonicalLocale()) {
 }
 
 /**
- * @param {import('../services/api.js').TripDistance} sum - a period's
+ * @param {import('../services/api.types.js').TripDistance} sum - a period's
  * @return {number} every category's distance
  */
 function totalOf(sum) {

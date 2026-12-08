@@ -10,7 +10,7 @@ namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\Controller\ImportAnswers;
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\ImportService;
+use OCA\NextFleet\Service\Entries\ImportService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -55,7 +55,7 @@ class ImportController extends OCSController {
 	 * @param int|null $file_id required: the file's id in Files
 	 * @param string|null $importer required: lubelogger or spritmonitor
 	 * @param string|null $record_type required: what the file holds; for lubelogger fuel, service, repair, upgrade, tax, supplies or odometer, for spritmonitor fuel or costs
-	 * @param array<string, string>|null $units required: `distance` km or mi, and for fuel `volume` l, us_gal or uk_gal
+	 * @param array<string, string>|null $units required: the file's, each value converted from them to the vehicle's: `distance` km, mi or h, and for fuel `volume` l, us_gal or uk_gal, and for a lubelogger fuel file of CNG `gas` kg, m3 or gge, kg when left out
 	 * @param string|null $tz required: the IANA zone a date without a time is noon in
 	 * @param string|null $date_order dmy or mdy, when the file's slash dates fit both
 	 * @param string|null $energy one of the vehicle's energy types, for fill-ups whose row names none, when it takes several

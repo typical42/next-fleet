@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Controller;
 
-use OCA\NextFleet\Service\StatisticsService;
+use OCA\NextFleet\Service\Figures\StatisticsService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\DataResponse;
@@ -31,7 +31,7 @@ class StatisticsController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
-	/** The vehicle, the range, the zone and the net preference are the query string's. */
+	/** The vehicle, the range, the zone, the net preference and the units are the query string's. */
 	#[NoAdminRequired]
 	public function index(): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse(

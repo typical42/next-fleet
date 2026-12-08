@@ -18,18 +18,20 @@ use OCA\NextFleet\Notification\VehicleWords;
  * trip, the sum beneath, and the statute the rate comes from. The trips are the reader's own, and
  * the page says so, since on a shared car the Fahrtenbuch holds more.
  *
- * Written in German whatever the reader's language, for the reason `FahrtenbuchRenderer` gives.
+ * Written in German whatever the reader's language: it is a document for a German tax office
+ * (section 87 AO).
  */
 class MileageClaimRenderer implements IClaimRenderer {
 	private const UNSTATED = 'nicht angegeben';
 	private const INCOMPLETE = 'incomplete';
 	private const DERIVED = 'derived';
 
-	/** Upright, since eight columns fit; inline, because the page loads nothing. */
+	/** Upright, since nine columns fit; inline, because the page loads nothing. */
 	private const STYLE = <<<'CSS'
 		@page { size: A4; margin: 12mm; }
 		body { font: 9pt/1.35 system-ui, sans-serif; color: #000; background: #fff; margin: 0 auto; max-width: 210mm; padding: 8mm; }
 		h1 { font-size: 16pt; margin: 0 0 2mm; }
+		h2 { font-size: 11pt; margin: 5mm 0 1mm; }
 		dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 4mm; margin: 0; }
 		dd { margin: 0; }
 		table { width: 100%; border-collapse: collapse; margin-top: 4mm; }
@@ -54,6 +56,7 @@ class MileageClaimRenderer implements IClaimRenderer {
 			. '<header><h1>Fahrtkosten für geschäftliche Fahrten ' . $claim->year . '</h1><dl>'
 			. PrintedPage::vehicle($vehicle, FahrtenbuchRenderer::VEHICLE, FahrtenbuchRenderer::UNNAMED)
 			. '</dl><p>Nur Fahrten, die Sie eingetragen haben.</p></header>'
+			. FahrtenbuchRenderer::unitChanges($claim->unitChanges, $claim->zone)
 			. $this->table($claim)
 			. $this->notes($claim)
 			. $this->footer($claim)
@@ -61,7 +64,11 @@ class MileageClaimRenderer implements IClaimRenderer {
 	}
 
 	private function table(MileageClaim $claim): string {
+		$words = FahrtenbuchRenderer::words($claim->vehicle->getOdoUnit());
+		// A counter in another unit than the rate's keeps its reading beside what was valued.
+		$converted = $claim->vehicle->getOdoUnit() !== $claim->unit;
 		$columns = [['', 'Datum'], ['', 'Abfahrtsort'], ['', 'Reiseziel'], ['', 'Zweck'], ['', 'Geschäftspartner'],
+			...($converted ? [['number', $words['distance']]] : []),
 			['number', 'Kilometer'], ['number', 'Satz je km'], ['number', 'Betrag']];
 		$html = '<table><thead><tr>';
 		foreach ($columns as [$class, $column]) {
@@ -82,7 +89,7 @@ class MileageClaimRenderer implements IClaimRenderer {
 				// missing field is named, since the plate and the counters have no column here.
 				self::DERIVED => self::bracketed($line, $amount) . ' <br>abgeleitet',
 				self::INCOMPLETE => self::bracketed($line, $amount) . ' <br>fehlt: '
-					. implode(', ', array_map(static fn (string $field): string => FahrtenbuchRenderer::WORDS[$field] ?? $field, $line['missing'] ?? [])),
+					. implode(', ', array_map(static fn (string $field): string => $words[$field] ?? $field, $line['missing'] ?? [])),
 			};
 			$cells = [
 				['', gmdate('d.m.Y', $trip->getStartedAt() + $trip->getStartedAtOff() * 60)],
@@ -90,7 +97,8 @@ class MileageClaimRenderer implements IClaimRenderer {
 				['', PrintedPage::text($trip->getToLabel())],
 				['', PrintedPage::text($trip->getPurpose())],
 				['', PrintedPage::text($trip->getPartner())],
-				['number', $line['kilometres'] === null ? self::UNSTATED : $this->count($line['kilometres'])],
+				...($converted ? [['number', $line['read'] === null ? self::UNSTATED : $this->count($line['read'])]] : []),
+				['number', $line['distance'] === null ? self::UNSTATED : $this->count($line['distance'])],
 				['number', $line['rate'] === null ? self::UNSTATED : $this->rate($line['rate'])],
 				['number', $amount],
 			];
@@ -101,8 +109,8 @@ class MileageClaimRenderer implements IClaimRenderer {
 			$html .= '</tr>';
 		}
 
-		return $html . '</tbody><tfoot><tr><th scope="row" colspan="5">Summe</th>'
-			. '<td class="number">' . ($claim->kilometres === null ? '' : $this->count($claim->kilometres)) . '</td><td></td>'
+		return $html . '</tbody><tfoot><tr><th scope="row" colspan="' . ($converted ? 6 : 5) . '">Summe</th>'
+			. '<td class="number">' . ($claim->distance === null ? '' : $this->count($claim->distance)) . '</td><td></td>'
 			. '<td class="number">' . ($claim->total === null ? self::UNSTATED : $this->money($claim->total)) . '</td>'
 			. '</tr></tfoot></table>';
 	}
@@ -134,12 +142,18 @@ class MileageClaimRenderer implements IClaimRenderer {
 				. ($incomplete === 1 ? ' Ergänzt zählt sie mit.' : ' Ergänzt zählen sie mit.') . '</p>';
 		}
 		if ($derived > 0) {
-			$html .= '<p>' . ($derived === 1 ? '1 Fahrt ist' : $derived . ' Fahrten sind') . ' abgeleitet: aus dem Kilometerstand erschlossen, um eine Lücke'
+			$html .= '<p>' . ($derived === 1 ? '1 Fahrt ist' : $derived . ' Fahrten sind') . ' abgeleitet: aus dem '
+				. ($claim->vehicle->getOdoUnit() === 'mi' ? 'Meilenstand' : 'Kilometerstand') . ' erschlossen, um eine Lücke'
 				. ' zu schließen, und nicht als gefahren eingetragen. Als geschäftliche Fahrt belegt das nichts.</p>';
 		}
 		if ($unvalued > 0) {
 			$html .= '<p>' . ($unvalued === 1 ? '1 Fahrt ohne Betrag ist' : $unvalued . ' Fahrten ohne Betrag sind')
 				. ' in der Summe nicht enthalten: für ihren Tag ist kein Satz oder für sie keine Strecke angegeben.</p>';
+		}
+
+		$counter = FahrtenbuchRenderer::counterNote($claim->vehicle->getOdoUnit(), $claim->unitChanges, $claim->zone);
+		if ($counter !== null) {
+			$html .= '<p>' . $counter . '</p>';
 		}
 
 		return $html . '<p>Fahrten zwischen Wohnung und erster Tätigkeitsstätte sind nicht enthalten.</p>'

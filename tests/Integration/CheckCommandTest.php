@@ -15,14 +15,14 @@ use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\Pending;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\Pending;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
@@ -332,8 +332,8 @@ class CheckCommandTest extends TestCase {
 		try {
 			$this->command->execute(['--vehicle' => $vehicle->getUuid(), '--output' => 'json']);
 		} finally {
-			$pending->end(Pending::ERASURE, self::ERASING);
-			$pending->end(Pending::GROUP, self::ERASING);
+			$pending->end($pending->begin(Pending::ERASURE, self::ERASING));
+			$pending->end($pending->begin(Pending::GROUP, self::ERASING));
 		}
 
 		$found = $this->found('grantee');
@@ -364,7 +364,7 @@ class CheckCommandTest extends TestCase {
 				$cases[$owner] = [$finding, $vehicle, $this->found('owner')];
 			}
 		} finally {
-			$pending->end(Pending::ERASURE, self::ERASING);
+			$pending->end($pending->begin(Pending::ERASURE, self::ERASING));
 			foreach ($cases as [, $vehicle]) {
 				$this->update('fleet_vehicles', (int)$vehicle->getId(), ['user_id' => self::OWNER]);
 			}

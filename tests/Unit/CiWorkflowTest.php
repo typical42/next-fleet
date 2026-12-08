@@ -311,8 +311,7 @@ class CiWorkflowTest extends TestCase {
 	}
 
 	/**
-	 * The import's remembered answer and the names of a vehicle's files live in the distributed
-	 * cache. Without a memcache that is a NullCache, which remembers nothing. The dev stack's
+	 * The names of a vehicle's files live in the distributed cache. Without a memcache that is a NullCache, which remembers nothing. The dev stack's
 	 * image sets APCu, which the integration suite reaches from the command line.
 	 */
 	public function testTheServerJobCachesInApcuAsTheDevStackDoes(): void {
@@ -510,7 +509,7 @@ class CiWorkflowTest extends TestCase {
 		$this->assertSame(self::WEEKLY, $job['if'] ?? null);
 		$this->assertSame(['mariadb', 'pgsql'], $job['strategy']['matrix']['db'] ?? null);
 		// The last release, the version users upgrade from.
-		$this->assertSame(['v0.6.2'], $job['strategy']['matrix']['base'] ?? null);
+		$this->assertSame(['v1.0.0'], $job['strategy']['matrix']['base'] ?? null);
 
 		$checkout = $job['steps'][0] ?? [];
 		$this->assertStringStartsWith('actions/checkout@', (string)($checkout['uses'] ?? ''));

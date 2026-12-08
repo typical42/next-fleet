@@ -14,36 +14,43 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { getCanonicalLocale } from '@nextcloud/l10n'
 import { computed, ref, watch } from 'vue'
 
-import { ConflictError, deletePartner, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
-import { formatDate, nameOf } from '../utils/format.js'
+import { ConflictError, deletePartner, listPartners, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
+import { usePreferencesStore } from '../store/preferences.js'
+import { formatDate } from '../utils/dates.js'
+import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { daysOf, RANGES, rangeWord } from '../utils/statistics.js'
 import { distanceOf } from '../utils/trends.js'
+import { failureWords } from '../utils/failures.js'
+import { retriedEdits } from '../utils/retried.js'
 
 const props = defineProps({
 	/**
 	 * The record, as the owner reads it: address and note included.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Partner>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Partner>}
 	 */
 	partner: { type: Object, required: true },
 	/**
 	 * The whole list, which a merge picks from.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Partner[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Partner[]>}
 	 */
 	partners: { type: Array, required: true },
 	/**
 	 * The whole fleet, to name the vehicle of each trip.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 })
 // `saved` carries the record as the server now holds it, `merged` {gone, into}, `deleted` the uuid
 // that went; `reload` asks for the list anew, which holds a record that moved on since it was read.
 const emit = defineEmits(['back', 'saved', 'merged', 'deleted', 'reload'])
+// The Statistics screen's choice of units, which the trips follow
+// (docs/ui.md#the-statistics-screen).
+const preferences = usePreferencesStore()
 
 const name = ref('')
 const address = ref('')
@@ -51,6 +58,8 @@ const note = ref('')
 const failure = ref('')
 const stale = ref(false)
 const saving = ref(false)
+/** The saves of each record shown, which know their own try whose answer was lost. */
+const edition = retriedEdits()
 
 // Another record after a merge, or a new token after a save or a new read: the record as the
 // server holds it now. Two records written in one second share a token, so the uuid counts too.
@@ -94,7 +103,7 @@ function refusal(error) {
 		targetGone.value = true
 		return t('nextfleet', 'The partner to merge into no longer exists.')
 	}
-	return error instanceof Error ? error.message : String(error)
+	return failureWords(error)
 }
 
 /** Writes the whole record; an emptied field goes as none. */
@@ -102,7 +111,12 @@ async function save() {
 	saving.value = true
 	failure.value = ''
 	try {
-		emit('saved', await updatePartner(props.partner, { name: name.value.trim(), address: orNone(address.value), note: orNone(note.value) }))
+		emit('saved', await edition(props.partner.uuid).send(
+			{ name: name.value.trim(), address: orNone(address.value), note: orNone(note.value) },
+			props.partner,
+			(row, sent) => updatePartner(row, sent),
+			async () => (await listPartners()).find((one) => one.uuid === props.partner.uuid) ?? null,
+		))
 	} catch (error) {
 		failure.value = refusal(error)
 	} finally {
@@ -188,36 +202,36 @@ const first = ref(null)
 const last = ref(null)
 const days = computed(() => daysOf(range.value.id, new Date(), { year: year.value, from: first.value, to: last.value }))
 
-/** @type {import('vue').Ref<import('../services/api.js').PartnerTrips|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').PartnerTrips|null>} */
 const trips = ref(null)
 const tripsFailure = ref('')
 
 // The period and the partner both decide which trips are meant; a late answer for another one is dropped.
-watch([days, () => props.partner.uuid], async ([asked, uuid]) => {
+watch([days, () => props.partner.uuid, () => preferences.figureUnits], async ([asked, uuid, units]) => {
 	trips.value = null
 	tripsFailure.value = ''
 	if (asked === null) {
 		return
 	}
-	const current = () => days.value === asked && props.partner.uuid === uuid
+	const current = () => days.value === asked && props.partner.uuid === uuid && preferences.figureUnits === units
 	try {
-		const answer = await readPartnerTrips(uuid, asked)
+		const answer = await readPartnerTrips(uuid, asked, units)
 		if (current()) {
 			trips.value = answer
 		}
 	} catch (error) {
 		if (current()) {
-			tripsFailure.value = error instanceof Error ? error.message : String(error)
+			tripsFailure.value = failureWords(error)
 		}
 	}
 }, { immediate: true })
 
-const csv = computed(() => days.value === null ? undefined : partnerCsvUrl(props.partner.uuid, days.value))
+const csv = computed(() => days.value === null ? undefined : partnerCsvUrl(props.partner.uuid, days.value, preferences.figureUnits))
 
 const vehicleOf = computed(() => new Map(props.vehicles.map((one) => [one.uuid, one])))
 const locale = getCanonicalLocale()
 
-const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid, distance: moved, trip }) => {
+const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid, distance: moved, per, trip }) => {
 	const vehicle = vehicleOf.value.get(uuid)
 	return {
 		uuid: trip.uuid,
@@ -225,7 +239,7 @@ const rows = computed(() => (trips.value?.trips ?? []).map(({ vehicle_uuid: uuid
 		vehicle: vehicle ? nameOf(vehicle) : '',
 		route: [trip.from_label, trip.to_label].filter(Boolean).join(' → '),
 		partner: trip.partner ?? '',
-		distance: moved === null ? '' : distanceOf(moved, vehicle?.odo_unit === 'h' ? 'h' : 'km', locale),
+		distance: moved === null ? '' : distanceOf(moved, per, locale),
 	}
 }))
 

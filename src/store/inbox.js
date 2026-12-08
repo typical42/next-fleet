@@ -13,15 +13,15 @@ import { readInbox } from '../services/api.js'
  * than the screen's own state, because the navigation shows the count and the screen takes from it.
  */
 export const useInboxStore = defineStore('inbox', () => {
-	/** @type {import('vue').Ref<import('../services/api.js').Inbox['folder']>} */
+	/** @type {import('vue').Ref<import('../services/api.types.js').Inbox['folder']>} */
 	const folder = ref(null)
-	/** @type {import('vue').Ref<import('../services/api.js').Waiting[]>} */
+	/** @type {import('vue').Ref<import('../services/api.types.js').Waiting[]>} */
 	const files = ref([])
 	const count = ref(0)
 	/**
 	 * The vehicle the last file went to, offered for the next: a batch of receipts is mostly one
 	 * car's. Kept for the session only, since nothing in the app is written to the browser
-	 * (docs/ui.md, the entry sheet).
+	 * (docs/ui.md#the-entry-sheet-in-detail).
 	 *
 	 * @type {import('vue').Ref<string|null>}
 	 */

@@ -16,12 +16,14 @@ use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
-use OCA\NextFleet\Service\BookingNotices;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\TransferService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Notification\Notifier;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\TransferService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\VehicleGate;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\BookingNotices;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\App\IAppManager;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
@@ -40,6 +42,7 @@ use PHPUnit\Framework\TestCase;
  */
 class BookingNotificationTest extends TestCase {
 	use Accounts;
+	use FormalGerman;
 	use SharingRules;
 
 	/** Shown as "Anna": the sentence names who cancelled. */
@@ -138,6 +141,32 @@ class BookingNotificationTest extends TestCase {
 		$this->assertSame(['Deine Buchung von NF-DE 100 am ' . self::nine()->format('d.m.Y') . ' um 09:00 wurde storniert'], array_column($list, 'subject'));
 		$this->assertStringContainsString('vehicle=' . $vehicle->getUuid(), $list[0]['link']);
 		$this->assertSame([['vehicle' => $vehicle->getUuid()]], $this->parameters($booking['uuid']));
+	}
+
+	/**
+	 * Read with no request to take the language from, as core's notification mail does under
+	 * cron: the notice speaks the reader's language all the same.
+	 */
+	public function testAFormalGermanReaderIsToldInGermanOutsideARequest(): void {
+		$vehicle = $this->vehicle();
+		$booking = $this->bookings->book(self::BEN, $vehicle->getUuid(), $this->span());
+		$this->bookings->cancel(self::OWNER, $vehicle->getUuid(), $booking['uuid'], $booking['updated_at']);
+		$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select('subject', 'subject_parameters')->from('notifications')
+			->where($qb->expr()->eq('app', $qb->createNamedParameter(Application::APP_ID)))
+			->andWhere($qb->expr()->eq('object_id', $qb->createNamedParameter($booking['uuid'])));
+		$result = $qb->executeQuery();
+		$row = $result->fetch();
+		$result->closeCursor();
+		$stored = \OCP\Server::get(IManager::class)->createNotification()
+			->setApp(Application::APP_ID)->setUser(self::BEN)
+			->setObject(BookingNotices::OBJECT, $booking['uuid'])
+			->setSubject($row['subject'], json_decode($row['subject_parameters'], true))
+			->setDateTime(new \DateTime());
+
+		$told = \OCP\Server::get(Notifier::class)->prepare($stored, 'de_DE');
+
+		$this->assertSame(self::formalOr('Ihre', 'Deine') . ' Buchung von NF-DE 100 am ' . self::nine()->format('d.m.Y') . ' um 09:00 wurde storniert', $told->getParsedSubject());
 	}
 
 	/** A notice stored before 0.3.0 still carries who cancelled, and is worded as a new one. */
@@ -271,6 +300,17 @@ class BookingNotificationTest extends TestCase {
 		$this->assertStringStartsWith('The booking of NF-DE 100 by Ben now runs from ', $subjects[2]);
 	}
 
+	/** A check-in reads the counter in the vehicle's unit. */
+	public function testAReturnInMilesIsToldInMiles(): void {
+		$vehicle = $this->vehicle(['returned'], fields: ['odo_unit' => 'mi']);
+		$now = time();
+		$taken = $this->bookings->book(self::BEN, $vehicle->getUuid(), ['starts_at' => $now, 'starts_at_off' => 120, 'ends_at' => $now + self::HOUR, 'ends_at_off' => 120]);
+		$this->bookings->checkOut(self::BEN, $vehicle->getUuid(), $taken['uuid'], ['odo' => 1000, 'at_off' => 120]);
+		$this->bookings->checkIn(self::BEN, $vehicle->getUuid(), $taken['uuid'], ['odo' => 1042, 'at_off' => 120]);
+
+		$this->assertSame(['Ben returned NF-DE 100 at 1042 mi'], array_column($this->notifications(self::OWNER), 'subject'));
+	}
+
 	/**
 	 * A list that names anybody no longer means the owner. A group is its members, and only those
 	 * who see the car hear of it: being on the list grants nothing.
@@ -315,7 +355,7 @@ class BookingNotificationTest extends TestCase {
 		$this->assertSame([['taken', 'cancelled']], array_column($this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user'), 'events'));
 		$this->assertSame([[]], array_column($this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user', []), 'events'));
 		$this->assertSame([[]], array_column($this->recipients->listBooking(self::OWNER, $vehicle->getUuid()), 'events'));
-		$this->assertSame(['returned'], $this->vehicles->reach(self::OWNER, 'view', $vehicle->getUuid())->bookingNotices());
+		$this->assertSame(['returned'], \OCP\Server::get(VehicleGate::class)->reach(self::OWNER, 'view', $vehicle->getUuid())->bookingNotices());
 
 		try {
 			$this->recipients->addBooking(self::OWNER, $vehicle->getUuid(), self::BEN, 'user', ['parked']);
@@ -692,9 +732,10 @@ class BookingNotificationTest extends TestCase {
 	 *
 	 * @param list<string>|null $events what the list hears, the default when null
 	 * @param bool $approval whether its bookings wait for an answer
+	 * @param array<string, mixed> $fields more of the vehicle, such as its counter unit
 	 */
-	private function vehicle(?array $events = null, string $manager = '', bool $approval = false): Vehicle {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'NF-DE 100', 'booking_approval' => $approval] + ($events === null ? [] : ['booking_notices' => $events]));
+	private function vehicle(?array $events = null, string $manager = '', bool $approval = false, array $fields = []): Vehicle {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'NF-DE 100', 'booking_approval' => $approval] + ($events === null ? [] : ['booking_notices' => $events]) + $fields);
 		foreach ([self::BEN => 'driver', self::CLEO => $manager === self::CLEO ? 'manager' : 'viewer'] as $uid => $role) {
 			$grant = new Access();
 			$grant->setVehicleId((int)$vehicle->getId());

@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Db;
 
-use OCA\NextFleet\Service\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -36,7 +36,6 @@ class ReminderReceiptMapper extends BaseMapper {
 	 *
 	 * @return ?ReminderReceipt the new receipt, so the message is the caller's to send, and to
 	 *                          forget() if the send fails; null when there was one
-	 * @throws \OCP\DB\Exception
 	 */
 	public function claim(Reminder $reminder, string $point, string $channel, string $userId, int $sentAt): ?ReminderReceipt {
 		$found = $this->findOne($reminder, $point, $channel, $userId);
@@ -69,6 +68,22 @@ class ReminderReceiptMapper extends BaseMapper {
 		return $this->insert($receipt);
 	}
 
+	/**
+	 * Carries the mail receipts of a due that a unit change rewrote: the due did not move, and a
+	 * mail cannot be taken back, so it stays sent (Service\Units\UnitChange). An app receipt stays at the
+	 * old due: the notifier drops the notice sent for it (Notifier::reminded()), so the sweep sends
+	 * it again in the new unit. A receipt for any other due stays as it is.
+	 */
+	public function moveDue(int $reminderId, int $from, int $to): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->tableName)
+			->set('due_odo', $qb->createNamedParameter($to, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('reminder_id', $qb->createNamedParameter($reminderId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('channel', $qb->createNamedParameter(ReminderReceipt::MAIL)))
+			->andWhere($qb->expr()->eq('due_odo', $qb->createNamedParameter($from, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
 	/** Whether the receipt was sent for the due the reminder holds on the point's axis, or kept none. */
 	private static function sentFor(ReminderReceipt $receipt, Reminder $reminder, string $point): bool {
 		if (ReminderEngine::byKm($point)) {
@@ -79,7 +94,6 @@ class ReminderReceiptMapper extends BaseMapper {
 		return $sent === null || $sent === $reminder->getDueDate()?->format('Y-m-d');
 	}
 
-	/** @throws \OCP\DB\Exception */
 	private function findOne(Reminder $reminder, string $point, string $channel, string $userId): ?ReminderReceipt {
 		$qb = $this->ofOccurrence('*', $reminder);
 		$qb->andWhere($qb->expr()->eq('point', $qb->createNamedParameter($point)))
@@ -93,7 +107,6 @@ class ReminderReceiptMapper extends BaseMapper {
 	 * What the reminder's current occurrence has sent, on every channel, oldest first.
 	 *
 	 * @return list<ReminderReceipt>
-	 * @throws \OCP\DB\Exception
 	 */
 	public function findByOccurrence(Reminder $reminder): array {
 		$qb = $this->ofOccurrence('*', $reminder);
@@ -107,7 +120,6 @@ class ReminderReceiptMapper extends BaseMapper {
 	 * not a record a user wrote: it is removed, not stamped deleted.
 	 *
 	 * @param list<ReminderReceipt> $receipts
-	 * @throws \OCP\DB\Exception
 	 */
 	public function forget(array $receipts): void {
 		if ($receipts === []) {
@@ -123,8 +135,6 @@ class ReminderReceiptMapper extends BaseMapper {
 	 * Makes the receipt's point claimable again and keeps its `sent_at`: a mail that went out still
 	 * counts for the day (lastSent()). The caller forgets an older retired receipt of the same point
 	 * first, or the unique index refuses.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function retire(ReminderReceipt $receipt): void {
 		$qb = $this->db->getQueryBuilder();
@@ -147,8 +157,6 @@ class ReminderReceiptMapper extends BaseMapper {
 	/**
 	 * When the user was last sent anything on that channel, up to now: the digest's once a day. A
 	 * receipt dated later came from a clock set ahead, and would stop the mail until that day.
-	 *
-	 * @throws \OCP\DB\Exception
 	 */
 	public function lastSent(string $userId, string $channel, int $now): ?int {
 		$qb = $this->db->getQueryBuilder();

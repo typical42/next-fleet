@@ -9,7 +9,10 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\Field;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Digits;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * Reading one cell as what it states. Every reader takes an empty cell as nothing, as Field::read
@@ -23,15 +26,13 @@ final class Values {
 	private const NUMBER = '/^([+-]?)(\d[\d.,]*)$/';
 
 	/**
-	 * What one of each unit is in the canonical one, exactly: a mile and both gallons by their
-	 * legal definitions, money in its minor unit. An export states no unit, so the user does.
+	 * What a vehicle's integer counts one of its unit in: whole units for the counter, thousandths
+	 * for a fill-up. An export states no unit, so the user does, or the format does for CNG.
 	 */
-	public const UNITS = [
-		'distance' => ['km' => '1', 'mi' => '1.609344'],
-		'volume' => ['l' => '1000', 'us_gal' => '3785.411784', 'uk_gal' => '4546.09'],
-		'energy' => ['kwh' => '1000'],
-		'money' => ['major' => '100'],
-	];
+	private const STORED = [Units::DISTANCE => '1', Units::VOLUME => '1000', Units::GAS => '1000'];
+
+	/** The kinds with one unit, which no file needs to name: kWh in watt-hours, money in its minor unit. */
+	private const SCALES = ['energy' => ['kwh' => '1000'], 'money' => ['major' => '100']];
 
 	/**
 	 * The currencies written with each sign. `$`, `£`, `kr` and `¥` are several, so the list must
@@ -185,43 +186,96 @@ final class Values {
 	}
 
 	/**
-	 * A decimal from decimal() in the column's canonical unit (docs/architecture.md#data-model),
-	 * rounded half up once, here: exact digits throughout, since a float holds 1.005 as 1.00499….
-	 * Half up by size, the sign kept, as round() does elsewhere: a refund rounds as its charge.
+	 * A decimal from decimal() as the integer the vehicle stores it in (docs/architecture.md#data-model):
+	 * converted once from the file's unit through the unit table, and rounded half up once, here.
+	 * Exact digits throughout, since a float holds 1.005 as 1.00499…. Half up by size, the sign
+	 * kept: a refund rounds as its charge. A value in the vehicle's own
+	 * unit is only scaled, so it keeps every digit the integer has room for.
 	 *
-	 * @param string $dimension a key of UNITS
-	 * @throws UnreadableCellException
+	 * @param string $dimension a kind of Units, `energy` or `money`
+	 * @param ?string $into the vehicle's unit of that kind; null for `energy` and `money`, which have one
+	 * @throws UnreadableCellException `unit` when the two units do not convert, such as km into hours
 	 * @throws \InvalidArgumentException for a unit the dimension does not have
 	 */
-	public static function canonical(string $decimal, string $dimension, string $unit): int {
-		$factor = self::UNITS[$dimension][$unit] ?? throw new \InvalidArgumentException($dimension . ' has no unit ' . $unit);
+	public static function stored(string $decimal, string $dimension, string $unit, ?string $into = null): int {
 		$negative = str_starts_with($decimal, '-');
-		[$whole, $fraction] = array_pad(explode('.', ltrim($decimal, '+-')), 2, '');
-		[$factorWhole, $factorFraction] = array_pad(explode('.', $factor), 2, '');
-		$scale = strlen($fraction) + strlen($factorFraction);
-		$digits = str_pad(self::times($whole . $fraction, $factorWhole . $factorFraction), $scale + 1, '0', STR_PAD_LEFT);
+		[$times, $over] = self::ratio($dimension, $unit, $into);
+		[$digits, $scale] = self::product(ltrim($decimal, '+-'), $times);
+		// One digit more than kept, so the last one says which way to round; what the division
+		// leaves over lies below that digit and cannot make a half.
+		$digits = Digits::divided($digits . '0', $over);
+		$scale++;
+		$digits = str_pad($digits, $scale + 1, '0', STR_PAD_LEFT);
 		$kept = ltrim(substr($digits, 0, strlen($digits) - $scale), '0');
 		// One digit under PHP_INT_MAX's nineteen, so the carry below cannot overflow.
 		if (strlen($kept) > 18) {
 			throw new UnreadableCellException('too_large');
 		}
-		$value = (int)$kept + ($scale > 0 && $digits[strlen($digits) - $scale] >= '5' ? 1 : 0);
+		$value = (int)$kept + ($digits[strlen($digits) - $scale] >= '5' ? 1 : 0);
 
 		return $negative ? -$value : $value;
 	}
 
-	/** Two strings of digits multiplied as at school: short, since decimal() caps their length. */
-	private static function times(string $a, string $b): string {
-		$product = array_fill(0, strlen($a) + strlen($b), 0);
-		for ($i = strlen($a) - 1; $i >= 0; $i--) {
-			for ($j = strlen($b) - 1; $j >= 0; $j--) {
-				$sum = $product[$i + $j + 1] + (int)$a[$i] * (int)$b[$j];
-				$product[$i + $j + 1] = $sum % 10;
-				$product[$i + $j] += intdiv($sum, 10);
+	/**
+	 * The units a file may be read in, for a kind of Units, `energy` or `money`: every unit a
+	 * vehicle may count in, since a file in the vehicle's own unit needs no factor.
+	 *
+	 * @return list<string>
+	 * @throws \InvalidArgumentException for a dimension there is none of
+	 */
+	public static function units(string $dimension): array {
+		return match (true) {
+			isset(self::SCALES[$dimension]) => array_keys(self::SCALES[$dimension]),
+			$dimension === Units::DISTANCE => VehicleService::ODO_UNITS,
+			default => Units::of($dimension),
+		};
+	}
+
+	/**
+	 * What one of the file's unit is in the vehicle's integer, exactly: a decimal to multiply by
+	 * and a whole number to divide by.
+	 *
+	 * @return array{string, int}
+	 * @throws UnreadableCellException when the units do not convert
+	 * @throws \InvalidArgumentException for a unit the dimension does not have
+	 */
+	private static function ratio(string $dimension, string $unit, ?string $into): array {
+		if (isset(self::SCALES[$dimension])) {
+			$scale = self::SCALES[$dimension][$unit] ?? throw new \InvalidArgumentException($dimension . ' has no unit ' . $unit);
+			if ($into !== null && $into !== $unit) {
+				throw new \InvalidArgumentException($dimension . ' has no unit ' . $into);
+			}
+
+			return [$scale, 1];
+		}
+		foreach ([$unit, $into] as $one) {
+			if ($one === null || !in_array($one, self::units($dimension), true)) {
+				throw new \InvalidArgumentException($dimension . ' has no unit ' . ($one ?? 'null'));
 			}
 		}
+		if ($unit === $into) {
+			return [self::STORED[$dimension], 1];
+		}
+		if (!Units::hasFactor($dimension, $unit) || !Units::hasFactor($dimension, $into)) {
+			throw new UnreadableCellException('unit');
+		}
+		// from × stored ÷ into, the decimals of `into` moved over to the multiplier as zeros.
+		[$intoWhole, $intoFraction] = explode('.', Units::factor($dimension, $into) . '.');
+		[$digits, $scale] = self::product(Units::factor($dimension, $unit), self::STORED[$dimension] . str_repeat('0', strlen($intoFraction)));
 
-		return implode('', $product);
+		return [$scale === 0 ? $digits : substr($digits, 0, -$scale) . '.' . substr($digits, -$scale), (int)($intoWhole . $intoFraction)];
+	}
+
+	/**
+	 * Two unsigned decimals multiplied exactly.
+	 *
+	 * @return array{string, int} the digits of the product, and how many of them are decimals
+	 */
+	private static function product(string $a, string $b): array {
+		[$aWhole, $aFraction] = array_pad(explode('.', $a), 2, '');
+		[$bWhole, $bFraction] = array_pad(explode('.', $b), 2, '');
+
+		return [Digits::times($aWhole . $aFraction, $bWhole . $bFraction), strlen($aFraction) + strlen($bFraction)];
 	}
 
 	/**

@@ -10,10 +10,10 @@ namespace OCA\NextFleet\Command;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Notification\ReminderWords;
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
-use OCA\NextFleet\Service\ReminderService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
 use Symfony\Component\Console\Command\Command;
@@ -44,7 +44,7 @@ class RemindersCommand extends Command {
 			// Optional: --send covers every user, so it needs no uid.
 			->addArgument('uid', InputArgument::OPTIONAL, 'the user whose reminders to list')
 			->addOption('send', null, InputOption::VALUE_NONE, 'run the hourly reminder job now, for every user: notify and send the mail digests. '
-				. 'The digest keeps its once-a-day mark, so this mails nobody a second time that day, unless the hourly job runs at the same moment. '
+				. 'The digest mails each account once a day, and claims the account while it checks it, so this mails nobody a second time that day, also when the hourly job runs at the same moment. '
 				. 'A recipient it fails for is logged, not printed');
 		Format::configure($this);
 	}
@@ -66,7 +66,8 @@ class RemindersCommand extends Command {
 		}
 		$userId = null;
 		if ($uid !== null) {
-			// The uid as stored, for the reason SeedCommand gives.
+			// The uid as stored: a backend may find `Anna` for `anna`, and grants compare the
+			// stored one.
 			$userId = $this->users->get((string)$uid)?->getUID();
 			if ($userId === null) {
 				Format::error($output, 'No such user: ' . (string)$uid);
@@ -101,6 +102,7 @@ class RemindersCommand extends Command {
 					'title' => ReminderWords::title($l, $reminder),
 					'due_date' => $reminder['due_date'],
 					'due_odo' => $reminder['due_odo'],
+					'odo_unit' => $vehicle->getOdoUnit(),
 					'estimate' => $reminder['estimate'],
 					'state' => $reminder['state'],
 					'snoozed_until' => $reminder['snoozed_until'],

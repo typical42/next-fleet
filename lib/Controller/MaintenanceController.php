@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Controller;
 
-use OCA\NextFleet\Service\MaintenanceService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -31,6 +31,11 @@ class MaintenanceController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** MaintenanceService does not say whether the vehicle or its maintenance record is gone. */
+	private function missing(): string {
+		return 'No such vehicle or maintenance record';
 	}
 
 	#[NoAdminRequired]

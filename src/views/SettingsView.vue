@@ -13,17 +13,24 @@ import { computed, onMounted, ref } from 'vue'
 
 import CostCentreList from '../components/CostCentreList.vue'
 import { getPreferences, readInbox, savePreferences } from '../services/api.js'
-import { jurisdictionWord, parseWhole } from '../utils/format.js'
+import { parseWhole } from '../utils/numbers.js'
+import { consumptionUnitName, counterUnitName, gasUnitName, volumeUnitName } from '../utils/unitWords.js'
+import { jurisdictionWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { CONSUMPTION, DISTANCE, GAS, VOLUME, unitsOf } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 /** The registered countries, as the server named them. @type {import('vue').Ref<{ key: string, name: string }[]>} */
 const offered = ref([])
 /** The stored key, which is not always one of the offered ones. */
 const chosen = ref('')
 const reclaimVat = ref(false)
-/** The owner's default for their vehicles' bookings, and whether it is for anything (docs/ui.md). */
+/**
+ * The owner's default for their vehicles' bookings, and whether it is for anything
+ * (docs/ui.md#the-edit-sheets-sections).
+ */
 const bookingApproval = ref(false)
 const ownsShared = ref(false)
 /** The owner's switch for cost centres and budgets on vehicles they share with nobody. */
@@ -39,6 +46,17 @@ const options = computed(() => offered.value.map(({ key, name }) => ({
 // A stored country no longer offered selects nothing: the default would hide what the next vehicle
 // is still written under.
 const selected = computed(() => options.value.find((option) => option.id === chosen.value) ?? null)
+
+/** The units a new vehicle takes, as the server holds them: chosen, or from the locale. */
+const units = ref({ odo_unit: '', volume_unit: '', gas_unit: '', consumption_unit: '' })
+
+// The counter of hours is no default: it comes with a machine (lib/Service/Units/UnitDefaults.php).
+const unitFields = computed(() => [
+	{ field: 'odo_unit', label: t('nextfleet', 'Counter unit'), options: unitsOf(DISTANCE).map((id) => ({ id, label: counterUnitName(id) })) },
+	{ field: 'volume_unit', label: t('nextfleet', 'Volume unit'), options: unitsOf(VOLUME).map((id) => ({ id, label: volumeUnitName(id) })) },
+	{ field: 'gas_unit', label: t('nextfleet', 'Gas unit'), options: unitsOf(GAS).map((id) => ({ id, label: gasUnitName(id) })) },
+	{ field: 'consumption_unit', label: t('nextfleet', 'Consumption unit'), options: unitsOf(CONSUMPTION).map((id) => ({ id, label: consumptionUnitName(id) })) },
+])
 
 const grid = ref('')
 /** The server's figure, restored on a refusal. Not reactive: nothing is drawn from it. */
@@ -92,10 +110,12 @@ const inboxWords = computed(() => {
 	return inboxPath.value ?? t('nextfleet', 'The folder is gone, or no longer yours alone')
 })
 
-/** @param {import('../services/api.js').Settings} settings - the server's answer */
+/** @param {import('../services/api.types.js').Settings} settings - the server's answer */
 function hold(settings) {
 	offered.value = settings.jurisdictions
 	chosen.value = settings.preferences.jurisdiction
+	const { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption } = settings.preferences
+	units.value = { odo_unit: odo, volume_unit: volume, gas_unit: gas, consumption_unit: consumption }
 	reclaimVat.value = settings.preferences.reclaim_vat
 	bookingApproval.value = settings.preferences.booking_approval === true
 	ownsShared.value = settings.owns_shared === true
@@ -121,7 +141,7 @@ async function nameInbox() {
 	try {
 		inboxPath.value = (await readInbox()).folder?.path ?? null
 	} catch (error) {
-		inboxUnnamed.value = error.message
+		inboxUnnamed.value = failureWords(error)
 	}
 }
 
@@ -130,7 +150,7 @@ onMounted(async () => {
 		hold(await getPreferences())
 		await nameInbox()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -155,7 +175,32 @@ async function choose(option) {
 		hold(await savePreferences({ jurisdiction: option.id }))
 	} catch (error) {
 		chosen.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
+	} finally {
+		busy.value = false
+	}
+}
+
+/**
+ * As for the country.
+ *
+ * @param {string} field - odo_unit, volume_unit, gas_unit or consumption_unit
+ * @param {{ id: string }|null} option - what the dropdown now holds
+ */
+async function chooseUnit(field, option) {
+	if (option === null || option.id === units.value[field]) {
+		return
+	}
+
+	const stored = units.value
+	units.value = { ...stored, [field]: option.id }
+	busy.value = true
+	failure.value = ''
+	try {
+		hold(await savePreferences({ [field]: option.id }))
+	} catch (error) {
+		units.value = stored
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -176,7 +221,7 @@ async function reclaim(reclaims) {
 		hold(await savePreferences({ reclaim_vat: reclaims }))
 	} catch (error) {
 		reclaimVat.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -196,7 +241,7 @@ async function approve(asks) {
 		hold(await savePreferences({ booking_approval: asks }))
 	} catch (error) {
 		bookingApproval.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -216,7 +261,7 @@ async function useCentres(uses) {
 		hold(await savePreferences({ cost_centres: uses }))
 	} catch (error) {
 		costCentres.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -240,7 +285,7 @@ async function saveGrid() {
 		hold(await savePreferences({ grid_factor: grams }))
 	} catch (error) {
 		showGrid()
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -258,7 +303,7 @@ async function chooseInbox() {
 	try {
 		node = await pickNode(t('nextfleet', 'Choose the inbox folder'), { folder: true })
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -279,7 +324,7 @@ async function saveInbox(folder) {
 		hold(await savePreferences({ inbox_folder: folder }))
 		await nameInbox()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -289,7 +334,7 @@ async function saveInbox(folder) {
 <template>
 	<!-- The product name is not translated; everything around it is. -->
 	<NcSettingsSection name="NextFleet"
-		:description="t('nextfleet', 'Vehicles you add from now on are kept under this country: its units, its currency and its rules. The ones you already have keep theirs.')">
+		:description="t('nextfleet', 'Vehicles you add from now on take this country and these units. The ones you already have keep theirs.')">
 		<NcNoteCard v-if="failure" type="error" :text="failure" />
 
 		<NcSelect :model-value="selected"
@@ -301,6 +346,17 @@ async function saveInbox(folder) {
 			:searchable="false"
 			:calculate-position="placeDropdown"
 			@update:model-value="choose" />
+		<NcSelect v-for="unit in unitFields"
+			:key="unit.field"
+			:model-value="unit.options.find((option) => option.id === units[unit.field]) ?? null"
+			:options="unit.options"
+			:input-label="unit.label"
+			:disabled="busy"
+			:clearable="false"
+			label="label"
+			:searchable="false"
+			:calculate-position="placeDropdown"
+			@update:model-value="chooseUnit(unit.field, $event)" />
 
 		<NcCheckboxRadioSwitch :model-value="reclaimVat"
 			type="switch"

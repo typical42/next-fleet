@@ -187,6 +187,11 @@ trait SchemaExpectations {
 			// Null until the first reading; a cache, recomputed, never incremented.
 			'odo_value' => 'bigint, null',
 			'odo_unit' => 'string(8), not null',
+			// What a liquid fill-up's amount and the tank count in. Defaulted, so the vehicles
+			// already there keep counting litres without a backfill.
+			'volume_unit' => "string(8), not null, default 'l'",
+			'gas_unit' => "string(8), not null, default 'kg'",
+			'consumption_unit' => "string(8), not null, default 'l_100km'",
 			'purchase_price' => 'bigint, null',
 			'residual_est' => 'bigint, null',
 			'currency' => 'string(3), null',
@@ -251,6 +256,9 @@ trait SchemaExpectations {
 			'started_at_off' => 'integer, not null',
 			'ended_at' => 'bigint, not null',
 			'ended_at_off' => 'integer, not null',
+			// The zone each end was stated in, which a move reads its offset from.
+			'started_at_tz' => 'string(64), null',
+			'ended_at_tz' => 'string(64), null',
 			// A claim, not a Reading - comparing it with the preceding Reading is what produces
 			// gap detection.
 			'start_odo' => 'bigint, null',
@@ -301,6 +309,7 @@ trait SchemaExpectations {
 			'vehicle_id' => 'bigint, not null',
 			'filled_at' => 'bigint, not null',
 			'filled_at_off' => 'integer, not null',
+			'filled_at_tz' => 'string(64), null',
 			// Optional and never prefilled: without one the fill-up writes no Reading.
 			'odo' => 'bigint, null',
 			'second_odo' => 'bigint, null',
@@ -328,6 +337,7 @@ trait SchemaExpectations {
 			'type' => 'string(16), null',
 			'done_at' => 'bigint, not null',
 			'done_at_off' => 'integer, not null',
+			'done_at_tz' => 'string(64), null',
 			'odo' => 'bigint, null',
 			'second_odo' => 'bigint, null',
 			'title' => 'string(255), not null',
@@ -341,8 +351,10 @@ trait SchemaExpectations {
 			'closed_due_date' => 'date, null',
 			'closed_due_odo' => 'bigint, null',
 			'closed_snoozed_until' => 'date, null',
+			'closed_snoozed_off' => 'integer, null',
 			'closed_occurrence' => 'integer, null',
 			'next_snoozed_until' => 'date, null',
+			'next_snoozed_off' => 'integer, null',
 			'handed_to' => 'bigint, null',
 			'kept_occurrence' => 'integer, null',
 			'next_due_date' => 'date, null',
@@ -357,6 +369,7 @@ trait SchemaExpectations {
 			'vehicle_id' => 'bigint, not null',
 			'spent_at' => 'bigint, not null',
 			'spent_at_off' => 'integer, not null',
+			'spent_at_tz' => 'string(64), null',
 			'category' => 'string(16), null',
 			'amount' => 'bigint, not null',
 			'vat_rate' => 'integer, null',
@@ -398,6 +411,9 @@ trait SchemaExpectations {
 			'recur_odo' => 'bigint, null',
 			'state' => 'string(16), not null',
 			'snoozed_until' => 'date, null',
+			// The snoozer's offset: the snooze ends at that day's midnight there. Null, from before
+			// it was stored, ends it at midnight UTC.
+			'snoozed_off' => 'integer, null',
 			// Counts the recurrences, so a receipt belongs to one of them and the next one sends
 			// afresh.
 			'occurrence' => 'integer, not null',
@@ -482,17 +498,21 @@ trait SchemaExpectations {
 			'starts_at_off' => 'integer, not null',
 			'ends_at' => 'bigint, not null',
 			'ends_at_off' => 'integer, not null',
+			'starts_at_tz' => 'string(64), null',
+			'ends_at_tz' => 'string(64), null',
 			'purpose' => 'text, null',
 			'state' => 'string(16), not null',
 			// The handover's two moments, null until each happens. The level is a percentage of
 			// the main tank or battery.
 			'out_at' => 'bigint, null',
 			'out_at_off' => 'integer, null',
+			'out_at_tz' => 'string(64), null',
 			'out_odo' => 'bigint, null',
 			'out_level' => 'integer, null',
 			'out_notes' => 'text, null',
 			'in_at' => 'bigint, null',
 			'in_at_off' => 'integer, null',
+			'in_at_tz' => 'string(64), null',
 			'in_odo' => 'bigint, null',
 			'in_level' => 'integer, null',
 			'in_notes' => 'text, null',
@@ -506,6 +526,9 @@ trait SchemaExpectations {
 			'announced' => 'boolean, null, default false',
 			// When the booker confirmed a booking somebody else made for them; null until then.
 			'seen_at' => 'bigint, null',
+			// Who handed the car over and who took it back, null until each happens.
+			'out_by' => 'string(64), null',
+			'in_by' => 'string(64), null',
 		]);
 	}
 
@@ -604,7 +627,8 @@ trait SchemaExpectations {
 			'fleet_rcp_veh_user_uniq' => 'unique(vehicle_id, user_id)',
 		], $this->indexes('fleet_reminder_recipients'));
 
-		// A vehicle's notice list; no doubles index, for the reason the migration gives.
+		// A vehicle's notice list; no doubles index: a null is distinct on some databases and not
+		// on others, so the service keeps doubles out under the vehicle's hold.
 		$this->assertSame([
 			'fleet_brc_uuid_uniq' => 'unique(uuid)',
 			'fleet_brc_veh_idx' => 'index(vehicle_id)',

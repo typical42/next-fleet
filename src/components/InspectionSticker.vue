@@ -11,18 +11,21 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { computed, ref } from 'vue'
 
 import { useVehiclesStore } from '../store/index.js'
-import { formatDay, parseWhole } from '../utils/format.js'
+import { formatDay } from '../utils/dates.js'
+import { parseWhole } from '../utils/numbers.js'
 import { INSPECTION, firstInspection, monthEnd } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
+import { retriedCreate } from '../utils/retried.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/**
 	 * The inspection template the vehicle's jurisdiction offers.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').ReminderTemplate>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').ReminderTemplate>}
 	 */
 	template: { type: Object, required: true },
 })
@@ -38,7 +41,7 @@ const months = computed(() => Array.from({ length: 12 }, (_, index) => ({
 })))
 
 // A vehicle still waiting for its first inspection has no sticker yet worth reading; the rule
-// knows the month (docs/ui.md, the due banner).
+// knows the month (docs/ui.md#one-timeline-not-a-tab-per-table, the due banner).
 const first = props.template.first_due_months === null
 	? null
 	: firstInspection(props.vehicle.first_reg, props.template.first_due_months, formatDay(new Date()))
@@ -47,6 +50,9 @@ const year = ref(first === null ? '' : String(first.year))
 
 const saving = ref(false)
 const failure = ref('')
+
+/** The new reminder, one uuid however often it is sent (docs/api.md#retried-creates). */
+const creation = retriedCreate()
 
 /** One write; the template fills the mode and the recurrence (docs/architecture.md#reminder-engine). */
 async function save() {
@@ -59,12 +65,15 @@ async function save() {
 	saving.value = true
 	failure.value = ''
 	try {
-		await store.remind(props.vehicle.uuid, { template_key: INSPECTION, due_date: monthEnd(number, month.value.id) })
+		await store.createReminder(props.vehicle.uuid, { template_key: INSPECTION, due_date: monthEnd(number, month.value.id) }, creation)
 		// Stays disabled: the host hides the question only once it has read the new reminder
 		// back, and a second click before that would add a second HU/AU.
 		emit('saved')
 	} catch (error) {
-		failure.value = error.message
+		// A refused correction leaves the reminder the lost try wrote standing.
+		failure.value = creation.behind.value
+			? `${failureWords(error)} ${t('nextfleet', 'This was saved already, without your last changes.')}`
+			: failureWords(error)
 		saving.value = false
 	}
 }

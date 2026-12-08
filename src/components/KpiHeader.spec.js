@@ -22,11 +22,11 @@ vi.mock('../services/api.js', async (original) => ({
 }))
 
 /**
- * @param {Partial<import('../services/api.js').Settings['preferences']>} chosen - the choices that differ from the defaults
- * @return {import('../services/api.js').Settings} what the preferences route answers
+ * @param {Partial<import('../services/api.types.js').Settings['preferences']>} chosen - the choices that differ from the defaults
+ * @return {import('../services/api.types.js').Settings} what the preferences route answers
  */
 function settings(chosen) {
-	return { preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null, ...chosen }, jurisdictions: [] }
+	return { preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null, ...chosen }, jurisdictions: [] }
 }
 
 const VEHICLE = { uuid: 'v-1', updated_at: 1700000000, odo_value: 48210, odo_unit: 'km', second_unit: null, currency: 'EUR', energy_types: ['diesel'], may: ['view', 'costs'] }
@@ -35,7 +35,7 @@ const at = (year, month, day) => new Date(year, month - 1, day).getTime() / 1000
 
 /**
  * @param {number} value - cents per 100 km
- * @return {import('../services/api.js').Kpis} an answer with a cost and nothing else
+ * @return {import('../services/api.types.js').Kpis} an answer with a cost and nothing else
  */
 function answer(value) {
 	return {

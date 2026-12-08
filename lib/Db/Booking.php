@@ -27,6 +27,10 @@ use OCP\DB\Types;
  * @method void setEndsAt(int $endsAt)
  * @method int getEndsAtOff()
  * @method void setEndsAtOff(int $endsAtOff)
+ * @method string|null getStartsAtTz()
+ * @method void setStartsAtTz(?string $startsAtTz)
+ * @method string|null getEndsAtTz()
+ * @method void setEndsAtTz(?string $endsAtTz)
  * @method string|null getPurpose()
  * @method void setPurpose(?string $purpose)
  * @method string getState()
@@ -35,22 +39,30 @@ use OCP\DB\Types;
  * @method void setOutAt(?int $outAt)
  * @method int|null getOutAtOff()
  * @method void setOutAtOff(?int $outAtOff)
+ * @method string|null getOutAtTz()
+ * @method void setOutAtTz(?string $outAtTz)
  * @method int|null getOutOdo()
  * @method void setOutOdo(?int $outOdo)
  * @method int|null getOutLevel()
  * @method void setOutLevel(?int $outLevel)
  * @method string|null getOutNotes()
  * @method void setOutNotes(?string $outNotes)
+ * @method string|null getOutBy()
+ * @method void setOutBy(?string $outBy)
  * @method int|null getInAt()
  * @method void setInAt(?int $inAt)
  * @method int|null getInAtOff()
  * @method void setInAtOff(?int $inAtOff)
+ * @method string|null getInAtTz()
+ * @method void setInAtTz(?string $inAtTz)
  * @method int|null getInOdo()
  * @method void setInOdo(?int $inOdo)
  * @method int|null getInLevel()
  * @method void setInLevel(?int $inLevel)
  * @method string|null getInNotes()
  * @method void setInNotes(?string $inNotes)
+ * @method string|null getInBy()
+ * @method void setInBy(?string $inBy)
  * @method int|null getTripId()
  * @method void setTripId(?int $tripId)
  * @method string|null getApproval()
@@ -93,6 +105,11 @@ class Booking extends BaseEntity {
 	protected int $startsAtOff = 0;
 	protected int $endsAt = 0;
 	protected int $endsAtOff = 0;
+	/** The zone each moment was stated in, where the client named one (Field::momentZone()). */
+	protected ?string $startsAtTz = null;
+	protected ?string $endsAtTz = null;
+	protected ?string $outAtTz = null;
+	protected ?string $inAtTz = null;
 	protected ?string $purpose = null;
 	protected string $state = '';
 	protected ?int $outAt = null;
@@ -100,11 +117,15 @@ class Booking extends BaseEntity {
 	protected ?int $outOdo = null;
 	protected ?int $outLevel = null;
 	protected ?string $outNotes = null;
+	/** Who handed the car over: the booker, or the owner or a manager for them. */
+	protected ?string $outBy = null;
 	protected ?int $inAt = null;
 	protected ?int $inAtOff = null;
 	protected ?int $inOdo = null;
 	protected ?int $inLevel = null;
 	protected ?string $inNotes = null;
+	/** Who took it back. */
+	protected ?string $inBy = null;
 	protected ?int $tripId = null;
 	protected ?string $approval = null;
 	/** For the booker and the approvers only. */
@@ -124,6 +145,10 @@ class Booking extends BaseEntity {
 		$this->addType('startsAtOff', Types::INTEGER);
 		$this->addType('endsAt', Types::BIGINT);
 		$this->addType('endsAtOff', Types::INTEGER);
+		$this->addType('startsAtTz', Types::STRING);
+		$this->addType('endsAtTz', Types::STRING);
+		$this->addType('outAtTz', Types::STRING);
+		$this->addType('inAtTz', Types::STRING);
 		$this->addType('purpose', Types::STRING);
 		$this->addType('state', Types::STRING);
 		$this->addType('outAt', Types::BIGINT);
@@ -131,11 +156,13 @@ class Booking extends BaseEntity {
 		$this->addType('outOdo', Types::BIGINT);
 		$this->addType('outLevel', Types::INTEGER);
 		$this->addType('outNotes', Types::STRING);
+		$this->addType('outBy', Types::STRING);
 		$this->addType('inAt', Types::BIGINT);
 		$this->addType('inAtOff', Types::INTEGER);
 		$this->addType('inOdo', Types::BIGINT);
 		$this->addType('inLevel', Types::INTEGER);
 		$this->addType('inNotes', Types::STRING);
+		$this->addType('inBy', Types::STRING);
 		$this->addType('tripId', Types::BIGINT);
 		$this->addType('approval', Types::STRING);
 		$this->addType('approvalComment', Types::STRING);

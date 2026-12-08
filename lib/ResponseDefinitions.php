@@ -37,6 +37,9 @@ namespace OCA\NextFleet;
  *     vin: ?string,
  *     odo_value: ?int,
  *     odo_unit: string,
+ *     volume_unit: string,
+ *     gas_unit: string,
+ *     consumption_unit: string,
  *     purchase_price: ?int,
  *     residual_est: ?int,
  *     currency: ?string,
@@ -68,6 +71,8 @@ namespace OCA\NextFleet;
  *     my_next_booking: ?array{uuid: string, starts_at: int, starts_at_off: int, ends_at: int, ends_at_off: int, approval: ?string},
  *     ever_granted: bool,
  *     uses_cost_centres: bool,
+ *     units_frozen: array{odo_unit: bool, volume_unit: bool, gas_unit: bool},
+ *     unit_change: ?int,
  * }
  *
  * @psalm-type NextFleetReading = array{
@@ -94,6 +99,8 @@ namespace OCA\NextFleet;
  *     started_at_off: int,
  *     ended_at: int,
  *     ended_at_off: int,
+ *     started_at_tz: ?string,
+ *     ended_at_tz: ?string,
  *     start_odo: ?int,
  *     end_odo: ?int,
  *     distance: ?int,
@@ -116,7 +123,7 @@ namespace OCA\NextFleet;
  *
  * @psalm-type NextFleetPartner = array{uuid: string, user_id: string, name: string, address: ?string, note: ?string, created_at: int, updated_at: int}
  * @psalm-type NextFleetPartnerGone = array{uuid: string, deleted_at: int}
- * @psalm-type NextFleetPartnerTrips = array{partner: NextFleetPartner, trips: list<array{vehicle_uuid: string, distance: ?int, trip: NextFleetTrip}>, distance: list<array{per: string, trips: int, distance: int}>}
+ * @psalm-type NextFleetPartnerTrips = array{partner: NextFleetPartner, trips: list<array{vehicle_uuid: string, distance: ?int, per: string, trip: NextFleetTrip}>, distance: list<array{per: string, trips: int, distance: int}>}
  *
  * A cost centre in its owner's list, `user_id`. An archived one is no longer offered.
  *
@@ -134,6 +141,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     filled_at: int,
  *     filled_at_off: int,
+ *     filled_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     energy: string,
@@ -159,6 +167,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     filled_at: int,
  *     filled_at_off: int,
+ *     filled_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     energy: string,
@@ -186,6 +195,7 @@ namespace OCA\NextFleet;
  *     type: ?string,
  *     done_at: int,
  *     done_at_off: int,
+ *     done_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     title: string,
@@ -207,6 +217,7 @@ namespace OCA\NextFleet;
  *     type: ?string,
  *     done_at: int,
  *     done_at_off: int,
+ *     done_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     title: string,
@@ -226,6 +237,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     spent_at: int,
  *     spent_at_off: int,
+ *     spent_at_tz: ?string,
  *     category: ?string,
  *     amount: int,
  *     vat_rate: ?int,
@@ -237,9 +249,11 @@ namespace OCA\NextFleet;
  *     created_by: string,
  * }
  *
- * The consumption one fill-up closes, full tank to full tank.
+ * The consumption one fill-up closes, full tank to full tank. `value` is in `unit`, the vehicle's
+ * consumption unit, for a liquid on a distance counter; where `unit` is null it is the amount's
+ * unit per 100 of `per`, or per hour.
  *
- * @psalm-type NextFleetSegment = array{energy: string, closes: string, filled_at: int, amount: int, distance: int, per: string, value: float}
+ * @psalm-type NextFleetSegment = array{energy: string, closes: string, filled_at: int, amount: int, distance: int, per: string, value: float, unit: ?string}
  *
  * One timeline row: the Entry under the key its `type` names, and what that kind carries beside
  * it (docs/architecture.md#the-timeline).
@@ -248,6 +262,7 @@ namespace OCA\NextFleet;
  *     type: string,
  *     occurred_at: int,
  *     occurred_at_off: int,
+ *     occurred_at_tz: ?string,
  *     odometer?: NextFleetReading,
  *     trip?: NextFleetTrip,
  *     energy?: NextFleetEnergyEntry,
@@ -278,7 +293,7 @@ namespace OCA\NextFleet;
  *
  * A period's consumption per energy, and the wall's side of a charge over the last year.
  *
- * @psalm-type NextFleetPeriod = array{energy: string, amount: int, distance: int, per: string, value: float}
+ * @psalm-type NextFleetPeriod = array{energy: string, amount: int, distance: int, per: string, value: float, unit: ?string}
  * @psalm-type NextFleetRolling = array{amount: int, distance: int, per: string, value: float}
  *
  * What a period cost, and the expenses by category. `hours` is how far the second counter moved;
@@ -300,11 +315,14 @@ namespace OCA\NextFleet;
  * The Statistics screen's range (docs/api.md#statistics): its buckets, the vehicles it counts and
  * whether their costs are, and the costs of those added up in one series per currency. A sum is
  * null where none of them recorded anything, as a NextFleetCost's is. `per_distance` rates those
- * costs per 100 km or per hour, one series per currency and unit, each vehicle's range beside it.
+ * costs per 100 of the counter's distance unit or per hour, one series per currency and unit, each vehicle's range beside it.
  * `consumption` is each vehicle's per energy over the segments that close in the range, the
- * segments themselves only for one vehicle. `co2` is one vehicle's, null for all of them.
+ * segments themselves only for one vehicle; `amount_unit` is what its and their `amount` counts
+ * thousandths of, null for watt-hours. `co2` is one vehicle's, null for all of them.
  * `distance` is the trips by category, one series per unit; `by_driver` each driver's over the
  * range, every driver's only on the vehicles a counted `drivers` says the reader may compare.
+ * A series per unit is per the unit its figures are shown in: each vehicle's own, or with `units`
+ * `mine` the reader's default units, where a counter of hours stays its own (FigureUnits).
  *
  * @psalm-type NextFleetBucket = array{from: int, to: int}
  * @psalm-type NextFleetCounted = array{uuid: string, costs: bool, drivers: bool}
@@ -313,7 +331,7 @@ namespace OCA\NextFleet;
  * @psalm-type NextFleetDistanceCost = array{total: ?int, distance: ?int, value: ?float}
  * @psalm-type NextFleetVehicleDistanceCost = array{uuid: string, range: NextFleetDistanceCost}
  * @psalm-type NextFleetPerDistance = array{currency: string, per: string, buckets: list<NextFleetDistanceCost>, range: NextFleetDistanceCost, vehicles: list<NextFleetVehicleDistanceCost>}
- * @psalm-type NextFleetConsumptionLine = array{uuid: string, energy: string, per: string, amount: int, distance: int, value: float, segments: ?list<NextFleetSegment>}
+ * @psalm-type NextFleetConsumptionLine = array{uuid: string, energy: string, per: string, amount: int, distance: int, value: float, unit: ?string, amount_unit: ?string, segments: ?list<NextFleetSegment>}
  * @psalm-type NextFleetTripDistance = array{trips: int, business: int, private: int, commute: int}
  * @psalm-type NextFleetDistanceSeries = array{per: string, buckets: list<NextFleetTripDistance>, range: NextFleetTripDistance}
  * @psalm-type NextFleetDriver = array{user_id: string, name: string, trips: int, distance: int, business: int}
@@ -348,7 +366,7 @@ namespace OCA\NextFleet;
  *     created_by: string,
  * }
  *
- * A Reminder as a list answers it: its `state` evaluated now, and the day the pace reaches its km.
+ * A Reminder as a list answers it: its `state` evaluated now, and the day the pace reaches its counter point.
  *
  * @psalm-type NextFleetListedReminder = array{
  *     uuid: string,
@@ -424,7 +442,8 @@ namespace OCA\NextFleet;
  * (docs/architecture.md#booking-approval). `created_by` differs from `user_id` where an approver
  * booked for the booker, `created_by_name` names who did, and `seen_at` is when the booker
  * confirmed it, null until then and to anyone but the booker and the approvers
- * (docs/architecture.md#booking-for-a-driver).
+ * (docs/architecture.md#booking-for-a-driver). `out_by` and `in_by` name who handed the car over
+ * and who took it back, null until each happens.
  *
  * @psalm-type NextFleetBooking = array{
  *     uuid: string,
@@ -434,21 +453,27 @@ namespace OCA\NextFleet;
  *     starts_at_off: int,
  *     ends_at: int,
  *     ends_at_off: int,
+ *     starts_at_tz: ?string,
+ *     ends_at_tz: ?string,
  *     purpose: ?string,
  *     state: string,
  *     out_at: ?int,
  *     out_at_off: ?int,
+ *     out_at_tz: ?string,
  *     out_odo: ?int,
  *     out_level: ?int,
  *     out_notes: ?string,
+ *     out_by: ?string,
  *     in_at: ?int,
  *     in_at_off: ?int,
+ *     in_at_tz: ?string,
  *     in_odo: ?int,
  *     in_level: ?int,
  *     in_notes: ?string,
+ *     in_by: ?string,
  *     trip_uuid: ?string,
  *     trip_voided: bool,
- *     trip_draft: ?array{started_at: ?int, started_at_off: ?int, ended_at: ?int, ended_at_off: ?int, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string},
+ *     trip_draft: ?array{started_at: ?int, started_at_off: ?int, started_at_tz: ?string, ended_at: ?int, ended_at_off: ?int, ended_at_tz: ?string, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string},
  *     approval: ?string,
  *     approval_comment: ?string,
  *     approval_by: ?string,
@@ -512,10 +537,31 @@ namespace OCA\NextFleet;
  *
  * A country's average grid factor, and the caller's settings with the jurisdictions to pick from;
  * `owns_shared` says whether the caller owns a vehicle somebody else uses or used, which the
- * default `booking_approval` is for.
+ * default `booking_approval` is for. The Country and the four units are what a new vehicle takes:
+ * stored, or from the region of the caller's locale. `units_since` is when the vehicles began to
+ * name their units: one created earlier took kilometres and litres, whatever its owner measured in.
  *
  * @psalm-type NextFleetGridAverage = array{grams: int, year: int, source: string}
- * @psalm-type NextFleetPreferences = array{preferences: array{jurisdiction: string, dismissed_hints: list<string>, dismissed_logbook_hints: list<string>, reclaim_vat: bool, kpi_period: string, grid_factor: ?int, inbox_folder: ?int, booking_approval: bool, cost_centres: bool}, owns_shared: bool, jurisdictions: list<array{key: string, name: string, logbook_export: bool, mileage_claim: bool, logbook_rules: bool, grid_factor: ?NextFleetGridAverage}>}
+ * @psalm-type NextFleetPreferences = array{preferences: array{jurisdiction: string, odo_unit: string, volume_unit: string, gas_unit: string, consumption_unit: string, dismissed_hints: list<string>, dismissed_logbook_hints: list<string>, dismissed_unit_hints: list<string>, reclaim_vat: bool, kpi_period: string, figure_units: string, grid_factor: ?int, inbox_folder: ?int, booking_approval: bool, cost_centres: bool}, owns_shared: bool, units_since: ?int, jurisdictions: list<array{key: string, name: string, logbook_export: bool, mileage_claim: bool, logbook_rules: bool, grid_factor: ?NextFleetGridAverage}>}
+ *
+ * What a unit change would do (docs/architecture.md#the-unit-change), written nowhere: each unit
+ * that changes, from what to what and whether it converts; the newest live Reading, fill-up and
+ * the tank before and after, each null where there is none; how many values change; and each live
+ * trip whose distance, converted alone, no longer fits its Reading - `distance` as it would be,
+ * `counted` what its converted Reading counts.
+ *
+ * @psalm-type NextFleetUnitPreview = array{
+ *     units: array<string, array{from: string, to: string, convert: bool}>,
+ *     reading: ?array{before: int, after: int},
+ *     fill_up: ?array{energy: string, before: array{odo: ?int, amount: int, unit_price: ?int}, after: array{odo: ?int, amount: int, unit_price: ?int}},
+ *     tank_ml: ?array{before: int, after: int},
+ *     values: int,
+ *     unfit: list<array{uuid: string, started_at: int, started_at_off: int, distance: int, counted: int}>,
+ * }
+ *
+ * A unit change made: the vehicle in its new units, and the change's id, which its undo names.
+ *
+ * @psalm-type NextFleetUnitChange = array{vehicle: NextFleetVehicle, change: int}
  *
  * What importing a file would do (docs/architecture.md#import). A proposal is one source row as the
  * entry it would become: `fields` by the entry routes' names, in their units, empty when the row is
@@ -555,20 +601,25 @@ namespace OCA\NextFleet;
  * A refusal the client can act on: a 400 says what was wrong with the request. `reason` is a word
  * for the refusals a client may want to put into its own words: `currency_in_use`, a vehicle's
  * currency changed after an amount was recorded in it; `end_below_start`, a trip's end counter
- * below its start; `ends_in_future`, a trip arriving more than a day ahead; `not_in_question`, a
- * Reading the chain no longer questions; `no_energy`, fill-ups imported into a vehicle that takes
- * no energy yet.
+ * below its start; `ends_in_future`, a trip arriving more than a day ahead; `logbook_kept`, a unit
+ * conversion of numbers a logbook keeps; `not_in_question`, a Reading the chain no longer
+ * questions; `not_undoable`, a unit change none can undo; `no_energy`, fill-ups imported into a
+ * vehicle that takes no energy yet; `unit_in_use`, a vehicle's unit changed after a value was
+ * recorded in it. With `not_undoable`, `ended` says what came after the change, where something
+ * did: `entry`, a new row with a value in a unit; `edit`, such a value changed; `vehicle`, the
+ * units or the tank edited.
  *
- * @psalm-type NextFleetRefusal = array{message: string, reason?: string}
+ * @psalm-type NextFleetRefusal = array{message: string, reason?: string, ended?: string}
  *
  * A 422: a file an import will not read. `reason` is a word (`too_large`, `binary`, `encoding`, …),
  * `row` where reading stopped, null when no row is to blame.
  *
  * @psalm-type NextFleetImportRefusal = array{message: string, reason: string, row: ?int}
  *
- * A 412 from us, told apart from Nextcloud's own failed CSRF check by `conflict`.
+ * A 412 from us, told apart from Nextcloud's own failed CSRF check by `conflict`. `reason`
+ * `units_changed`: the vehicle's units are no longer those the request's `units` names.
  *
- * @psalm-type NextFleetConflict = array{message: string, conflict: true}
+ * @psalm-type NextFleetConflict = array{message: string, conflict: true, reason?: 'units_changed'}
  *
  * A 409: the booking in the way, as the bookings list shows it.
  *

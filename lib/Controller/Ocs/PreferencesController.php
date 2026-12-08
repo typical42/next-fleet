@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\PreferencesService;
+use OCA\NextFleet\Service\Account\PreferencesService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -22,7 +22,7 @@ use OCP\IUserSession;
 
 /**
  * The caller's own settings through the OCS door: the twin of the internal PreferencesController
- * (docs/api.md). No token, for the reason the twin gives.
+ * (docs/api.md). No token: a user's own setting has no second writer to lose a race against.
  *
  * @psalm-import-type NextFleetPreferences from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions
@@ -60,10 +60,16 @@ class PreferencesController extends OCSController {
 	 * unchanged.
 	 *
 	 * @param string|null $jurisdiction the country new vehicles are kept under, such as de
-	 * @param list<string>|null $dismissed_hints the vehicles whose completeness hint is dismissed, by uuid
-	 * @param list<string>|null $dismissed_logbook_hints the vehicles whose Logbook Mode question is answered, by uuid
+	 * @param string|null $odo_unit the counter unit new vehicles take: km or mi
+	 * @param string|null $volume_unit the volume unit new vehicles take: l, us_gal or uk_gal
+	 * @param string|null $gas_unit the gas unit new vehicles take: kg, m3 or gge
+	 * @param string|null $consumption_unit the consumption unit new vehicles take: l_100km, km_l, mpg_us or mpg_uk
+	 * @param list<string>|null $dismissed_hints vehicles whose completeness hint is dismissed, by uuid, added to those stored
+	 * @param list<string>|null $dismissed_logbook_hints vehicles whose Logbook Mode question is answered, by uuid, added to those stored
+	 * @param list<string>|null $dismissed_unit_hints vehicles whose question about their units is answered, by uuid, added to those stored
 	 * @param bool|null $reclaim_vat the caller reclaims VAT, so figures are net
 	 * @param string|null $kpi_period last-12, this-year, last-year or month
+	 * @param string|null $figure_units what Statistics and Partners show figures in: mine or vehicle
 	 * @param int|null $grid_factor grams of CO₂ per kWh from the caller's tariff, 0 to 2000; null for the country's
 	 * @param int|null $inbox_folder the id of a folder in the caller's Files; null for none
 	 * @param bool|null $booking_approval bookings wait for an answer on every vehicle of the caller's whose booking_approval_rule is default; turned off, what waits there is approved
@@ -78,10 +84,16 @@ class PreferencesController extends OCSController {
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function update(
 		mixed $jurisdiction = null,
+		mixed $odo_unit = null,
+		mixed $volume_unit = null,
+		mixed $gas_unit = null,
+		mixed $consumption_unit = null,
 		mixed $dismissed_hints = null,
 		mixed $dismissed_logbook_hints = null,
+		mixed $dismissed_unit_hints = null,
 		mixed $reclaim_vat = null,
 		mixed $kpi_period = null,
+		mixed $figure_units = null,
 		mixed $grid_factor = null,
 		mixed $inbox_folder = null,
 		mixed $booking_approval = null,

@@ -18,15 +18,18 @@ The seams stay, as internal interfaces:
 
 | Seam | Interface | First implementation |
 |---|---|---|
-| Jurisdiction profile | `IJurisdiction`: key, name, units, currency, defaults for a new vehicle | `de`, `generic` |
+| Jurisdiction profile | `IJurisdiction`: key, name, currency, and the parts below. No unit. | `de`, `generic` |
 | Logbook ruleset | `ILogbookRules`: required fields per category, lock delay, retention, source URL | German Fahrtenbuch ([Logbook mode](architecture.md#logbook-mode)) |
 | Inspection | `IInspectionScheme`: the inspection as a reminder template, by vehicle type | HU/AU |
-| Rates | `IRateProvider`: mileage rate, VAT, emission factors, **each valid from a date** | German rates |
+| Rates | `IRateProvider`: mileage rate and the distance it pays for, VAT, emission factors, **each valid from a date** | German rates |
 | Reports | `IReportRenderer`, `IClaimRenderer`: printable HTML ([ADR 0005](adr/0005-no-pdf-library.md)) | Fahrtenbuch, mileage claim, generic logbook |
 | Importer | `IImporter` in `lib/Import/` | LubeLogger, Spritmonitor |
-| Service templates | `IServiceTemplates`: intervals by market. No law sets them, so no country owns them. | Oil, brake fluid, tyres |
+| Service templates | `IServiceTemplates`: intervals by market, distances in km. No law sets them, so no country owns them. | Oil, brake fluid, tyres |
 
 A country is `lib/Jurisdiction/<Cc>/` plus one line in `Jurisdictions::PROFILES`.
+An inspection due by a month's end, as a sticker names it, also adds its template key to `Jurisdictions::MONTH_END`.
+Its key is its ISO 3166 code in lower case, so a user whose locale names that region gets it for a new vehicle.
+A language spoken in that country above all others may add a line to `Jurisdictions::LANGUAGES`, for a locale without a region.
 Reviewing it means reading one directory.
 Removing it means deleting that directory and its line.
 A key nobody wrote resolves to `generic`, so a vehicle of a country a later release dropped still opens.
@@ -36,7 +39,7 @@ A new country fills only what its rules need.
 A missing seam answers null, and the core asks the vehicle's jurisdiction, never the class.
 
 **`generic` is the other profile.**
-Metric, no currency, no ruleset, no inspection, no rates, but a plain logbook in the reader's language.
+No currency, no ruleset, no inspection, no rates, but a plain logbook in the reader's language.
 Every seam has to cope with a country that answers "I don't know", and `generic` is the test that it does.
 That is why a report that needs a rate is *unavailable* rather than zero.
 
@@ -48,9 +51,10 @@ That is why a report that needs a rate is *unavailable* rather than zero.
 - **Rates are versioned by date, always.**
   A 2024 claim uses the 2024 rate: `IRateProvider::vatRateAt($when)` and its siblings, never a constant.
   The one exception is the grid average, which is published years late: it is the newest figure with its year shown.
-- **Store canonical, display local.**
-  Kilometres, millilitres, cents and UTC in the database, a UK vehicle included.
-  Conversion happens at the edges.
+- **A measured value keeps its unit** ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)).
+  The vehicle names its units, and no country profile states one.
+  A rate names the unit it counts in, and the core converts.
+  Cents and UTC stay the same for every vehicle.
 - **The country is per vehicle**, not per instance.
   A fleet crosses borders.
 - **Rules return findings, not exceptions.**
@@ -70,13 +74,12 @@ That is why a report that needs a rate is *unavailable* rather than zero.
 
 ## The second country is a test
 
-**The UK is the honest test:** miles, mpg, an MOT after three years, pence per mile.
-It breaks every unit assumption hiding in the code, before a second country ships.
-It lives in `tests/Country/`, not in `lib/` ([ADR 0002](adr/0002-uk-is-a-test-jurisdiction.md)).
-A real `uk` ships when a maintainer signs up.
-
-Display units belong to the country profile, not to a user setting.
-They join `IJurisdiction` with the first screen that converts.
+**A test profile is the honest test:** a rate per mile, and an inspection after three years.
+It breaks every assumption that the first country hid in the code, before a second country ships.
+It lives in `tests/Country/Neutral/`, not in `lib/`, and it carries no real country's name, so nobody reads it as that country's law.
+Its currency is `XTS`, the ISO 4217 code for tests, and its sources are on `example.org`.
+The kit prints each profile's pages for a vehicle in kilometres and one in miles.
+A real second country ships when a maintainer signs up.
 
 ## AI assistance
 

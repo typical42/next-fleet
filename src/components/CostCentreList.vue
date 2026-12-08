@@ -12,12 +12,14 @@ import { onMounted, ref } from 'vue'
 import { ConflictError, NotFoundError, RefusedError, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre } from '../services/api.js'
 import { centreWord } from '../utils/costCentres.js'
 import { t } from '../utils/l10n.js'
+import { retriedCreate, retriedEdits } from '../utils/retried.js'
+import { failureWords } from '../utils/failures.js'
 
 /**
  * The user's own list. The route also answers the lists of the owners whose vehicles they drive;
  * those are not theirs to change.
  *
- * @type {import('vue').Ref<import('../services/api.js').CostCentre[]>}
+ * @type {import('vue').Ref<import('../services/api.types.js').CostCentre[]>}
  */
 const centres = ref([])
 const loaded = ref(false)
@@ -50,7 +52,7 @@ onMounted(async () => {
 	try {
 		await read()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 })
 
@@ -75,7 +77,7 @@ async function attempt(work) {
 			editing.value = null
 			await read().catch(() => {})
 		} else {
-			failure.value = (error instanceof RefusedError && REFUSALS[error.reason]?.()) || error.message
+			failure.value = (error instanceof RefusedError && REFUSALS[error.reason]?.()) || failureWords(error)
 		}
 		return false
 	} finally {
@@ -108,10 +110,13 @@ async function reorder() {
 	await read().catch(() => {})
 }
 
-/** @param {import('../services/api.js').CostCentre} written - the record as the server now holds it */
+/** @param {import('../services/api.types.js').CostCentre} written - the record as the server now holds it */
 function replace(written) {
 	centres.value = centres.value.map((one) => (one.uuid === written.uuid ? written : one))
 }
+
+/** The record the fields add, one uuid until an answer comes (docs/api.md#retried-creates). */
+let creation = retriedCreate()
 
 /** Adds what the two fields hold; a refusal leaves them as typed. */
 async function add() {
@@ -119,15 +124,33 @@ async function add() {
 	if (fields === null) {
 		return
 	}
-	await attempt(async () => {
-		centres.value = [...centres.value, await createCostCentre(fields)]
+	const landed = await attempt(async () => {
+		const added = await creation.send(
+			fields,
+			(sent) => createCostCentre(sent),
+			// The form names no archive, so the record keeps the one it may have been given since.
+			(row, corrected) => updateCostCentre(row, { ...corrected, archived: row.archived }),
+		).catch(async (error) => {
+			// The record is there though the correction after it was refused: the list shows it.
+			// attempt() reads it after a conflict itself.
+			if (creation.landed.value && !(error instanceof ConflictError)) {
+				await read().catch(() => {})
+			}
+			throw error
+		})
+		creation = retriedCreate()
+		// A retry's record may be listed already, read after a refusal.
+		centres.value = [...centres.value.filter((one) => one.uuid !== added.uuid), added]
 		code.value = ''
 		name.value = ''
 		await reorder()
 	})
+	if (!landed && creation.behind.value) {
+		failure.value = `${failure.value} ${t('nextfleet', 'This was saved already, without your last changes.')}`
+	}
 }
 
-/** @param {import('../services/api.js').CostCentre} centre - the record to rename */
+/** @param {import('../services/api.types.js').CostCentre} centre - the record to rename */
 function rename(centre) {
 	editing.value = centre.uuid
 	editCode.value = centre.code ?? ''
@@ -135,14 +158,14 @@ function rename(centre) {
 	failure.value = ''
 }
 
-/** @param {import('../services/api.js').CostCentre} centre - the record being renamed */
+/** @param {import('../services/api.types.js').CostCentre} centre - the record being renamed */
 async function saveName(centre) {
 	const fields = named(editCode.value, editName.value)
 	if (fields === null) {
 		return
 	}
 	if (await attempt(async () => {
-		replace(await updateCostCentre(centre, { ...fields, archived: centre.archived }))
+		replace(await edit(centre, fields))
 		await reorder()
 	})) {
 		editing.value = null
@@ -152,22 +175,47 @@ async function saveName(centre) {
 /**
  * An archived record stays on its entries and in the figures; it is no longer offered.
  *
- * @param {import('../services/api.js').CostCentre} centre - the record
+ * @param {import('../services/api.types.js').CostCentre} centre - the record
  * @param {boolean} archived - what it is to be
  */
 async function archive(centre, archived) {
-	await attempt(async () => replace(await updateCostCentre(centre, { code: centre.code, name: centre.name, archived })))
+	await attempt(async () => replace(await edit(centre, { archived })))
+}
+
+/** Each record's edits, which know their own try whose answer was lost. */
+const edition = retriedEdits()
+
+/**
+ * A rename or an archive. The update is a whole record, so the rest goes out as the row it is
+ * written over holds it: after a lost try that landed, that is the row read back, and a rename
+ * sent then does not take back an archive, nor an archive a rename.
+ *
+ * @param {import('../services/api.types.js').CostCentre} centre - the record as listed
+ * @param {{code?: string|null, name?: string, archived?: boolean}} fields - what the click changes
+ * @return {Promise<import('../services/api.types.js').CostCentre>} the record as the server now holds it
+ */
+function edit(centre, fields) {
+	return edition(centre.uuid).send(
+		fields,
+		centre,
+		(row, sent) => updateCostCentre(row, { code: row.code, name: row.name, archived: row.archived, ...sent }),
+		async () => (await listCostCentres()).find((one) => one.uuid === centre.uuid) ?? null,
+	)
 }
 
 /**
  * Asks nothing: the server deletes only a record nothing names, so adding it again is the way back.
  *
- * @param {import('../services/api.js').CostCentre} centre - the record
+ * @param {import('../services/api.types.js').CostCentre} centre - the record
  */
 async function remove(centre) {
 	await attempt(async () => {
 		await deleteCostCentre(centre)
 		centres.value = centres.value.filter((one) => one.uuid !== centre.uuid)
+		// A lost try wrote it: sent again under its uuid, it would answer the deleted record.
+		if (centre.uuid === creation.uuid) {
+			creation = retriedCreate()
+		}
 	})
 }
 </script>

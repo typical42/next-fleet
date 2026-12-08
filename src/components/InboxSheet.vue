@@ -11,15 +11,17 @@ import { computed, ref, watch } from 'vue'
 
 import { attachDocument, NotFoundError } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { DOCUMENT_KINDS, documentKindWord, nameOf } from '../utils/format.js'
+import { DOCUMENT_KINDS, documentKindWord, nameOf } from '../utils/words.js'
 import { ownerSearch, readOwners } from '../utils/owners.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason, failureWords } from '../utils/failures.js'
+import { unattached } from '../utils/papers.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Waiting>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Waiting>} */
 	file: { type: Object, required: true },
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle[]>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>} */
 	vehicles: { type: Array, required: true },
 	/** The vehicle a file was attached to last, picked again: a batch of receipts is one car's. */
 	preferred: { type: String, default: null },
@@ -34,7 +36,7 @@ const offered = computed(() => props.vehicles
 	.filter((vehicle) => may(vehicle, 'log'))
 	.map((vehicle) => ({ id: vehicle.uuid, label: nameOf(vehicle), vehicle })))
 
-/** @type {import('vue').Ref<{id: string, label: string, vehicle: import('../services/api.js').Vehicle}|null>} */
+/** @type {import('vue').Ref<{id: string, label: string, vehicle: import('../services/api.types.js').Vehicle}|null>} */
 const vehicle = ref(offered.value.find((one) => one.id === props.preferred) ?? offered.value[0] ?? null)
 
 const kinds = computed(() => DOCUMENT_KINDS.map((one) => ({ id: one, label: documentKindWord(one) })))
@@ -87,7 +89,7 @@ async function listOwners() {
 	} catch (error) {
 		// A manager can still attach it to the vehicle; anyone else waits for the retry.
 		if (question === asked) {
-			readFailure.value = t('nextfleet', 'The entries and bookings could not be read: {reason}', { reason: error.message })
+			readFailure.value = t('nextfleet', 'The entries and bookings could not be read: {reason}', { reason: failureReason(error) })
 		}
 	} finally {
 		if (question === asked) {
@@ -131,10 +133,7 @@ async function attach() {
 		})
 		emit('attached', chosen.id)
 	} catch (error) {
-		// As in the documents section: a file shared with the person is refused like a missing one.
-		failure.value = error instanceof NotFoundError
-			? t('nextfleet', 'Only a file of your own can be attached, not one shared with you.')
-			: error.message
+		failure.value = error instanceof NotFoundError ? unattached(belongs.value !== null) : failureWords(error)
 	} finally {
 		writing.value = false
 	}

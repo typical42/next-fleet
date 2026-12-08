@@ -8,9 +8,9 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\BackgroundJob;
 
-use OCA\NextFleet\Service\BudgetWarnings;
-use OCA\NextFleet\Service\MailService;
-use OCA\NextFleet\Service\NotificationService;
+use OCA\NextFleet\Service\Reminders\BudgetWarnings;
+use OCA\NextFleet\Service\Reminders\MailService;
+use OCA\NextFleet\Service\Reminders\NotificationService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
 
@@ -32,7 +32,6 @@ class ReminderJob extends TimedJob {
 
 	/**
 	 * @param mixed $argument
-	 * @throws \OCP\DB\Exception
 	 */
 	protected function run($argument): void {
 		$this->notifications->sweep();

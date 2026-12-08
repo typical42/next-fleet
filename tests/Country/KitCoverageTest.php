@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
  * docs/contributing.md#what-a-country-owes-us refuses.
  *
  * Only that direction. A case covering a profile `lib/` does not ship is a test fixture, which
- * is exactly what a UK one is meant to be (docs/adr/0002-uk-is-a-test-jurisdiction.md).
+ * is exactly what the test profile is meant to be (docs/contributing.md#the-second-country-is-a-test).
  */
 class KitCoverageTest extends TestCase {
 	public function testEveryRegisteredProfileTakesTheKit(): void {

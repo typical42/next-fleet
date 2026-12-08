@@ -14,9 +14,10 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, RefusedError, createVehicle, deleteVehicle, getPreferences, getVehicle, listCostCentres, listReminders, recordReading, reminderTemplates, savePreferences, updateEntry, updateVehicle } from '../services/api.js'
+import { ConflictError, OfflineError, RefusedError, UnansweredError, createVehicle, deleteVehicle, getPreferences, getVehicle, listCostCentres, listReminders, recordReading, reminderTemplates, savePreferences, updateEntry, updateVehicle } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { formatDay } from '../utils/format.js'
+import { usePreferencesStore } from '../store/preferences.js'
+import { formatDay } from '../utils/dates.js'
 import { REGISTRATION_HELP } from '../utils/registration.js'
 import BookingRecipients from './BookingRecipients.vue'
 import InspectionSticker from './InspectionSticker.vue'
@@ -141,7 +142,7 @@ function toggle(wrapper, label) {
 
 /**
  * The sheet's own button, whatever it says at the moment: the last of the two the dialog's actions
- * hold, because a failed save renames it (docs/ui.md).
+ * hold, because a failed save renames it (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @param {import('@vue/test-utils').VueWrapper} wrapper - the mounted sheet
  * @return {any} the button that writes
@@ -208,11 +209,19 @@ function labels(part) {
 		.filter(Boolean)
 }
 
+/** @return {import('../services/api.types.js').Settings} the settings of an owner whose locale is en_US */
+function american() {
+	return {
+		preferences: { jurisdiction: 'generic', odo_unit: 'mi', volume_unit: 'us_gal', gas_unit: 'kg', consumption_unit: 'mpg_us', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
+		jurisdictions: [{ key: 'generic', name: 'Generic', logbook_export: false, mileage_claim: false, logbook_rules: false, grid_factor: null }],
+	}
+}
+
 beforeEach(() => {
 	setActivePinia(createPinia())
 	vi.resetAllMocks()
 	vi.mocked(getPreferences).mockResolvedValue({
-		preferences: { jurisdiction: 'de', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null },
+		preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: [], dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null },
 		jurisdictions: [{ key: 'de', name: 'Germany', logbook_export: true, mileage_claim: true, logbook_rules: true, grid_factor: null }, { key: 'generic', name: 'Generic', logbook_export: false, mileage_claim: false, logbook_rules: false, grid_factor: null }],
 	})
 	// No inspection unless a case asks for one (the HU/AU cases below).
@@ -257,6 +266,17 @@ describe('the vehicle sheet, importing', () => {
 
 		await field(wrapper, 'Colour').vm.$emit('update:modelValue', 'blue')
 		expect(button(wrapper, 'Import from a file…').props('disabled')).toBe(false)
+	})
+
+	/** The owner's alone, in a sheet of its own (src/components/UnitSheet.vue). */
+	it('offers the owner to change the units', async () => {
+		const wrapper = await sheet(VEHICLE)
+
+		await button(wrapper, 'Change units…').vm.$emit('click')
+
+		expect(wrapper.emitted('units')).toHaveLength(1)
+		expect(button(await sheet(MANAGED), 'Change units…')).toBeUndefined()
+		expect(button(await sheet(), 'Change units…')).toBeUndefined()
 	})
 
 	it('offers no import to a disposed vehicle, nor while creating one', async () => {
@@ -391,7 +411,10 @@ describe('the vehicle sheet, editing', () => {
 		await flushPromises()
 	})
 
-	/** Everything prefilled, including what the create sheet never asked (docs/ui.md). */
+	/**
+	 * Everything prefilled, including what the create sheet never asked
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
+	 */
 	it('shows the vehicle it was given', async () => {
 		const wrapper = await sheet(VEHICLE)
 
@@ -1014,21 +1037,86 @@ describe('the vehicle sheet, editing', () => {
 		})
 	})
 
-	/** The unit a Reading was counted in is what its number means, so a counted vehicle keeps it. */
-	it('keeps the unit of a vehicle that has readings when it becomes a tractor', async () => {
-		const wrapper = await sheet({ ...VEHICLE, odo_value: 48200 })
+	/**
+	 * A number on the counter means what its unit meant when it was written, so a frozen counter
+	 * keeps it. A reminder by the counter freezes it before any Reading.
+	 */
+	it('keeps a frozen counter unit when the vehicle becomes a tractor, and says so', async () => {
+		const wrapper = await sheet({ ...VEHICLE, odo_value: null, units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false } })
+		expect(wrapper.text()).not.toContain('The counter stays')
 
 		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'tractor', label: 'Tractor' })
 
 		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('km')
+		expect(wrapper.text()).toContain('The counter stays in kilometres: values are already recorded in it.')
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'van', label: 'Van' })
+		expect(wrapper.text()).not.toContain('The counter stays')
 	})
 
-	it('counts hours once a vehicle without readings becomes a tractor', async () => {
-		const wrapper = await sheet({ ...VEHICLE, odo_value: null })
+	it('keeps the counter beside an hour counter that holds values, and says so', async () => {
+		const wrapper = await sheet({ ...VEHICLE, second_unit: 'h', second_value: 812, units_frozen: { odo_unit: false, volume_unit: false, gas_unit: false } })
+
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'tractor', label: 'Tractor' })
+
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('km')
+		expect(wrapper.text()).toContain('The counter stays in kilometres')
+	})
+
+	it('counts hours once a vehicle with nothing on its counter becomes a tractor', async () => {
+		const wrapper = await sheet({ ...VEHICLE, odo_value: null, units_frozen: { odo_unit: false, volume_unit: true, gas_unit: false } })
 
 		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'tractor', label: 'Tractor' })
 
 		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('h')
+		expect(wrapper.text()).not.toContain('The counter stays')
+	})
+
+	/** A conversion elsewhere moved the token: the retry sends the frozen unit as now held, not as first read. */
+	it('sends a frozen unit back as the vehicle read after a conflict holds it', async () => {
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, updated_at: 1700009999, odo_unit: 'mi', units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false } }))
+		const wrapper = await sheet(VEHICLE)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700009999, odo_unit: 'mi' }))
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
+		expect(dropdown(wrapper, 'Counter unit').props('disabled')).toBe(true)
+	})
+
+	/** The vehicle the sheet opened with did not know yet: the refused unit locks, back as it is held. */
+	it('shows the unit the server refused read-only, back as it was', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new RefusedError('volume_unit stays once the vehicle has a liquid fill-up or a tank capacity in it', 'unit_in_use'))
+		const wrapper = await sheet({ ...VEHICLE, volume_unit: 'l', units_frozen: { odo_unit: false, volume_unit: false, gas_unit: false } })
+
+		await dropdown(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'uk_gal', label: 'UK gallons' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Volume unit').props('disabled')).toBe(true)
+		expect(dropdown(wrapper, 'Volume unit').props('modelValue').id).toBe('l')
+		expect(wrapper.text()).toContain('read-only here')
+	})
+
+	/** Only the server knows the deleted rows, so it says which unit stays (docs/api.md). */
+	it('shows a frozen unit read-only, with a line that points to "Change units…"', async () => {
+		const frozen = { ...VEHICLE, energy_types: ['petrol', 'cng'], units_frozen: { odo_unit: true, volume_unit: true, gas_unit: false } }
+		const wrapper = await sheet(frozen)
+
+		expect(dropdown(wrapper, 'Counter unit').props('disabled')).toBe(true)
+		expect(dropdown(wrapper, 'Volume unit').props('disabled')).toBe(true)
+		expect(dropdown(wrapper, 'Gas unit').props('disabled')).toBe(false)
+		expect(dropdown(wrapper, 'Consumption unit').props('disabled')).toBe(false)
+		expect(wrapper.text()).toContain('A unit that already holds values is read-only here. To change it, use "Change units…".')
+		const managed = await sheet({ ...frozen, may: MANAGED.may })
+		expect(managed.text()).toContain('A unit that already holds values is read-only here. The owner can change it with "Change units…".')
+
+		const free = await sheet({ ...VEHICLE, units_frozen: { odo_unit: false, volume_unit: false, gas_unit: false } })
+		expect(dropdown(free, 'Counter unit').props('disabled')).toBe(false)
+		expect(free.text()).not.toContain('read-only here')
 	})
 
 	it('counts engine hours beside the kilometres when asked to', async () => {
@@ -1051,6 +1139,17 @@ describe('the vehicle sheet, editing', () => {
 		await flushPromises()
 
 		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ second_unit: '' }))
+	})
+
+	it('offers engine hours beside miles as beside kilometres', async () => {
+		const wrapper = await sheet({ ...VEHICLE, odo_unit: 'mi', second_unit: 'h' })
+
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
+		expect(toggle(wrapper, 'Also counts engine hours')).toBeDefined()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ odo_unit: 'mi', second_unit: 'h' }))
 	})
 
 	it('offers no second counter when the main one counts hours', async () => {
@@ -1284,6 +1383,96 @@ describe('the vehicle sheet, editing', () => {
 		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The currency cannot change any more: costs or a budget are already recorded in it for this vehicle. If only a budget holds it, the owner can delete the budget.')
 	})
 
+	it('says why the counter unit cannot change once a value is recorded on the counter', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new RefusedError('odo_unit stays once the vehicle has a value on its counter', 'unit_in_use'))
+		const wrapper = await sheet(VEHICLE)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The counter unit cannot change any more: readings, trips, reminders or handovers are already recorded in it for this vehicle. Cancel, then use "Change units…" instead.')
+	})
+
+	it('fills up in the volume unit chosen, and asks the tank in it', async () => {
+		const wrapper = await sheet(VEHICLE)
+
+		expect(dropdown(wrapper, 'Volume unit').props('options').map((/** @type {{ label: string }} */ one) => one.label)).toEqual(['Litres', 'US gallons', 'UK gallons'])
+		await dropdown(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'us_gal', label: 'US gallons' })
+		await field(wrapper, 'Tank size (gal)').vm.$emit('update:modelValue', '15.85')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ volume_unit: 'us_gal', tank_ml: 15850 }))
+	})
+
+	it('says why the volume unit cannot change once fill-ups or a tank size are recorded', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new RefusedError('volume_unit stays once the vehicle has a liquid fill-up or a tank capacity in it', 'unit_in_use'))
+		const wrapper = await sheet(VEHICLE)
+
+		await dropdown(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'uk_gal', label: 'UK gallons' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The volume unit cannot change any more: fill-ups or a tank size are already recorded in it for this vehicle. Cancel, then use "Change units…" instead.')
+	})
+
+	it('shows consumption in the unit chosen', async () => {
+		const wrapper = await sheet(VEHICLE)
+
+		expect(dropdown(wrapper, 'Consumption unit').props('options').map((/** @type {{ label: string }} */ one) => one.label))
+			.toEqual(['Litres per 100 km', 'Kilometres per litre', 'Miles per US gallon', 'Miles per UK gallon'])
+		expect(dropdown(wrapper, 'Consumption unit').props('modelValue')?.id).toBe('l_100km')
+		await dropdown(wrapper, 'Consumption unit').vm.$emit('update:modelValue', { id: 'mpg_uk', label: 'Miles per UK gallon' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ consumption_unit: 'mpg_uk' }))
+	})
+
+	/** A counter of hours has no consumption unit: its figure is per hour. */
+	it('asks no consumption unit of a vehicle that counts hours', async () => {
+		const wrapper = await sheet({ ...VEHICLE, odo_unit: 'h' })
+
+		expect(dropdown(wrapper, 'Consumption unit')).toBeUndefined()
+	})
+
+	/** The refusal names the unit it kept, so a change of several units blames the right one. */
+	it('blames the unit the server kept when several units changed', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new RefusedError('volume_unit stays once the vehicle has a liquid fill-up or a tank capacity in it', 'unit_in_use'))
+		const wrapper = await sheet(VEHICLE)
+
+		await dropdown(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'mi', label: 'Miles' })
+		await dropdown(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'us_gal', label: 'US gallons' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The volume unit cannot change any more: fill-ups or a tank size are already recorded in it for this vehicle. Cancel, then use "Change units…" instead.')
+	})
+
+	it('fills up CNG in the gas unit chosen, where the vehicle takes CNG', async () => {
+		expect(dropdown(await sheet(VEHICLE), 'Gas unit')).toBeUndefined()
+		const wrapper = await sheet({ ...VEHICLE, energy_types: ['petrol', 'cng'] })
+
+		expect(dropdown(wrapper, 'Gas unit').props('options').map((/** @type {{ label: string }} */ one) => one.label)).toEqual(['Kilograms', 'Cubic metres', 'Gasoline gallon equivalents'])
+		expect(dropdown(wrapper, 'Gas unit').props('modelValue')?.id).toBe('kg')
+		await dropdown(wrapper, 'Gas unit').vm.$emit('update:modelValue', { id: 'gge', label: 'Gasoline gallon equivalents' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ gas_unit: 'gge' }))
+	})
+
+	it('says why the gas unit cannot change once CNG fill-ups are recorded', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new RefusedError('gas_unit stays once the vehicle has a CNG fill-up in it', 'unit_in_use'))
+		const wrapper = await sheet({ ...VEHICLE, energy_types: ['petrol', 'cng'] })
+
+		await dropdown(wrapper, 'Gas unit').vm.$emit('update:modelValue', { id: 'm3', label: 'Cubic metres' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The gas unit cannot change any more: CNG fill-ups are already recorded in it for this vehicle. Cancel, then use "Change units…" instead.')
+	})
+
 	/** Litres, kWh and euros on screen, the column's integer on the wire - either decimal mark. */
 	it('sends the decimals as the integers their columns keep', async () => {
 		const wrapper = await sheet(VEHICLE)
@@ -1299,6 +1488,34 @@ describe('the vehicle sheet, editing', () => {
 			battery_wh: '',
 			residual_est: 399999,
 		}))
+	})
+
+	/** The currency in the field, typed or kept, says how many decimals its amounts take. */
+	it('reads money in the decimals of the currency in its field', async () => {
+		const wrapper = await sheet({ ...VEHICLE, currency: 'KWD' })
+
+		await field(wrapper, 'Residual value').vm.$emit('update:modelValue', '1.234')
+		expect(field(wrapper, 'Residual value').props('helperText')).toBe('Saved as KWD 1.230')
+		await field(wrapper, 'Currency').vm.$emit('update:modelValue', 'jpy')
+		await field(wrapper, 'Residual value').vm.$emit('update:modelValue', '5.000')
+		await field(wrapper, 'Purchase price').vm.$emit('update:modelValue', '2500000')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({
+			purchase_price: 250000000,
+			residual_est: 500000,
+			currency: 'JPY',
+		}))
+	})
+
+	it('keeps a stored fraction of a yen the field still shows', async () => {
+		const wrapper = await sheet({ ...VEHICLE, currency: 'JPY', purchase_price: 500050 })
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ purchase_price: 500050 }))
 	})
 
 	it('refuses a decimal it cannot read without writing', async () => {
@@ -1387,6 +1604,190 @@ describe('the vehicle sheet, editing', () => {
 		expect(emitted(wrapper, 'saved').updated_at).toBe(1700000900)
 	})
 
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes the edit as saved when the vehicle read back holds it', 'green', true],
+		['still offers to save anyway when the vehicle read back holds somebody else\'s', 'red', false],
+	])('%s, after a lost answer', async (title, colour, saved) => {
+		vi.mocked(updateVehicle)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockImplementation(async () => /** @type {any} */ ({ ...(vi.mocked(updateVehicle).mock.calls[0]?.[0] ?? VEHICLE), color: colour, updated_at: 1700009999 }))
+		const wrapper = await sheet(VEHICLE)
+
+		await field(wrapper, 'Colour').vm.$emit('update:modelValue', 'green')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2)
+		expect(wrapper.emitted('saved')?.[0]?.[0]).toEqual(saved ? expect.objectContaining({ updated_at: 1700009999, color: 'green' }) : undefined)
+		expect(saveButton(wrapper).text()).toBe(saved ? 'Save' : 'Save anyway')
+	})
+
+	/**
+	 * A hidden fleet setting is nobody's choice on this screen: *Save anyway* writes it as re-read, not
+	 * as the sheet opened on, and it shows as re-read once the re-read says the vehicle is shared.
+	 */
+	it.each([
+		['still only its owner uses it', false],
+		['it was shared meanwhile', true],
+	])('saves the hidden fleet settings through the conflict as re-read when %s', async (_, shared) => {
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...SOLO, ever_granted: shared, updated_at: 1700009999, costs_shared: false, booking_approval_rule: 'always', booking_notices: ['returned'],
+		}))
+		const wrapper = await sheet({ ...SOLO, costs_shared: true, booking_approval_rule: 'default', booking_notices: [] })
+
+		await field(wrapper, 'Colour').vm.$emit('update:modelValue', 'green')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({
+			updated_at: 1700009999,
+			color: 'green',
+			costs_shared: false,
+			booking_approval_rule: 'always',
+			booking_notices: ['returned'],
+		}))
+		expect(headings(wrapper).includes('Bookings')).toBe(shared)
+		if (shared) {
+			expect(dropdown(wrapper, APPROVAL).props('modelValue')).toMatchObject({ id: 'always' })
+			expect(toggle(wrapper, 'Drivers and viewers see costs').props('modelValue')).toBe(false)
+		}
+	})
+
+	/** A hidden unit field the same: the gas unit without CNG, the consumption beside an hour counter. */
+	it.each([
+		['the gas unit of a vehicle without CNG as re-read', {}, { gas_unit: 'gge', consumption_unit: 'l_100km' }],
+		['the consumption of an hour counter as re-read', { odo_unit: 'h' }, { gas_unit: 'gge', consumption_unit: 'km_l' }],
+		['units on screen as shown', { energy_types: ['petrol', 'cng'] }, { gas_unit: 'kg', consumption_unit: 'l_100km' }],
+	])('saves %s through the conflict', async (_, opened, sent) => {
+		const vehicle = { ...VEHICLE, gas_unit: 'kg', consumption_unit: 'l_100km', ...opened }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, gas_unit: 'gge', consumption_unit: 'km_l' }))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700009999, ...sent }))
+	})
+
+	/** The consumption, hidden beside an hour counter that a conversion made a distance, shows as stored. */
+	it('shows the consumption as re-read once a frozen counter is no hour counter any more', async () => {
+		const frozen = { odo_unit: true, volume_unit: false, gas_unit: false }
+		const vehicle = { ...VEHICLE, odo_unit: 'h', consumption_unit: 'l_100km', units_frozen: frozen }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, odo_unit: 'km', consumption_unit: 'km_l' }))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ odo_unit: 'km', consumption_unit: 'km_l' }))
+	})
+
+	/** The other way round: the re-read makes the counter an hour counter, which hides the consumption. */
+	it('saves the consumption as re-read once a frozen counter became an hour counter', async () => {
+		const vehicle = { ...VEHICLE, odo_unit: 'km', consumption_unit: 'l_100km' }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...vehicle, updated_at: 1700009999, odo_unit: 'h', consumption_unit: 'km_l', units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false },
+		}))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ odo_unit: 'h', consumption_unit: 'km_l' }))
+	})
+
+	/** Picked while it showed, a unit is the person's choice, and a read does not take it back. */
+	it('keeps a gas unit picked before CNG was taken off', async () => {
+		const vehicle = { ...VEHICLE, energy_types: ['petrol', 'cng'], gas_unit: 'kg' }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, gas_unit: 'm3' }))
+		const wrapper = await sheet(vehicle)
+		await dropdown(wrapper, 'Gas unit').vm.$emit('update:modelValue', { id: 'gge', label: 'GGE' })
+		await dropdown(wrapper, 'Energy types').vm.$emit('update:modelValue', [{ id: 'petrol', label: 'Petrol' }])
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ energy_types: ['petrol'], gas_unit: 'gge' }))
+	})
+
+	/** A copy older than the one re-read, landing after it, is no news for a hidden field. */
+	it('keeps the hidden fleet settings as re-read when an older copy of the vehicle arrives after', async () => {
+		const opened = { ...SOLO, costs_shared: true }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...opened, updated_at: 1700009999, costs_shared: false }))
+		const wrapper = await sheet(opened)
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		vi.mocked(updateVehicle).mockClear()
+		await wrapper.setProps({ vehicle: { ...opened, updated_at: 1700000500 } })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ costs_shared: false }))
+	})
+
+	/** A hidden field that follows a read is nothing typed: the import still takes the sheet's place. */
+	it('still offers the import when a hidden field follows a new read', async () => {
+		const wrapper = await sheet({ ...SOLO, gas_unit: 'kg', booking_approval_rule: 'default' })
+
+		await wrapper.setProps({ vehicle: { ...SOLO, updated_at: 1700009999, gas_unit: 'gge', booking_approval_rule: 'always' } })
+
+		expect(button(wrapper, 'Import from a file…').props('disabled')).toBe(false)
+	})
+
+	/** On screen, a setting is the person's: the re-read does not overwrite it, as no field's value. */
+	it('saves a fleet setting on screen through the conflict as shown', async () => {
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...VEHICLE, updated_at: 1700009999, costs_shared: false, booking_approval_rule: 'always', booking_notices: ['returned'],
+		}))
+		const wrapper = await sheet({ ...VEHICLE, costs_shared: true, booking_approval_rule: 'default', booking_notices: [] })
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({
+			updated_at: 1700009999,
+			costs_shared: true,
+			booking_approval_rule: 'default',
+			booking_notices: [],
+		}))
+	})
+
+	/** The first grant from this sheet shows the booking rules; they show as that read has them. */
+	it('shows the fleet settings as the screen read them once the vehicle is shared', async () => {
+		const wrapper = await sheet({ ...SOLO, costs_shared: true, booking_approval_rule: 'default' })
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, costs_shared: false, booking_approval_rule: 'never' } })
+
+		expect(dropdown(wrapper, APPROVAL).props('modelValue')).toMatchObject({ id: 'never' })
+		expect(toggle(wrapper, 'Drivers and viewers see costs').props('modelValue')).toBe(false)
+	})
+
 	/**
 	 * A failed re-read leaves the token stale: the message is the failure, the button unchanged.
 	 */
@@ -1416,7 +1817,7 @@ describe('the vehicle sheet, editing', () => {
 
 		expect(deleteVehicle).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-1', updated_at: 1700000000 }))
 		expect(store.list).toEqual([])
-		expect(store.deleted?.updated_at).toBe(1700000800)
+		expect(store.offer).toMatchObject({ kind: 'vehicle', deleted: { updated_at: 1700000800 } })
 		expect(wrapper.emitted('saved')).toBeUndefined()
 	})
 
@@ -1449,27 +1850,113 @@ describe('the vehicle sheet, editing', () => {
 			'This vehicle was changed somewhere else while you had it open. Deleting again removes it as it now stands.',
 		)
 		expect(wrapper.findComponent(NcNoteCard).props('type')).toBe('warning')
-		expect(useVehiclesStore().deleted).toBeNull()
+		expect(useVehiclesStore().offer).toBeNull()
 
 		await button(wrapper, 'Delete vehicle').vm.$emit('click')
 		await flushPromises()
 
 		expect(deleteVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700009999 }))
-		expect(useVehiclesStore().deleted?.uuid).toBe('v-1')
+		expect(useVehiclesStore().offer).toMatchObject({ kind: 'vehicle', deleted: { uuid: 'v-1' } })
 	})
 })
 
 describe('the vehicle sheet, creating', () => {
-	it('asks for five fields and the counter, and nothing else', async () => {
+	it('asks for five fields, the counter and the units, and nothing else', async () => {
+		await usePreferencesStore().load()
+		vi.mocked(getPreferences).mockClear()
 		const wrapper = await sheet()
 
 		expect(wrapper.findAllComponents(NcTextField).map((one) => one.props('label')))
 			.toEqual(['Registration plate', 'Display name', 'Manufacturer', 'Model', 'Counter reading'])
 		expect(wrapper.findAllComponents(NcSelect).map((/** @type {any} */ one) => one.props('inputLabel')))
-			.toEqual(['Engine', 'Vehicle type', 'Counter unit'])
+			.toEqual(['Engine', 'Vehicle type', 'Counter unit', 'Volume unit', 'Consumption unit'])
 		expect(dropdown(wrapper, 'Vehicle type').props('modelValue').id).toBe('car')
 		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('km')
 		expect(getPreferences).not.toHaveBeenCalled()
+	})
+
+	it('starts from the owner\'s units and sends what it shows', async () => {
+		vi.mocked(getPreferences).mockResolvedValue(american())
+		await usePreferencesStore().load()
+		const wrapper = await sheet()
+
+		expect(['Counter unit', 'Volume unit', 'Consumption unit'].map((label) => dropdown(wrapper, label).props('modelValue').id))
+			.toEqual(['mi', 'us_gal', 'mpg_us'])
+		await dropdown(wrapper, 'Volume unit').vm.$emit('update:modelValue', { id: 'l', label: 'Litres' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(createVehicle).toHaveBeenCalledWith(expect.objectContaining({ odo_unit: 'mi', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'mpg_us' }))
+	})
+
+	it('reads the owner\'s units when the app has not yet', async () => {
+		vi.mocked(getPreferences).mockResolvedValue(american())
+		const wrapper = await sheet()
+
+		expect(getPreferences).toHaveBeenCalledOnce()
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
+	})
+
+	it('keeps a unit picked while the owner\'s units were still being read', async () => {
+		/** @type {(settings: any) => void} */
+		let answer = () => {}
+		vi.mocked(getPreferences).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+		const wrapper = await sheet()
+
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'tractor', label: 'Tractor' })
+		answer(american())
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('h')
+		expect(dropdown(wrapper, 'Volume unit').props('modelValue').id).toBe('us_gal')
+	})
+
+	it('leaves the units to the server when the owner\'s units cannot be read', async () => {
+		vi.mocked(getPreferences).mockRejectedValue(new Error('No connection'))
+		const wrapper = await sheet()
+
+		await dropdown(wrapper, 'Consumption unit').vm.$emit('update:modelValue', { id: 'km_l', label: 'Kilometres per litre' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		const [[sent]] = vi.mocked(createVehicle).mock.calls
+		expect(sent.consumption_unit).toBe('km_l')
+		expect(sent).not.toHaveProperty('odo_unit')
+		expect(sent).not.toHaveProperty('volume_unit')
+	})
+
+	/** A unit freezes with its first value: one picked back on purpose is still picked. */
+	it('sends a unit picked and picked back when the owner\'s units cannot be read', async () => {
+		vi.mocked(getPreferences).mockRejectedValue(new Error('No connection'))
+		const wrapper = await sheet()
+
+		await dropdown(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'mi', label: 'Miles' })
+		await dropdown(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'km', label: 'Kilometres' })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		const [[sent]] = vi.mocked(createVehicle).mock.calls
+		expect(sent.odo_unit).toBe('km')
+		expect(sent).not.toHaveProperty('volume_unit')
+	})
+
+	it('gives a tractor\'s hours back to the owner\'s distance', async () => {
+		vi.mocked(getPreferences).mockResolvedValue(american())
+		await usePreferencesStore().load()
+		const wrapper = await sheet()
+
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'tractor', label: 'Tractor' })
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'car', label: 'Car' })
+
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
+	})
+
+	it('asks for the gas unit with a CNG engine only', async () => {
+		const wrapper = await sheet()
+
+		expect(dropdown(wrapper, 'Gas unit')).toBeUndefined()
+		await dropdown(wrapper, 'Engine').vm.$emit('update:modelValue', { id: 'cng', label: 'CNG' })
+		expect(dropdown(wrapper, 'Gas unit').props('modelValue').id).toBe('kg')
 	})
 
 	it('offers the truck', async () => {
@@ -1495,6 +1982,11 @@ describe('the vehicle sheet, creating', () => {
 
 		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'car', label: 'Car' })
 		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('km')
+
+		// A distance in miles stays miles when the type changes; only hours give way.
+		await dropdown(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'mi', label: 'Miles' })
+		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'van', label: 'Van' })
+		expect(dropdown(wrapper, 'Counter unit').props('modelValue').id).toBe('mi')
 
 		await dropdown(wrapper, 'Vehicle type').vm.$emit('update:modelValue', { id: 'generator', label: 'Generator' })
 		await dropdown(wrapper, 'Counter unit').vm.$emit('update:modelValue', { id: 'km', label: 'Kilometres' })
@@ -1530,6 +2022,9 @@ describe('the vehicle sheet, creating', () => {
 			engine: 'electric',
 			vehicle_type: 'car',
 			odo_unit: 'km',
+			volume_unit: 'l',
+			gas_unit: 'kg',
+			consumption_unit: 'l_100km',
 		})
 		expect(recordReading).toHaveBeenCalledWith('v-new', expect.objectContaining({ value: 148320 }))
 		expect(emitted(wrapper, 'created').uuid).toBe('v-new')
@@ -1553,6 +2048,164 @@ describe('the vehicle sheet, creating', () => {
 		const reading = /** @type {{client_uuid: string}} */ (vi.mocked(recordReading).mock.calls[0][1]).client_uuid
 		expect(reading).toMatch(/^[0-9a-f-]{36}$/)
 		expect(reading).not.toBe(first.client_uuid)
+	})
+
+	/** The retry answers the vehicle the lost try wrote, so the sheet writes the correction over it. */
+	it('edits a vehicle whose plate was corrected after a lost answer', async () => {
+		const LANDED = { uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (LANDED))
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1)
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 8' }))
+		expect(vi.mocked(updateVehicle).mock.calls[0][0]).not.toHaveProperty('client_uuid')
+		expect(emitted(wrapper, 'created')).toMatchObject({ plate: 'M-EV 8', updated_at: 1700000900 })
+	})
+
+	/** The vehicle the lost try wrote stands; only the correction is not in it. */
+	it.each([
+		['is refused', new Error('plate is longer than 32 characters'), 'The field Registration plate takes 32 characters at most.'],
+		['meets a change made elsewhere', new ConflictError('stale'), 'This vehicle was changed somewhere else while you had it open. Saving again writes your values over that change.'],
+	])('says the vehicle is saved already when the correction %s', async (_, refusal, words) => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }))
+		vi.mocked(updateVehicle).mockRejectedValueOnce(refusal)
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe(`${words} This was saved already, without your last changes.`)
+	})
+
+	/** Each retry answers the row afresh, so a change made elsewhere says nothing about the try after it. */
+	it('offers no Save anyway once a later try is refused for another reason', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValue(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }))
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('stale'))
+			.mockRejectedValueOnce(new Error('plate is longer than 32 characters'))
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		expect(saveButton(wrapper).text()).toBe('Save anyway')
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2)
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The field Registration plate takes 32 characters at most. This was saved already, without your last changes.')
+		expect(saveButton(wrapper).text()).toBe('Try again')
+	})
+
+	/** "Not added" would be untrue: the Reading the lost try wrote stands. */
+	it('says the first reading is saved already when its correction is refused', async () => {
+		vi.mocked(recordReading).mockRejectedValueOnce(new OfflineError('No connection to the server.'))
+			.mockResolvedValue(/** @type {any} */ ({ uuid: 'r-1', updated_at: 7, value: 148320, read_at: 1700000000, read_at_off: 60 }))
+		vi.mocked(updateEntry).mockRejectedValueOnce(new RefusedError('value is not a counter reading', 'invalid'))
+		const wrapper = await sheet()
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.330')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The server refused this: value is not a counter reading This was saved already, without your last changes.')
+	})
+
+	/** An edit derives no energies from the engine, so the engine the lost try sent stays. */
+	it('keeps the engine after a lost answer, and says why', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+		const wrapper = await sheet()
+		await dropdown(wrapper, 'Engine').vm.$emit('update:modelValue', { id: 'petrol', label: 'Petrol' })
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(true)
+		expect(wrapper.text()).toContain('The last save may have gone through, so the engine stays until a save succeeds.')
+
+		// The vehicle lands; its first Reading does not, so the sheet stays open.
+		vi.mocked(recordReading).mockRejectedValueOnce(new RefusedError('value is not a counter reading', 'invalid'))
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(vi.mocked(createVehicle).mock.calls[1][0]).toMatchObject({ engine: 'petrol' })
+		expect(wrapper.text()).not.toContain('the engine stays')
+	})
+
+	/** A retry does not undo a delete (docs/api.md#retried-creates): the next save is a new vehicle. */
+	it('stays open when the vehicle the lost try wrote was deleted since, and says so', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7', deleted_at: 9 }))
+		const wrapper = await sheet()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.emitted('created')).toBeUndefined()
+		expect(updateVehicle).not.toHaveBeenCalled()
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('This is no longer there: it was deleted somewhere else, or your access to it ended.')
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(false)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		const sent = vi.mocked(createVehicle).mock.calls.map(([fields]) => /** @type {any} */ (fields).client_uuid)
+		expect(sent[1]).toBe(sent[0])
+		expect(sent[2]).not.toBe(sent[0])
+	})
+
+	it('leaves the engine open after a refusal', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new RefusedError('plate is longer than 32 characters', 'invalid'))
+		const wrapper = await sheet()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(false)
+		expect(wrapper.text()).not.toContain('the engine stays')
+	})
+
+	it('edits a first reading corrected after a lost answer, and sends it at the moment first sent', async () => {
+		const LANDED = { uuid: 'r-1', updated_at: 7, value: 148320, read_at: 1700000000, read_at_off: 60 }
+		vi.mocked(recordReading).mockRejectedValueOnce(new OfflineError('No connection to the server.'))
+			.mockResolvedValue(/** @type {any} */ (LANDED))
+		vi.mocked(updateEntry).mockResolvedValue(/** @type {any} */ ({ ...LANDED, value: 148330, updated_at: 8 }))
+		const wrapper = await sheet()
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 0, 15, 8, 30) })
+		try {
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+			vi.setSystemTime(new Date(2026, 0, 15, 8, 35))
+			await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.330')
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+		} finally {
+			vi.useRealTimers()
+		}
+
+		const [first, second] = vi.mocked(recordReading).mock.calls.map(([, reading]) => /** @type {any} */ (reading))
+		expect(second.read_at).toBe(first.read_at)
+		expect(updateEntry).toHaveBeenCalledWith('v-new', 'odometer', LANDED, expect.objectContaining({ value: 148330, read_at: first.read_at }))
+		expect(emitted(wrapper, 'created').uuid).toBe('v-new')
 	})
 
 	it('writes nothing when the counter is not a counter', async () => {

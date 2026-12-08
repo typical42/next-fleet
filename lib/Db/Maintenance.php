@@ -23,6 +23,8 @@ use OCP\DB\Types;
  * @method void setDoneAt(int $doneAt)
  * @method int getDoneAtOff()
  * @method void setDoneAtOff(int $doneAtOff)
+ * @method string|null getDoneAtTz()
+ * @method void setDoneAtTz(?string $doneAtTz)
  * @method int|null getOdo()
  * @method void setOdo(?int $odo)
  * @method int|null getSecondOdo()
@@ -45,10 +47,14 @@ use OCP\DB\Types;
  * @method void setClosedDueOdo(?int $closedDueOdo)
  * @method \DateTime|null getClosedSnoozedUntil()
  * @method void setClosedSnoozedUntil(\DateTime|string|null $closedSnoozedUntil)
+ * @method int|null getClosedSnoozedOff()
+ * @method void setClosedSnoozedOff(?int $closedSnoozedOff)
  * @method int|null getClosedOccurrence()
  * @method void setClosedOccurrence(?int $closedOccurrence)
  * @method \DateTime|null getNextSnoozedUntil()
  * @method void setNextSnoozedUntil(\DateTime|string|null $nextSnoozedUntil)
+ * @method int|null getNextSnoozedOff()
+ * @method void setNextSnoozedOff(?int $nextSnoozedOff)
  * @method int|null getHandedTo()
  * @method void setHandedTo(?int $handedTo)
  * @method int|null getKeptOccurrence()
@@ -70,17 +76,20 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 	 * record says: the other records that close it write them too.
 	 *
 	 * - what the reminder held before the close, which the record keeps: `closedDueDate`,
-	 *   `closedDueOdo`, `closedSnoozedUntil`, `closedOccurrence`;
+	 *   `closedDueOdo`, `closedSnoozedUntil`, `closedSnoozedOff`, `closedOccurrence`;
 	 * - the due the close sets: `nextDueDate`, `nextDueOdo`;
-	 * - what the record's own delete sets, for its undo: `nextSnoozedUntil`, `handedTo`, `tookBack`;
+	 * - what the record's own delete sets, for its undo: `nextSnoozedUntil`, `nextSnoozedOff`, `handedTo`,
+	 *   `tookBack`;
 	 * - what a record below hands up besides the kept values: `keptOccurrence`.
 	 */
-	public const KEPT = ['closedDueDate', 'closedDueOdo', 'closedSnoozedUntil', 'closedOccurrence', 'nextSnoozedUntil', 'handedTo', 'keptOccurrence', 'nextDueDate', 'nextDueOdo', 'tookBack'];
+	public const KEPT = ['closedDueDate', 'closedDueOdo', 'closedSnoozedUntil', 'closedSnoozedOff', 'closedOccurrence', 'nextSnoozedUntil', 'nextSnoozedOff', 'handedTo', 'keptOccurrence', 'nextDueDate', 'nextDueOdo', 'tookBack'];
 
 	protected int $vehicleId = 0;
 	protected ?string $type = null;
 	protected int $doneAt = 0;
 	protected int $doneAtOff = 0;
+	/** The zone it was stated in, where the client named one (Field::momentZone()). */
+	protected ?string $doneAtTz = null;
 	protected ?int $odo = null;
 	protected ?int $secondOdo = null;
 	protected string $title = '';
@@ -98,6 +107,8 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 	protected ?\DateTime $closedDueDate = null;
 	protected ?int $closedDueOdo = null;
 	protected ?\DateTime $closedSnoozedUntil = null;
+	/** The offset that snooze ends at midnight in (Snooze). */
+	protected ?int $closedSnoozedOff = null;
 	/**
 	 * The reminder's occurrence just before this record closed it. Every close sets it, so null
 	 * marks a record from before it was kept, or one that closes no reminder.
@@ -108,6 +119,7 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 	 * taken back, so an undo gives it back. Null while the close is in effect.
 	 */
 	protected ?\DateTime $nextSnoozedUntil = null;
+	protected ?int $nextSnoozedOff = null;
 	/**
 	 * The record that took over what this one kept when taking the close back handed it up, so an
 	 * undo gives that record back what it kept before. Null otherwise. An id, as `reminderId` is.
@@ -143,6 +155,7 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('type', Types::STRING);
 		$this->addType('doneAt', Types::BIGINT);
 		$this->addType('doneAtOff', Types::INTEGER);
+		$this->addType('doneAtTz', Types::STRING);
 		$this->addType('odo', Types::BIGINT);
 		$this->addType('secondOdo', Types::BIGINT);
 		$this->addType('title', Types::STRING);
@@ -154,8 +167,10 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('closedDueDate', Types::DATE);
 		$this->addType('closedDueOdo', Types::BIGINT);
 		$this->addType('closedSnoozedUntil', Types::DATE);
+		$this->addType('closedSnoozedOff', Types::INTEGER);
 		$this->addType('closedOccurrence', Types::INTEGER);
 		$this->addType('nextSnoozedUntil', Types::DATE);
+		$this->addType('nextSnoozedOff', Types::INTEGER);
 		$this->addType('handedTo', Types::BIGINT);
 		$this->addType('keptOccurrence', Types::INTEGER);
 		$this->addType('nextDueDate', Types::DATE);
@@ -179,6 +194,7 @@ class Maintenance extends BaseEntity implements \JsonSerializable, CostCentred {
 			'type' => $this->type,
 			'done_at' => $this->doneAt,
 			'done_at_off' => $this->doneAtOff,
+			'done_at_tz' => $this->doneAtTz,
 			'odo' => $this->odo,
 			'second_odo' => $this->secondOdo,
 			'title' => $this->title,

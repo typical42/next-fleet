@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Listener;
 
-use OCA\NextFleet\Service\ErasureService;
+use OCA\NextFleet\Service\Account\ErasureService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\User\Events\UserDeletedEvent;

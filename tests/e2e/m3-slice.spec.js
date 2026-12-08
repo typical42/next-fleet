@@ -16,7 +16,7 @@ const ago = (days) => Math.floor(Date.now() / 1000) - days * 86400
 test.beforeEach(async ({ page }) => {
 	await login(page)
 	await removeVehicles(page, plates)
-	// The period is a preference kept on the server (lib/Service/PreferencesService.php), so the
+	// The period is a preference kept on the server (lib/Service/Account/PreferencesService.php), so the
 	// picker case below would otherwise leave every later run on the period it chose last.
 	await api(page, { method: 'PUT', path: '/api/preferences', body: { kpi_period: 'last-12', reclaim_vat: false } })
 })
@@ -90,7 +90,8 @@ test('a plug-in hybrid shows both consumptions side by side, and the one at the 
 	await page.goto(appPage)
 	await open(page, plate)
 
-	// Never a blend: a litre and a kilowatt-hour do not add up (docs/ui.md).
+	// Never a blend: a litre and a kilowatt-hour do not add up
+	// (docs/ui.md#one-timeline-not-a-tab-per-table).
 	await expect(tile(page, 'Petrol consumption')).toContainText('6.0 l/100 km')
 	await expect(tile(page, 'Electric consumption')).toContainText('18.0 kWh/100 km')
 	const wall = tile(page, 'Electric, at the charger')
@@ -98,7 +99,10 @@ test('a plug-in hybrid shows both consumptions side by side, and the one at the 
 	await expect(wall).toContainText('charging losses are included')
 })
 
-/** docs/ui.md: every Entry opens from its row, and the way back from a delete is the toast. */
+/**
+ * docs/ui.md#the-entry-sheet-in-detail: every Entry opens from its row, and the way back from a
+ * delete is the toast.
+ */
 test('a fill-up is edited from its row, and deleted and brought back from the toast', async ({ page }) => {
 	const plate = `${plates}edit-${Date.now()}`
 	const vehicle = await vehicleWith(page, plate, ['diesel'])

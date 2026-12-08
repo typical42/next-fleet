@@ -13,8 +13,8 @@ use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Import\Values;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\UserZone;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\Files\File;
 use OCP\Files\IRootFolder;
@@ -36,7 +36,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 class ImportCommand extends Command {
 	/** The dimensions a user states units for; the others have one unit each. */
-	private const ASKED_UNITS = ['distance', 'volume'];
+	private const ASKED_UNITS = ['distance', 'volume', 'gas'];
 
 	public function __construct(
 		private ImportService $import,
@@ -55,7 +55,7 @@ class ImportCommand extends Command {
 			->addArgument('path', InputArgument::REQUIRED, 'the file\'s path in the user\'s Files')
 			->addOption('importer', null, InputOption::VALUE_REQUIRED, 'lubelogger or spritmonitor')
 			->addOption('record-type', null, InputOption::VALUE_REQUIRED, 'what the file holds, e.g. fuel')
-			->addOption('units', null, InputOption::VALUE_REQUIRED, 'the file\'s distance and volume units, e.g. km,l or mi,us_gal')
+			->addOption('units', null, InputOption::VALUE_REQUIRED, 'the file\'s distance, volume and CNG units, e.g. km,l, mi,us_gal,gge or h,l; each value converts to the vehicle\'s')
 			->addOption('date-order', null, InputOption::VALUE_REQUIRED, 'dmy or mdy, when every date fits both')
 			->addOption('energy', null, InputOption::VALUE_REQUIRED, 'the energy of the fill-ups, when the vehicle takes several')
 			->addOption('map', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'a cost category text and what it becomes, e.g. "Steuer:expense.tax" or "Wäsche:skip"')
@@ -67,7 +67,8 @@ class ImportCommand extends Command {
 		$asked = (string)$input->getArgument('user');
 		$vehicleUuid = (string)$input->getArgument('vehicle');
 		try {
-			// The uid as stored, for the reason SeedCommand gives.
+			// The uid as stored: a backend may find `Anna` for `anna`, and grants compare the
+			// stored one.
 			$userId = $this->users->get($asked)?->getUID()
 				?? throw new \InvalidArgumentException('No such user: ' . $asked);
 			$fields = $this->request($input, $userId);
@@ -157,7 +158,8 @@ class ImportCommand extends Command {
 	}
 
 	/**
-	 * `km,l` as the screen's `{distance: km, volume: l}`: each unit names its own dimension.
+	 * `km,l` as the screen's `{distance: km, volume: l}`: each unit names its own dimension, since no
+	 * two dimensions share a unit's name.
 	 *
 	 * @return array<string, string>
 	 * @throws \InvalidArgumentException
@@ -165,7 +167,7 @@ class ImportCommand extends Command {
 	private static function units(mixed $option): array {
 		$dimensions = [];
 		foreach (self::ASKED_UNITS as $dimension) {
-			$dimensions += array_fill_keys(array_keys(Values::UNITS[$dimension]), $dimension);
+			$dimensions += array_fill_keys(Values::units($dimension), $dimension);
 		}
 		$units = [];
 		foreach ($option === null ? [] : explode(',', (string)$option) as $unit) {

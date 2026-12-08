@@ -12,11 +12,11 @@ use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
@@ -239,6 +239,40 @@ class OdometerTest extends TestCase {
 
 		$read = $this->vehicles->find(self::OWNER, $uuid);
 		$this->assertSame([120000, 3400], [$read->getOdoValue(), $read->getSecondValue()]);
+	}
+
+	/**
+	 * An edit that names no counter keeps the one the Entry is on. Once hours are switched off the
+	 * sheet asks for none, and an hour Reading moved onto the km chain would cache hours as km.
+	 */
+	public function testAnEditNamingNoCounterKeepsTheEntryOnItsOwn(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'second_unit' => 'h']);
+		$uuid = $vehicle->getUuid();
+		$this->odometer->record(self::OWNER, $uuid, $this->at(1750000000, 85000));
+		$hours = $this->odometer->record(self::OWNER, $uuid, $this->at(1750086400, 1520) + ['counter' => 'second']);
+		$off = $this->vehicles->update(self::OWNER, $uuid, $this->vehicles->find(self::OWNER, $uuid)->getUpdatedAt(), ['second_unit' => '']);
+
+		$kept = $this->odometer->update(self::OWNER, $uuid, $hours->getUuid(), $hours->getUpdatedAt(), $this->at(1750086400, 1525));
+		// The counter it is on, named again, is no move.
+		$kept = $this->odometer->update(self::OWNER, $uuid, $hours->getUuid(), $kept->getUpdatedAt(), $this->at(1750086400, 1526) + ['counter' => 'second']);
+
+		$this->assertSame([OdoReading::SECOND, 1526], [$kept->getCounter(), $kept->getValue()]);
+		$read = $this->vehicles->find(self::OWNER, $uuid);
+		$this->assertSame([85000, 1526], [$read->getOdoValue(), $read->getSecondValue()]);
+
+		$on = $this->vehicles->update(self::OWNER, $uuid, $off->getUpdatedAt(), ['second_unit' => 'h']);
+		$this->assertSame([85000, 1526], [$on->getOdoValue(), $on->getSecondValue()]);
+	}
+
+	/** A km Reading cannot be moved onto a chain the vehicle no longer counts. */
+	public function testAnEntryCannotMoveOntoHoursSwitchedOff(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'second_unit' => 'h']);
+		$uuid = $vehicle->getUuid();
+		$km = $this->odometer->record(self::OWNER, $uuid, $this->at(1750000000, 85000));
+		$this->vehicles->update(self::OWNER, $uuid, $this->vehicles->find(self::OWNER, $uuid)->getUpdatedAt(), ['second_unit' => '']);
+
+		$this->expectException(\InvalidArgumentException::class);
+		$this->odometer->update(self::OWNER, $uuid, $km->getUuid(), $km->getUpdatedAt(), $this->at(1750000000, 85000) + ['counter' => 'second']);
 	}
 
 	/**

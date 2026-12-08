@@ -37,7 +37,8 @@ describe('NcSelect and NcSelectUsers', () => {
 	/**
 	 * A search field opens the phone's keyboard on a tap, which hides half the sheet and invites
 	 * text the select does not take. Only a list that grows with the fleet or its people, or a long
-	 * code list people search by word, is worth that (docs/ui.md).
+	 * code list people search by word, is worth that
+	 * (docs/ui.md#details-that-decide-whether-it-feels-easy).
 	 */
 	it('say whether their list is searched', () => {
 		const unsaid = tags('NcSelect').filter((tag) => !/\s:?searchable[\s=/>]/.test(tag))

@@ -8,10 +8,12 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Import;
 
+use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Exception\UnreadableCellException;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\Field;
-use OCA\NextFleet\Service\MaintenanceService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Units;
 use OCP\IL10N;
 
 /**
@@ -202,9 +204,10 @@ final class SpritmonitorImporter implements IImporter {
 
 		$zone = Field::zone('tz', $answers['tz'] ?? null);
 		$currency = Answers::currency($answers);
+		$units = Answers::vehicleUnits($answers);
 		$all = [];
 		foreach ($rows as $number => $row) {
-			$cells = new Cells($row, $columns, $marks, $order, $zone, $currency);
+			$cells = new Cells($row, $columns, $marks, $order, $zone, $currency, $units);
 			try {
 				$cells->fits($header);
 				[$kind, $fields] = $read($cells);
@@ -287,8 +290,8 @@ final class SpritmonitorImporter implements IImporter {
 	 */
 	private static function fuel(array $answers, string $distance, string $answered, array $named): \Closure {
 		$energies = array_map(static fn (?string $energy): string => $energy ?? $answered, $named);
-		// A file of charging sessions states no litres; one with any fuel in it does.
-		$volume = array_diff($energies, ['electric', ...self::NO_ENERGY]) === [] ? '' : Answers::unit($answers, 'volume');
+		// A file of charging sessions or CNG states no litres; one with any liquid in it does.
+		$volume = array_diff($energies, ['electric', Energy::GAS, ...self::NO_ENERGY]) === [] ? '' : Answers::unit($answers, 'volume');
 
 		return static function (Cells $cells) use ($answered, $distance, $volume): array {
 			$at = $cells->must('Datum', $cells->moment('Datum'));
@@ -298,7 +301,7 @@ final class SpritmonitorImporter implements IImporter {
 				$cells->refuse('Kraftstoff', $energy);
 			}
 			// `Tankart` 1 full, 2 partial, 3 first: full, with no fill-up before it to measure from.
-			// An empty cell is full, as in the entry sheet (docs/ui.md).
+			// An empty cell is full, as in the entry sheet (docs/ui.md#the-entry-sheet-in-detail).
 			[$full, $missed] = match ($cells->text('Tankart')) {
 				null, '1' => [true, false],
 				'2' => [false, false],
@@ -309,11 +312,15 @@ final class SpritmonitorImporter implements IImporter {
 			return [Proposal::ENERGY, [
 				'filled_at' => $at['at'],
 				'filled_at_off' => $at['off'],
+				'filled_at_tz' => $at['tz'],
 				'energy' => $energy,
 				'odo' => $cells->count('Km-Stand', 'distance', $distance),
-				'amount' => $cells->must('Spritmenge', $energy === 'electric'
-					? $cells->count('Spritmenge', 'energy', 'kwh')
-					: $cells->count('Spritmenge', 'volume', $volume)),
+				// Spritmonitor states CNG in kilograms, whatever its liquids are in.
+				'amount' => $cells->must('Spritmenge', match ($energy) {
+					'electric' => $cells->count('Spritmenge', 'energy', 'kwh'),
+					Energy::GAS => $cells->count('Spritmenge', Units::GAS, 'kg'),
+					default => $cells->count('Spritmenge', Units::VOLUME, $volume),
+				}),
 				'total' => $cells->money('Kosten'),
 				'full_tank' => $full,
 				'missed_previous' => $missed,
@@ -349,6 +356,7 @@ final class SpritmonitorImporter implements IImporter {
 				return [Proposal::MAINTENANCE, [
 					'done_at' => $at['at'],
 					'done_at_off' => $at['off'],
+					'done_at_tz' => $at['tz'],
 					'type' => $what,
 					// A record needs a title: the code's name while it means what it does by default,
 					// else the category text.
@@ -364,6 +372,7 @@ final class SpritmonitorImporter implements IImporter {
 			return [Proposal::EXPENSE, [
 				'spent_at' => $at['at'],
 				'spent_at_off' => $at['off'],
+				'spent_at_tz' => $at['tz'],
 				'category' => $what,
 				'amount' => $cells->must('Kosten', $amount),
 				// An expense has no title.

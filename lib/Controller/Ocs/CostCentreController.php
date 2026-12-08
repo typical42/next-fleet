@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller\Ocs;
 
 use OCA\NextFleet\ResponseDefinitions;
-use OCA\NextFleet\Service\CostCentreService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -68,18 +68,20 @@ class CostCentreController extends OCSController {
 	 *
 	 * @param string|null $code a code such as 4711, unique in the list
 	 * @param string|null $name required: the name, unique in the list
-	 * @return DataResponse<Http::STATUS_CREATED, NextFleetCostCentre, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
+	 * @param string|null $client_uuid a uuid of the client's for the new cost centre: a retry under it answers that cost centre
+	 * @return DataResponse<Http::STATUS_CREATED, NextFleetCostCentre, array{}>|DataResponse<Http::STATUS_OK, NextFleetCostCentre, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
 	 * @throws OCSForbiddenException never
 	 * @throws OCSNotFoundException never
 	 *
 	 * 201: the cost centre
+	 * 200: the cost centre an earlier create under the same `client_uuid` wrote, with its `deleted_at` once deleted
 	 * 400: a field is not what it holds, or another cost centre has the code (`reason` `code_taken`) or the name (`name_taken`)
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
-	public function create(mixed $code = null, mixed $name = null): DataResponse {
-		return $this->read(fn (): DataResponse => new DataResponse(
-			$this->service->create($this->userId(), $this->request->getParams()),
+	public function create(mixed $code = null, mixed $name = null, mixed $client_uuid = null): DataResponse {
+		return $this->read(fn (): DataResponse => $this->created(
+			fn (): array => $this->service->create($this->userId(), $this->request->getParams()),
 			Http::STATUS_CREATED,
 		));
 	}

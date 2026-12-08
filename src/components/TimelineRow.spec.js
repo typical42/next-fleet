@@ -75,7 +75,10 @@ function cost(type, fields, extra = {}) {
 describe('a cost row', () => {
 	const CAR = { ...VEHICLE, currency: 'EUR' }
 
-	/** One figure the person gave (docs/ui.md): the amount, in its energy's unit. */
+	/**
+	 * One figure the person gave (docs/ui.md#one-timeline-not-a-tab-per-table): the amount, in its
+	 * energy's unit.
+	 */
 	it('names a fill-up by its energy and states the amount', () => {
 		const wrapper = row(cost('energy', { energy: 'diesel', amount: 48200, total: 8210, full_tank: true, station: 'Aral Nord' }, { flags: [], readings: [] }), CAR)
 
@@ -86,6 +89,21 @@ describe('a cost row', () => {
 		expect(wrapper.text()).not.toContain('Partial')
 	})
 
+	it('states a fill-up in the volume unit of its vehicle', () => {
+		const text = row(cost('energy', { energy: 'petrol', amount: 10532, total: 3643, full_tank: true }, { flags: [], readings: [] }), { ...CAR, volume_unit: 'us_gal' }).text()
+
+		expect(text).toMatch(/10\.532 (US )?gal/)
+		expect(text).not.toContain(' l')
+	})
+
+	/** An upgraded vehicle's CNG fill-ups read kilograms, their numbers as they were. */
+	it('states a CNG fill-up in the gas unit of its vehicle', () => {
+		const fill = (/** @type {{gas_unit?: string}} */ gasUnit) => row(cost('energy', { energy: 'cng', amount: 4200, total: 588, full_tank: true }, { flags: [], readings: [] }), { ...CAR, energy_types: ['petrol', 'cng'], ...gasUnit }).text()
+
+		expect(fill({})).toMatch(/4\.2 kg/)
+		expect(fill({ gas_unit: 'm3' })).toContain('4.2 m³')
+	})
+
 	it('says a fill-up was partial or missed the one before', () => {
 		const text = row(cost('energy', { energy: 'electric', amount: 13000, full_tank: false, missed_previous: true }, { flags: [], readings: [] }), CAR).text()
 
@@ -94,7 +112,10 @@ describe('a cost row', () => {
 		expect(text).toContain('Previous fill-up not recorded')
 	})
 
-	/** A fill-up closing a segment also shows its consumption (docs/ui.md); one that closes none, nothing. */
+	/**
+	 * A fill-up closing a segment also shows its consumption
+	 * (docs/ui.md#one-timeline-not-a-tab-per-table); one that closes none, nothing.
+	 */
 	it('states the consumption of the segment a fill-up closes', () => {
 		const closing = row(cost('energy', { energy: 'diesel', amount: 30000, full_tank: true }, {
 			flags: [], readings: [], consumption: { value: 6.04, per: 'km' },
@@ -105,6 +126,15 @@ describe('a cost row', () => {
 
 		expect(closing).toContain('6.0 l/100 km')
 		expect(opening).not.toContain('/100 km')
+	})
+
+	it('states a segment in the vehicle\'s consumption unit, and per engine hour in its volume unit', () => {
+		const text = row(cost('energy', { energy: 'diesel', amount: 10000, full_tank: true }, {
+			flags: [], readings: [], consumption: { value: 30, per: 'mi', unit: 'mpg_us' }, consumption_per_hour: { value: 1.2, per: 'h', unit: null },
+		}), { ...CAR, odo_unit: 'mi', volume_unit: 'us_gal' }).text()
+
+		// British English, where a gallon and an mpg are imperial unless they say otherwise.
+		expect(text).toMatch(/30\.0 mpg US.*1\.2 US gal\/h/)
 	})
 
 	/** A km + hours vehicle's fill-up states the segment per engine hour after its figure per 100 km. */
@@ -121,7 +151,10 @@ describe('a cost row', () => {
 		expect(kmOnly).not.toContain('l/h')
 	})
 
-	/** Flags are computed on read and said as words, never as a colour alone (docs/ui.md). */
+	/**
+	 * Flags are computed on read and said as words, never as a colour alone
+	 * (docs/ui.md#one-timeline-not-a-tab-per-table).
+	 */
 	it('says what a fill-up is flagged for, in words', () => {
 		const text = row(cost('energy', { energy: 'diesel', amount: 90000, full_tank: true }, {
 			flags: ['foreign_energy', 'no_price', 'overfilled'],
@@ -189,12 +222,24 @@ describe('a timeline row', () => {
 		expect(row(journey({ distance: 82 })).text()).toContain('Trip')
 	})
 
-	/** The escape hatch is one number at one moment (docs/ui.md), and reads as one. */
+	/**
+	 * The escape hatch is one number at one moment (docs/ui.md#the-entry-sheet-in-detail), and
+	 * reads as one.
+	 */
 	it('says what the counter was read at', () => {
 		const wrapper = row(counter({ value: 148320 }))
 
 		expect(wrapper.text()).toContain('148,320 km')
 		expect(wrapper.text()).toContain('Counter reading')
+	})
+
+	/** A vehicle in miles says miles wherever it states a distance (docs/adr/0014-a-measured-value-keeps-its-unit.md). */
+	it('says miles on a vehicle that counts them', () => {
+		const car = { ...VEHICLE, odo_unit: 'mi' }
+
+		expect(row(counter({ value: 92013 }), car).text()).toContain('92,013 mi')
+		expect(row(journey({ distance: 51 }, { value: 92064, origin: 'derived', flagged: false }), car).text()).toContain('51 mi')
+		expect(row(counter({ value: 92013 }), car).text()).not.toContain('km')
 	})
 
 	/** An hour Reading is on the second chain (rule 4), and says it in that chain's unit. */
@@ -385,8 +430,8 @@ describe('a timeline row', () => {
 	})
 
 	/**
-	 * The unit is the vehicle's own, never a global switch (docs/ui.md): a generator is counted in
-	 * hours, and the kilometres a car covered are hours on it.
+	 * The unit is the vehicle's own, never a global switch (docs/ui.md#languages): a generator is
+	 * counted in hours, and the kilometres a car covered are hours on it.
 	 */
 	it('counts in the vehicle it happened to', () => {
 		const wrapper = row(journey({ distance: 12 }), { uuid: 'v-2', odo_unit: 'h' })

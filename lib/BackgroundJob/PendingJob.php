@@ -9,16 +9,16 @@ declare(strict_types=1);
 namespace OCA\NextFleet\BackgroundJob;
 
 use OCA\NextFleet\AppInfo\Application;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\ErasureService;
-use OCA\NextFleet\Service\GrantService;
+use OCA\NextFleet\Service\Account\ErasureService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
 /**
- * Hourly: finishes what a failure left pending (Service\Pending), and declines the booking
+ * Hourly: finishes what a failure left pending (Service\Account\Pending), and declines the booking
  * requests whose end came unanswered. Its own job, so a sweep that fails cannot hold an erasure
  * up, nor the other way round.
  */

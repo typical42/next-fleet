@@ -30,18 +30,24 @@
                     "starts_at_off",
                     "ends_at",
                     "ends_at_off",
+                    "starts_at_tz",
+                    "ends_at_tz",
                     "purpose",
                     "state",
                     "out_at",
                     "out_at_off",
+                    "out_at_tz",
                     "out_odo",
                     "out_level",
                     "out_notes",
+                    "out_by",
                     "in_at",
                     "in_at_off",
+                    "in_at_tz",
                     "in_odo",
                     "in_level",
                     "in_notes",
+                    "in_by",
                     "trip_uuid",
                     "trip_voided",
                     "trip_draft",
@@ -82,6 +88,14 @@
                         "type": "integer",
                         "format": "int64"
                     },
+                    "starts_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ends_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "purpose": {
                         "type": "string",
                         "nullable": true
@@ -99,6 +113,10 @@
                         "format": "int64",
                         "nullable": true
                     },
+                    "out_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "out_odo": {
                         "type": "integer",
                         "format": "int64",
@@ -113,6 +131,10 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "out_by": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "in_at": {
                         "type": "integer",
                         "format": "int64",
@@ -121,6 +143,10 @@
                     "in_at_off": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "in_at_tz": {
+                        "type": "string",
                         "nullable": true
                     },
                     "in_odo": {
@@ -137,6 +163,10 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "in_by": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "trip_uuid": {
                         "type": "string",
                         "nullable": true
@@ -150,8 +180,10 @@
                         "required": [
                             "started_at",
                             "started_at_off",
+                            "started_at_tz",
                             "ended_at",
                             "ended_at_off",
+                            "ended_at_tz",
                             "start_odo",
                             "end_odo",
                             "purpose",
@@ -168,6 +200,10 @@
                                 "format": "int64",
                                 "nullable": true
                             },
+                            "started_at_tz": {
+                                "type": "string",
+                                "nullable": true
+                            },
                             "ended_at": {
                                 "type": "integer",
                                 "format": "int64",
@@ -176,6 +212,10 @@
                             "ended_at_off": {
                                 "type": "integer",
                                 "format": "int64",
+                                "nullable": true
+                            },
+                            "ended_at_tz": {
+                                "type": "string",
                                 "nullable": true
                             },
                             "start_odo": {
@@ -509,6 +549,12 @@
                         "enum": [
                             true
                         ]
+                    },
+                    "reason": {
+                        "type": "string",
+                        "enum": [
+                            "units_changed"
+                        ]
                     }
                 }
             },
@@ -521,6 +567,8 @@
                     "amount",
                     "distance",
                     "value",
+                    "unit",
+                    "amount_unit",
                     "segments"
                 ],
                 "properties": {
@@ -544,6 +592,14 @@
                     "value": {
                         "type": "number",
                         "format": "double"
+                    },
+                    "unit": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "amount_unit": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "segments": {
                         "type": "array",
@@ -971,6 +1027,7 @@
                     "uuid",
                     "filled_at",
                     "filled_at_off",
+                    "filled_at_tz",
                     "odo",
                     "second_odo",
                     "energy",
@@ -1001,6 +1058,10 @@
                     "filled_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "filled_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -1085,6 +1146,7 @@
                     "uuid",
                     "filled_at",
                     "filled_at_off",
+                    "filled_at_tz",
                     "odo",
                     "second_odo",
                     "energy",
@@ -1114,6 +1176,10 @@
                     "filled_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "filled_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -1230,6 +1296,7 @@
                     "uuid",
                     "spent_at",
                     "spent_at_off",
+                    "spent_at_tz",
                     "category",
                     "amount",
                     "vat_rate",
@@ -1251,6 +1318,10 @@
                     "spent_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "spent_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "category": {
                         "type": "string",
@@ -2097,6 +2168,7 @@
                     "type",
                     "done_at",
                     "done_at_off",
+                    "done_at_tz",
                     "odo",
                     "second_odo",
                     "title",
@@ -2126,6 +2198,10 @@
                     "done_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "done_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -2191,6 +2267,7 @@
                     "type",
                     "done_at",
                     "done_at_off",
+                    "done_at_tz",
                     "odo",
                     "second_odo",
                     "title",
@@ -2219,6 +2296,10 @@
                     "done_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "done_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -2390,6 +2471,7 @@
                             "required": [
                                 "vehicle_uuid",
                                 "distance",
+                                "per",
                                 "trip"
                             ],
                             "properties": {
@@ -2400,6 +2482,9 @@
                                     "type": "integer",
                                     "format": "int64",
                                     "nullable": true
+                                },
+                                "per": {
+                                    "type": "string"
                                 },
                                 "trip": {
                                     "$ref": "#/components/schemas/Trip"
@@ -2473,7 +2558,8 @@
                     "amount",
                     "distance",
                     "per",
-                    "value"
+                    "value",
+                    "unit"
                 ],
                 "properties": {
                     "energy": {
@@ -2493,6 +2579,10 @@
                     "value": {
                         "type": "number",
                         "format": "double"
+                    },
+                    "unit": {
+                        "type": "string",
+                        "nullable": true
                     }
                 }
             },
@@ -2501,6 +2591,7 @@
                 "required": [
                     "preferences",
                     "owns_shared",
+                    "units_since",
                     "jurisdictions"
                 ],
                 "properties": {
@@ -2508,10 +2599,16 @@
                         "type": "object",
                         "required": [
                             "jurisdiction",
+                            "odo_unit",
+                            "volume_unit",
+                            "gas_unit",
+                            "consumption_unit",
                             "dismissed_hints",
                             "dismissed_logbook_hints",
+                            "dismissed_unit_hints",
                             "reclaim_vat",
                             "kpi_period",
+                            "figure_units",
                             "grid_factor",
                             "inbox_folder",
                             "booking_approval",
@@ -2519,6 +2616,18 @@
                         ],
                         "properties": {
                             "jurisdiction": {
+                                "type": "string"
+                            },
+                            "odo_unit": {
+                                "type": "string"
+                            },
+                            "volume_unit": {
+                                "type": "string"
+                            },
+                            "gas_unit": {
+                                "type": "string"
+                            },
+                            "consumption_unit": {
                                 "type": "string"
                             },
                             "dismissed_hints": {
@@ -2533,10 +2642,19 @@
                                     "type": "string"
                                 }
                             },
+                            "dismissed_unit_hints": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
                             "reclaim_vat": {
                                 "type": "boolean"
                             },
                             "kpi_period": {
+                                "type": "string"
+                            },
+                            "figure_units": {
                                 "type": "string"
                             },
                             "grid_factor": {
@@ -2559,6 +2677,11 @@
                     },
                     "owns_shared": {
                         "type": "boolean"
+                    },
+                    "units_since": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "jurisdictions": {
                         "type": "array",
@@ -2703,6 +2826,9 @@
                         "type": "string"
                     },
                     "reason": {
+                        "type": "string"
+                    },
+                    "ended": {
                         "type": "string"
                     }
                 }
@@ -2881,7 +3007,8 @@
                     "amount",
                     "distance",
                     "per",
-                    "value"
+                    "value",
+                    "unit"
                 ],
                 "properties": {
                     "energy": {
@@ -2908,6 +3035,10 @@
                     "value": {
                         "type": "number",
                         "format": "double"
+                    },
+                    "unit": {
+                        "type": "string",
+                        "nullable": true
                     }
                 }
             },
@@ -3576,6 +3707,7 @@
                     "type",
                     "occurred_at",
                     "occurred_at_off",
+                    "occurred_at_tz",
                     "may",
                     "entered_by"
                 ],
@@ -3590,6 +3722,10 @@
                     "occurred_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "occurred_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odometer": {
                         "$ref": "#/components/schemas/Reading"
@@ -3672,6 +3808,8 @@
                     "started_at_off",
                     "ended_at",
                     "ended_at_off",
+                    "started_at_tz",
+                    "ended_at_tz",
                     "start_odo",
                     "end_odo",
                     "distance",
@@ -3707,6 +3845,14 @@
                     "ended_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "started_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ended_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "start_odo": {
                         "type": "integer",
@@ -3856,6 +4002,193 @@
                     }
                 }
             },
+            "UnitChange": {
+                "type": "object",
+                "required": [
+                    "vehicle",
+                    "change"
+                ],
+                "properties": {
+                    "vehicle": {
+                        "$ref": "#/components/schemas/Vehicle"
+                    },
+                    "change": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "UnitPreview": {
+                "type": "object",
+                "required": [
+                    "units",
+                    "reading",
+                    "fill_up",
+                    "tank_ml",
+                    "values",
+                    "unfit"
+                ],
+                "properties": {
+                    "units": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "required": [
+                                "from",
+                                "to",
+                                "convert"
+                            ],
+                            "properties": {
+                                "from": {
+                                    "type": "string"
+                                },
+                                "to": {
+                                    "type": "string"
+                                },
+                                "convert": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "reading": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "before",
+                            "after"
+                        ],
+                        "properties": {
+                            "before": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "after": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "fill_up": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "energy",
+                            "before",
+                            "after"
+                        ],
+                        "properties": {
+                            "energy": {
+                                "type": "string"
+                            },
+                            "before": {
+                                "type": "object",
+                                "required": [
+                                    "odo",
+                                    "amount",
+                                    "unit_price"
+                                ],
+                                "properties": {
+                                    "odo": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true
+                                    },
+                                    "amount": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unit_price": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true
+                                    }
+                                }
+                            },
+                            "after": {
+                                "type": "object",
+                                "required": [
+                                    "odo",
+                                    "amount",
+                                    "unit_price"
+                                ],
+                                "properties": {
+                                    "odo": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true
+                                    },
+                                    "amount": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unit_price": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "tank_ml": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "before",
+                            "after"
+                        ],
+                        "properties": {
+                            "before": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "after": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "values": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unfit": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "uuid",
+                                "started_at",
+                                "started_at_off",
+                                "distance",
+                                "counted"
+                            ],
+                            "properties": {
+                                "uuid": {
+                                    "type": "string"
+                                },
+                                "started_at": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "started_at_off": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "distance": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "counted": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "Vehicle": {
                 "type": "object",
                 "required": [
@@ -3874,6 +4207,9 @@
                     "vin",
                     "odo_value",
                     "odo_unit",
+                    "volume_unit",
+                    "gas_unit",
+                    "consumption_unit",
                     "purchase_price",
                     "residual_est",
                     "currency",
@@ -3904,7 +4240,9 @@
                     "out_with",
                     "my_next_booking",
                     "ever_granted",
-                    "uses_cost_centres"
+                    "uses_cost_centres",
+                    "units_frozen",
+                    "unit_change"
                 ],
                 "properties": {
                     "uuid": {
@@ -3967,6 +4305,15 @@
                         "nullable": true
                     },
                     "odo_unit": {
+                        "type": "string"
+                    },
+                    "volume_unit": {
+                        "type": "string"
+                    },
+                    "gas_unit": {
+                        "type": "string"
+                    },
+                    "consumption_unit": {
                         "type": "string"
                     },
                     "purchase_price": {
@@ -4148,6 +4495,30 @@
                     },
                     "uses_cost_centres": {
                         "type": "boolean"
+                    },
+                    "units_frozen": {
+                        "type": "object",
+                        "required": [
+                            "odo_unit",
+                            "volume_unit",
+                            "gas_unit"
+                        ],
+                        "properties": {
+                            "odo_unit": {
+                                "type": "boolean"
+                            },
+                            "volume_unit": {
+                                "type": "boolean"
+                            },
+                            "gas_unit": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "unit_change": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -4425,7 +4796,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the tank in millilitres"
+                                        "description": "the tank in thousandths of volume_unit"
                                     },
                                     "battery_wh": {
                                         "type": "integer",
@@ -4456,13 +4827,31 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "km, or h for engine hours"
+                                        "description": "km, mi, or h for engine hours; it stays once a counter value is recorded in it"
+                                    },
+                                    "volume_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "l, us_gal or uk_gal, what a liquid is filled in; it stays once a liquid fill-up or tank_ml is in it"
+                                    },
+                                    "gas_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "kg, m3 or gge, what CNG is filled in; it stays once a CNG fill-up is in it"
+                                    },
+                                    "consumption_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "l_100km, km_l, mpg_us or mpg_uk, how a liquid's consumption is shown; it changes at any time"
                                     },
                                     "second_unit": {
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "h, for a vehicle that counts engine hours beside km"
+                                        "description": "h, for a vehicle that counts engine hours beside km or mi"
                                     },
                                     "purchase_price": {
                                         "type": "integer",
@@ -5065,7 +5454,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the tank in millilitres"
+                                        "description": "the tank in thousandths of volume_unit"
                                     },
                                     "battery_wh": {
                                         "type": "integer",
@@ -5096,13 +5485,31 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "km, or h for engine hours"
+                                        "description": "km, mi, or h for engine hours; it stays once a counter value is recorded in it"
+                                    },
+                                    "volume_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "l, us_gal or uk_gal, what a liquid is filled in; it stays once a liquid fill-up or tank_ml is in it"
+                                    },
+                                    "gas_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "kg, m3 or gge, what CNG is filled in; it stays once a CNG fill-up is in it"
+                                    },
+                                    "consumption_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "l_100km, km_l, mpg_us or mpg_uk, how a liquid's consumption is shown; it changes at any time"
                                     },
                                     "second_unit": {
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "h, for a vehicle that counts engine hours beside km"
+                                        "description": "h, for a vehicle that counts engine hours beside km or mi"
                                     },
                                     "purchase_price": {
                                         "type": "integer",
@@ -5862,6 +6269,733 @@
                 }
             }
         },
+        "/ocs/v2.php/apps/nextfleet/api/v1/vehicles/{uuid}/units/preview": {
+            "get": {
+                "operationId": "ocs_unit-preview",
+                "summary": "What a unit change would do",
+                "description": "Written nowhere. Only the owner. Each unit left out or unchanged stays.",
+                "tags": [
+                    "ocs_unit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "uuid",
+                        "in": "path",
+                        "description": "the vehicle",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "odo_unit",
+                        "in": "query",
+                        "description": "the counter unit: km, mi or h",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "volume_unit",
+                        "in": "query",
+                        "description": "l, us_gal or uk_gal",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "gas_unit",
+                        "in": "query",
+                        "description": "kg, m3 or gge",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "convert",
+                        "in": "query",
+                        "description": "the unit columns whose values convert, comma-separated; every other changed unit is relabelled, its numbers kept. Hours and m3 only relabel",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "what the change would do",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/UnitPreview"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "no unit changes, a unit is not one, or a conversion is refused: `logbook_kept` for a vehicle that keeps a logbook",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Refusal"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "the caller does not own this vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "no such vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/ocs/v2.php/apps/nextfleet/api/v1/vehicles/{uuid}/units": {
+            "post": {
+                "operationId": "ocs_unit-change",
+                "summary": "Change a vehicle's units",
+                "description": "Only the owner. A relabel keeps every number; a conversion changes each value once, rounded half up to the whole unit or thousandth it is stored in, gives each changed row a new `updated_at` and an audit row. Under Logbook Mode only a relabel is taken. The answer names the change by `change`, which its undo sends back.",
+                "tags": [
+                    "ocs_unit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's, as read"
+                                    },
+                                    "odo_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the counter unit: km, mi or h"
+                                    },
+                                    "volume_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "l, us_gal or uk_gal"
+                                    },
+                                    "gas_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "kg, m3 or gge"
+                                    },
+                                    "convert": {
+                                        "type": "array",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the unit columns whose values convert; every other changed unit is relabelled",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "uuid",
+                        "in": "path",
+                        "description": "the vehicle",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "the vehicle in its new units, and the change's id",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/UnitChange"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "as for the preview",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Refusal"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "the vehicle or one of its rows changed since it was read",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Conflict"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "the caller does not own this vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "no such vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/ocs/v2.php/apps/nextfleet/api/v1/vehicles/{uuid}/units/undo": {
+            "post": {
+                "operationId": "ocs_unit-undo",
+                "summary": "Undo a vehicle's unit change",
+                "description": "Only the owner, and only until a value in one of the vehicle's units changes: a new row that holds one, such a value changed, or a unit or the tank edited. `ended` in the refusal says which. Every converted value gets back what it was. With `change`, only that change is taken back: a newer one made since ends the undo, as a unit edited does, and one already undone answers the vehicle as it stands. Without, the newest change.",
+                "tags": [
+                    "ocs_unit"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's, as read"
+                                    },
+                                    "change": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the change to take back, as the change answered it; left out, the newest"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "uuid",
+                        "in": "path",
+                        "description": "the vehicle",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "the vehicle in its former units",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Vehicle"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "`not_undoable`, there is no change to undo or a value in a unit changed since (`ended` says which); `logbook_kept`, as for the change, the way back being a conversion too",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Refusal"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "the vehicle changed since it was read",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Conflict"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "the caller does not own this vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "no such vehicle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/ocs/v2.php/apps/nextfleet/api/v1/vehicles/{uuid}/readings": {
             "get": {
                 "operationId": "ocs_odometer-index",
@@ -6110,6 +7244,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a uuid of the client's for the new row: a retry under it answers that row"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6229,7 +7380,7 @@
                         }
                     },
                     "412": {
-                        "description": "a Reading on the chain changed meanwhile; send it again",
+                        "description": "a Reading on the chain changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6400,7 +7551,24 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "main, or second for the engine hours; main when left out"
+                                        "description": "main, or second for the engine hours; left out, the Reading keeps its own"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6499,7 +7667,7 @@
                         }
                     },
                     "412": {
-                        "description": "the Reading changed since `updated_at`; read it again",
+                        "description": "the Reading changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -7371,6 +8539,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "started_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "ended_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -7384,6 +8558,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ended_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, as `started_at_tz`"
                                     },
                                     "start_odo": {
                                         "type": "integer",
@@ -7453,6 +8633,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's; left out, the vehicle's default; null for none"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -7602,7 +8799,7 @@
                         }
                     },
                     "412": {
-                        "description": "a row the trip follows changed meanwhile; send it again",
+                        "description": "a row the trip follows changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -7947,6 +9144,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "started_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "ended_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -7960,6 +9163,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ended_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, as `started_at_tz`"
                                     },
                                     "start_odo": {
                                         "type": "integer",
@@ -8017,6 +9226,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -8115,7 +9341,7 @@
                         }
                     },
                     "412": {
-                        "description": "the trip changed since `updated_at`; read it again",
+                        "description": "the trip changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9001,6 +10227,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "filled_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "energy": {
                                         "type": "string",
                                         "nullable": true,
@@ -9012,14 +10244,14 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "required: millilitres, or watt-hours for electric"
+                                        "description": "required: thousandths of the vehicle's volume_unit for a liquid or of its gas_unit for cng, watt-hours for electric"
                                     },
                                     "unit_price": {
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "tenths of a cent per litre or kWh"
+                                        "description": "tenths of a cent per one of what amount counts thousandths of"
                                     },
                                     "total": {
                                         "type": "integer",
@@ -9090,6 +10322,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's; left out, the vehicle's default; null for none"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -9209,7 +10458,7 @@
                         }
                     },
                     "412": {
-                        "description": "a row the fill-up follows changed meanwhile; send it again",
+                        "description": "a row the fill-up follows changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9536,7 +10785,7 @@
             "put": {
                 "operationId": "ocs_energy-update",
                 "summary": "Edit a fill-up",
-                "description": "Checked against the `updated_at` it carries. A PUT states the whole fill-up: a field left out is emptied.",
+                "description": "Checked against the `updated_at` it carries. A PUT states the whole fill-up: a field left out is emptied, but for the five each says it keeps.",
                 "tags": [
                     "ocs_energy"
                 ],
@@ -9576,6 +10825,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "filled_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "energy": {
                                         "type": "string",
                                         "nullable": true,
@@ -9587,14 +10842,14 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "required: millilitres, or watt-hours for electric"
+                                        "description": "required: thousandths of the vehicle's volume_unit for a liquid or of its gas_unit for cng, watt-hours for electric"
                                     },
                                     "unit_price": {
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "tenths of a cent per litre or kWh"
+                                        "description": "tenths of a cent per one of what amount counts thousandths of; null derives it from the total; left out, the fill-up keeps its own, or derives it again where its total gave it and the total or the amount changed"
                                     },
                                     "total": {
                                         "type": "integer",
@@ -9620,7 +10875,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "home or public"
+                                        "description": "home or public; left out, the fill-up keeps its own unless the energy changed"
                                     },
                                     "full_tank": {
                                         "type": "boolean",
@@ -9638,7 +10893,7 @@
                                         "type": "boolean",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "a DC fast charge"
+                                        "description": "a DC fast charge; left out, the fill-up keeps its own unless the energy or the place changed"
                                     },
                                     "odo": {
                                         "type": "integer",
@@ -9652,13 +10907,30 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the engine hours, on a vehicle that counts them"
+                                        "description": "the engine hours, on a vehicle that counts them; null empties them; left out, the entry keeps its own, and so does a null on a vehicle that no longer counts them"
                                     },
                                     "cost_centre_uuid": {
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -9757,7 +11029,7 @@
                         }
                     },
                     "412": {
-                        "description": "the fill-up changed since `updated_at`; read it again",
+                        "description": "the fill-up changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10386,6 +11658,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "done_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "title": {
                                         "type": "string",
                                         "nullable": true,
@@ -10455,6 +11733,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's; left out, the vehicle's default; null for none"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -10574,7 +11869,7 @@
                         }
                     },
                     "412": {
-                        "description": "a row the record follows changed meanwhile; send it again",
+                        "description": "a row the record follows changed meanwhile; send it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10901,7 +12196,7 @@
             "put": {
                 "operationId": "ocs_maintenance-update",
                 "summary": "Edit a Maintenance Record",
-                "description": "Checked against the `updated_at` it carries. A PUT states the whole record: a field left out is emptied.",
+                "description": "Checked against the `updated_at` it carries. A PUT states the whole record: a field left out is emptied, but for the two each says it keeps.",
                 "tags": [
                     "ocs_maintenance"
                 ],
@@ -10940,6 +12235,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "done_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
                                     },
                                     "title": {
                                         "type": "string",
@@ -10991,7 +12292,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the engine hours, on a vehicle that counts them"
+                                        "description": "the engine hours, on a vehicle that counts them; null empties them; left out, the entry keeps its own, and so does a null on a vehicle that no longer counts them"
                                     },
                                     "closes": {
                                         "type": "string",
@@ -11004,6 +12305,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -11102,7 +12420,7 @@
                         }
                     },
                     "412": {
-                        "description": "the record changed since `updated_at`; read it again",
+                        "description": "the record changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -11731,6 +13049,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "spent_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "amount": {
                                         "type": "integer",
                                         "format": "int64",
@@ -12263,6 +13587,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "spent_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
                                     },
                                     "amount": {
                                         "type": "integer",
@@ -14016,7 +15346,7 @@
             "get": {
                 "operationId": "ocs_statistics-index",
                 "summary": "Statistics over a range",
-                "description": "One vehicle or every one the caller sees, over a range cut into months, or years beyond 24 months, at midnight in the zone `tz`. Costs come in one series per currency, from the vehicles whose costs the caller sees.",
+                "description": "One vehicle or every one the caller sees, over a range cut into months, or years beyond 24 months, at midnight in the zone `tz`. Costs come in one series per currency, from the vehicles whose costs the caller sees. A figure is in each vehicle's units, or with `units` set to `mine` in the caller's default units: then one series holds every distance, and a counter of hours stays its own.",
                 "tags": [
                     "ocs_statistics"
                 ],
@@ -14080,6 +15410,16 @@
                         }
                     },
                     {
+                        "name": "units",
+                        "in": "query",
+                        "description": "`mine` for the caller's default units, `vehicle` (the default) for each vehicle's own",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -14122,7 +15462,7 @@
                         }
                     },
                     "400": {
-                        "description": "the range, the zone or `net` is not one",
+                        "description": "the range, the zone, `net` or `units` is not one",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -14522,6 +15862,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "a uuid of the client's for the new row: a retry under it answers that row"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -14641,7 +15998,7 @@
                         }
                     },
                     "412": {
-                        "description": "never for a create; listed because every write can answer it",
+                        "description": "`reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -15217,6 +16574,23 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "warn on the due date"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -15315,7 +16689,7 @@
                         }
                     },
                     "412": {
-                        "description": "the reminder changed since `updated_at`; read it again",
+                        "description": "the reminder changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -15941,7 +17315,14 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "required: the day it speaks again, YYYY-MM-DD, after today"
+                                        "description": "required: the day it speaks again, YYYY-MM-DD, after today where the caller is"
+                                    },
+                                    "off": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's UTC offset in minutes where `until` starts: the snooze ends at that midnight there. Where the user has a Nextcloud time zone, the later of the two midnights counts, and midnight UTC where neither is known"
                                     }
                                 }
                             }
@@ -16010,7 +17391,7 @@
                         }
                     },
                     "400": {
-                        "description": "`until` is not a day after today, or `updated_at` is missing",
+                        "description": "`until` is not a day after today, `off` is no offset, or `updated_at` is missing",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -17955,7 +19336,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "a uuid of the client's for the new row: a retry under it answers that row"
+                                        "description": "a uuid of the client's for the new grant: a retry under it writes nothing and answers the list, so a role changed in between follows as an update; not taken when the grantee holds a grant already"
                                     }
                                 }
                             }
@@ -19714,7 +21095,7 @@
             "post": {
                 "operationId": "ocs_document-restore",
                 "summary": "Undo a paper's detach",
-                "description": "No token, for the reason detaching takes none. A paper already back, or whose file is on the same row again, stays as it is.",
+                "description": "No token: nothing edits a paper, so there is no change to lose. A paper already back, or whose file is on the same row again, stays as it is.",
                 "tags": [
                     "ocs_document"
                 ],
@@ -19983,7 +21364,7 @@
                                         "type": "object",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "required: `distance` km or mi, and for fuel `volume` l, us_gal or uk_gal",
+                                        "description": "required: the file's, each value converted from them to the vehicle's: `distance` km, mi or h, and for fuel `volume` l, us_gal or uk_gal, and for a lubelogger fuel file of CNG `gas` kg, m3 or gge, kg when left out",
                                         "additionalProperties": {
                                             "type": "string"
                                         }
@@ -21162,6 +22543,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "starts_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, kept where it gives that offset; left out, a change keeps the stored one while it does"
+                                    },
                                     "ends_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -21175,6 +22562,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ends_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, as `starts_at_tz`"
                                     },
                                     "purpose": {
                                         "type": "string",
@@ -21502,6 +22895,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "starts_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, kept where it gives that offset; left out, a change keeps the stored one while it does"
+                                    },
                                     "ends_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -21515,6 +22914,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ends_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, as `starts_at_tz`"
                                     },
                                     "purpose": {
                                         "type": "string",
@@ -22002,7 +23407,7 @@
             "post": {
                 "operationId": "ocs_booking-check-out",
                 "summary": "Take the car",
-                "description": "At the moment the server stamps. No token: what counts is the state the booking is in now.",
+                "description": "At the moment the server stamps, by the caller, whom `out_by` names. Without a token, what counts is the state the booking is in now.",
                 "tags": [
                     "ocs_booking"
                 ],
@@ -22035,6 +23440,12 @@
                                         "default": null,
                                         "description": "required: the caller's UTC offset in minutes now"
                                     },
+                                    "at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's IANA zone, kept where it gives `at_off` now"
+                                    },
                                     "level": {
                                         "type": "integer",
                                         "format": "int64",
@@ -22047,6 +23458,30 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "the state it is in"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the booking's `updated_at` as the caller read it; a retry after a lost answer sends it, to hear 412 rather than the state its first try left"
                                     }
                                 }
                             }
@@ -22175,7 +23610,7 @@
                         }
                     },
                     "412": {
-                        "description": "another write to the booking raced this one; read it again",
+                        "description": "the booking changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22295,7 +23730,7 @@
             "post": {
                 "operationId": "ocs_booking-check-in",
                 "summary": "Give the car back",
-                "description": "As check-out took it; answered with the trip to log as `trip_draft`.",
+                "description": "As check-out took it, by the caller, whom `in_by` names; answered with the trip to log as `trip_draft`.",
                 "tags": [
                     "ocs_booking"
                 ],
@@ -22328,6 +23763,12 @@
                                         "default": null,
                                         "description": "required: the caller's UTC offset in minutes now"
                                     },
+                                    "at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's IANA zone, kept where it gives `at_off` now"
+                                    },
                                     "level": {
                                         "type": "integer",
                                         "format": "int64",
@@ -22340,6 +23781,30 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "the state it is in"
+                                    },
+                                    "units": {
+                                        "type": "object",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the vehicle's units as the form showed them; a unit that changed since refuses the write",
+                                        "properties": {
+                                            "odo_unit": {
+                                                "type": "string"
+                                            },
+                                            "volume_unit": {
+                                                "type": "string"
+                                            },
+                                            "gas_unit": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "as check-out takes it"
                                     }
                                 }
                             }
@@ -22438,7 +23903,7 @@
                         }
                     },
                     "412": {
-                        "description": "another write to the booking raced this one; read it again",
+                        "description": "the booking changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -23830,11 +25295,35 @@
                                         "default": null,
                                         "description": "the country new vehicles are kept under, such as de"
                                     },
+                                    "odo_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the counter unit new vehicles take: km or mi"
+                                    },
+                                    "volume_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the volume unit new vehicles take: l, us_gal or uk_gal"
+                                    },
+                                    "gas_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the gas unit new vehicles take: kg, m3 or gge"
+                                    },
+                                    "consumption_unit": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the consumption unit new vehicles take: l_100km, km_l, mpg_us or mpg_uk"
+                                    },
                                     "dismissed_hints": {
                                         "type": "array",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the vehicles whose completeness hint is dismissed, by uuid",
+                                        "description": "vehicles whose completeness hint is dismissed, by uuid, added to those stored",
                                         "items": {
                                             "type": "string"
                                         }
@@ -23843,7 +25332,16 @@
                                         "type": "array",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the vehicles whose Logbook Mode question is answered, by uuid",
+                                        "description": "vehicles whose Logbook Mode question is answered, by uuid, added to those stored",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "dismissed_unit_hints": {
+                                        "type": "array",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "vehicles whose question about their units is answered, by uuid, added to those stored",
                                         "items": {
                                             "type": "string"
                                         }
@@ -23859,6 +25357,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "last-12, this-year, last-year or month"
+                                    },
+                                    "figure_units": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "what Statistics and Partners show figures in: mine or vehicle"
                                     },
                                     "grid_factor": {
                                         "type": "integer",
@@ -25260,6 +26764,16 @@
                         }
                     },
                     {
+                        "name": "units",
+                        "in": "query",
+                        "description": "`mine` for each trip's distance in the caller's default unit, `vehicle` (the default) for its vehicle's",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -25302,7 +26816,7 @@
                         }
                     },
                     "400": {
-                        "description": "the period is not one",
+                        "description": "the period or `units` is not one",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -25628,6 +27142,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: the name, unique in the list"
+                                    },
+                                    "client_uuid": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "a uuid of the client's for the new cost centre: a retry under it answers that cost centre"
                                     }
                                 }
                             }
@@ -25649,6 +27169,36 @@
                 "responses": {
                     "201": {
                         "description": "the cost centre",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/CostCentre"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "the cost centre an earlier create under the same `client_uuid` wrote, with its `deleted_at` once deleted",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -26498,6 +28048,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: whether the amount is net of VAT; the costs are counted the same way"
+                                    },
+                                    "client_uuid": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "a uuid of the client's for the new budget: a retry under it answers that budget"
                                     }
                                 }
                             }
@@ -26528,6 +28084,36 @@
                 "responses": {
                     "201": {
                         "description": "the budget",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Budget"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "the budget an earlier create under the same `client_uuid` wrote",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -27313,6 +28899,10 @@
             "description": "The vehicle routes the web UI uses. Every rule lives in VehicleService, so what happens here is the translation between a request and an answer (docs/adr/0009-the-ocs-api-v1-is-the-public-contract.md)."
         },
         {
+            "name": "unit",
+            "description": "A vehicle's unit change for the web UI: its preview, the change and its undo (docs/architecture.md#the-unit-change). The rules live in UnitChange."
+        },
+        {
             "name": "odometer",
             "description": "The readings that hang off one vehicle. Every rule lives in OdometerService (docs/architecture.md#odometer-rules), including the access check."
         },
@@ -27342,11 +28932,11 @@
         },
         {
             "name": "booking_recipient",
-            "description": "Who hears of one vehicle's bookings. Every rule lives in RecipientService, including the access check; no token, for the reason RecipientController gives."
+            "description": "Who hears of one vehicle's bookings. Every rule lives in RecipientService, including the access check. Each route answers with the list as it now stands, so there is no token: each write names one person, and an add sets the events it sends, so the last such add stands."
         },
         {
             "name": "grant",
-            "description": "Who else may use one vehicle. Every rule lives in GrantService, the access check included. Each route answers with the list as it now stands, and there is no token for the reason RecipientController gives: only the owner writes it, and each write names its grantee."
+            "description": "Who else may use one vehicle. Every rule lives in GrantService, the access check included. Each route answers with the list as it now stands, and there is no token: only the owner writes it, and each write names its grantee."
         },
         {
             "name": "document",
@@ -27401,6 +28991,10 @@
             "description": "The vehicles through the OCS door: the twin of the internal VehicleController, over the same service calls (docs/api.md)."
         },
         {
+            "name": "ocs_unit",
+            "description": "A vehicle's unit change through the OCS door: the twin of the internal UnitController, over the same service calls (docs/api.md)."
+        },
+        {
             "name": "ocs_odometer",
             "description": "A vehicle's Readings through the OCS door: the twin of the internal OdometerController (docs/api.md, docs/architecture.md#odometer-rules)."
         },
@@ -27438,19 +29032,19 @@
         },
         {
             "name": "ocs_recipient",
-            "description": "Who one vehicle's reminders go to, through the OCS door: the twin of the internal RecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token, for the reason the twin gives. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
+            "description": "Who one vehicle's reminders go to, through the OCS door: the twin of the internal RecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token: adding and removing one person commute. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_booking_recipient",
-            "description": "Who hears of one vehicle's bookings, through the OCS door: the twin of the internal BookingRecipientController (docs/api.md), answering as RecipientController does."
+            "description": "Who hears of one vehicle's bookings, through the OCS door: the twin of the internal BookingRecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token: each write names one person, and an add sets the events it sends, so the last such add stands. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_grant",
-            "description": "Who else may use one vehicle, through the OCS door: the twin of the internal GrantController (docs/api.md). The owner reads and writes the list; a grantee reads and leaves their own access. Each answer is what the caller now holds or the list as it now stands, and no write carries a token, for the reason the twin gives; a 412 is still answered as the twin answers it (RecipientController)."
+            "description": "Who else may use one vehicle, through the OCS door: the twin of the internal GrantController (docs/api.md). The owner reads and writes the list; a grantee reads and leaves their own access. Each answer is what the caller now holds or the list as it now stands, and no write carries a token: only the owner writes the list, and each write names its grantee. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_document",
-            "description": "One vehicle's papers through the OCS door: the twin of the internal DocumentController, all but the download, which stays a link (docs/api.md#downloads). Each answer is the list as it now stands, and no write carries a token, for the reason the twin gives; a 412 is still answered as the twin answers it (RecipientController)."
+            "description": "One vehicle's papers through the OCS door: the twin of the internal DocumentController, all but the download, which stays a link (docs/api.md#downloads). Each answer is the list as it now stands, and no write carries a token: nothing edits a paper. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_import",
@@ -27462,7 +29056,7 @@
         },
         {
             "name": "ocs_preferences",
-            "description": "The caller's own settings through the OCS door: the twin of the internal PreferencesController (docs/api.md). No token, for the reason the twin gives."
+            "description": "The caller's own settings through the OCS door: the twin of the internal PreferencesController (docs/api.md). No token: a user's own setting has no second writer to lose a race against."
         },
         {
             "name": "ocs_inbox",

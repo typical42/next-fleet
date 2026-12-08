@@ -9,7 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Import;
 
 use OCA\NextFleet\Exception\RefusedException;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * The answers every importer reads (IImporter::propose()), each checked before any row: a wrong
@@ -24,17 +25,40 @@ final class Answers {
 
 	/**
 	 * @param array<string, mixed> $answers
-	 * @param string $dimension a key of Values::UNITS
+	 * @param string $dimension a kind of Units
+	 * @param ?string $unsaid the unit read when the user names none; null to refuse that
 	 * @return string the unit of that dimension the user named
 	 * @throws \InvalidArgumentException
 	 */
-	public static function unit(array $answers, string $dimension): string {
-		$unit = $answers['units'][$dimension] ?? null;
-		if (!is_string($unit) || !isset(Values::UNITS[$dimension][$unit])) {
-			throw new \InvalidArgumentException('units.' . $dimension . ' is one of ' . implode(', ', array_keys(Values::UNITS[$dimension])));
+	public static function unit(array $answers, string $dimension, ?string $unsaid = null): string {
+		$unit = $answers['units'][$dimension] ?? $unsaid;
+		if (!is_string($unit) || !in_array($unit, Values::units($dimension), true)) {
+			throw new \InvalidArgumentException('units.' . $dimension . ' is one of ' . implode(', ', Values::units($dimension)));
 		}
 
 		return $unit;
+	}
+
+	/**
+	 * The units the vehicle stores each kind in, which every value is converted into. A kind
+	 * left out is its first unit, as a vehicle that states nothing counts.
+	 *
+	 * @param array<string, mixed> $answers `vehicle_units`, kind of Units => unit
+	 * @return array<string, string> for distance, volume and gas
+	 * @throws \InvalidArgumentException
+	 */
+	public static function vehicleUnits(array $answers): array {
+		$given = $answers['vehicle_units'] ?? [];
+		$units = [];
+		foreach ([Units::DISTANCE, Units::VOLUME, Units::GAS] as $kind) {
+			$unit = is_array($given) ? ($given[$kind] ?? Values::units($kind)[0]) : null;
+			if (!is_string($unit) || !in_array($unit, Values::units($kind), true)) {
+				throw new \InvalidArgumentException('vehicle_units.' . $kind . ' is one of ' . implode(', ', Values::units($kind)));
+			}
+			$units[$kind] = $unit;
+		}
+
+		return $units;
 	}
 
 	/**

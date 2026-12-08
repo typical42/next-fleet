@@ -16,7 +16,7 @@ use OCP\IL10N;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A LubeLogger export, one file per record type, becomes entries in this app's units. The files
+ * A LubeLogger export, one file per record type, becomes entries in the vehicle's units. The files
  * under tests/Fixture/import/ are written from LubeLogger's headers; their README names the source.
  */
 class LubeLoggerImporterTest extends TestCase {
@@ -130,7 +130,7 @@ class LubeLoggerImporterTest extends TestCase {
 	}
 
 	/** The fixture's dates carry .NET's midnight, `12:00:00 AM`: a day, read as a date alone is. */
-	public function testFuelUpsBecomeEnergyEntriesInCanonicalUnits(): void {
+	public function testFuelUpsBecomeEnergyEntriesInTheVehiclesUnits(): void {
 		$proposals = $this->propose('fuel', 'lubelogger-fuel.csv');
 
 		$this->assertSame([], $proposals->open);
@@ -141,6 +141,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => self::noon('2026-03-14'),
 			'filled_at_off' => -300,
+			'filled_at_tz' => 'America/Chicago',
 			'energy' => 'petrol',
 			'odo' => 83686,
 			'amount' => 39747,
@@ -162,6 +163,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => (new \DateTimeImmutable('2026-03-14T12:00:00+01:00'))->getTimestamp(),
 			'filled_at_off' => 60,
+			'filled_at_tz' => 'Europe/Berlin',
 			'energy' => 'diesel',
 			'odo' => 52000,
 			'amount' => 40500,
@@ -221,13 +223,121 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame(12000, $proposals->all[0]->fields['odo']);
 	}
 
+	/** CNG is no volume of liquid: its number comes over as kilograms, whatever the volume answer. */
+	public function testACngFillUpKeepsItsNumberInKilograms(): void {
+		[$header, $rows] = self::csv("Date,Odometer,FuelConsumed,Cost\n2026-03-14,12000,12.34,17.90\n");
+
+		$proposals = $this->importer->propose('fuel', $header, $rows, ['units' => ['distance' => 'km', 'volume' => 'us_gal'], 'energy' => 'cng', 'tz' => 'Europe/Berlin']);
+
+		$this->assertSame(12340, $proposals->all[0]->fields['amount']);
+	}
+
+	/** A file in the vehicle's own units keeps every number as written. */
+	public function testAFileInTheVehiclesUnitsKeepsEachNumber(): void {
+		$proposals = $this->propose('fuel', 'lubelogger-fuel.csv', self::US + ['vehicle_units' => ['distance' => 'mi', 'volume' => 'us_gal', 'gas' => 'kg']]);
+
+		$this->assertSame([52000, 10500, 4250], [
+			$proposals->all[0]->fields['odo'],
+			$proposals->all[0]->fields['amount'],
+			$proposals->all[0]->fields['total'],
+		]);
+	}
+
+	/** Each value converts once, from the unit the user names to the vehicle's, half up. */
+	public function testAFileInOtherUnitsConvertsToTheVehiclesUnits(): void {
+		[$header, $rows] = self::csv("Date,Odometer,FuelConsumed\n2026-03-14,100000,40\n");
+
+		$proposal = $this->importer->propose('fuel', $header, $rows, [
+			'units' => ['distance' => 'km', 'volume' => 'l'],
+			'vehicle_units' => ['distance' => 'mi', 'volume' => 'us_gal', 'gas' => 'kg'],
+			'energy' => 'petrol',
+			'tz' => 'UTC',
+		])->all[0];
+
+		// 62137.119 mi and 10.566882 US gal.
+		$this->assertSame([62137, 10567], [$proposal->fields['odo'], $proposal->fields['amount']]);
+	}
+
+	/** LubeLogger keeps CNG in kilograms; a vehicle in GGE takes them converted. */
+	public function testACngFillUpConvertsToTheVehiclesGasUnit(): void {
+		[$header, $rows] = self::csv("Date,Odometer,FuelConsumed,Cost\n2026-03-14,12000,12.34,17.90\n");
+
+		$proposal = $this->importer->propose('fuel', $header, $rows, [
+			'units' => ['distance' => 'km'],
+			'vehicle_units' => ['distance' => 'km', 'volume' => 'l', 'gas' => 'gge'],
+			'energy' => 'cng',
+			'tz' => 'UTC',
+		])->all[0];
+
+		// 12.34 kg ÷ 2.5673328142 kg = 4.806545 GGE.
+		$this->assertSame(4807, $proposal->fields['amount']);
+	}
+
+	/** LubeLogger keeps no unit for CNG: the user names it, as the volume, and a vehicle in it keeps each number. */
+	public function testACngFillUpIsReadInTheGasUnitTheUserNames(): void {
+		$cng = static fn (string $gas): array => [
+			'units' => ['distance' => 'km', 'gas' => $gas],
+			'vehicle_units' => ['distance' => 'km', 'volume' => 'l', 'gas' => $gas],
+			'energy' => 'cng',
+			'tz' => 'UTC',
+		];
+		$amount = function (array $answers): mixed {
+			[$header, $rows] = self::csv("Date,Odometer,FuelConsumed,Cost\n2026-03-14,12000,12.34,17.90\n");
+
+			return $this->importer->propose('fuel', $header, $rows, $answers)->all[0]->fields['amount'];
+		};
+
+		$this->assertSame(12340, $amount($cng('gge')));
+		$this->assertSame(12340, $amount($cng('m3')));
+		// 12.34 GGE × 2.5673328142 kg = 31.680887 kg.
+		$this->assertSame(31681, $amount(['units' => ['distance' => 'km', 'gas' => 'gge'], 'vehicle_units' => ['gas' => 'kg']] + $cng('kg')));
+	}
+
+	public function testAGasUnitOfAnotherKindIsRefused(): void {
+		$this->expectException(\InvalidArgumentException::class);
+		$this->propose('fuel', 'lubelogger-fuel.csv', ['units' => ['distance' => 'km', 'gas' => 'l'], 'energy' => 'cng', 'tz' => 'UTC']);
+	}
+
+	/** A cubic metre of gas has no mass to convert by, so the row is left out and says why. */
+	public function testACngFillUpIntoAVehicleInCubicMetresIsUnreadable(): void {
+		[$header, $rows] = self::csv("Date,Odometer,FuelConsumed,Cost\n2026-03-14,12000,12.34,17.90\n");
+
+		$proposal = $this->importer->propose('fuel', $header, $rows, [
+			'units' => ['distance' => 'km'],
+			'vehicle_units' => ['distance' => 'km', 'volume' => 'l', 'gas' => 'm3'],
+			'energy' => 'cng',
+			'tz' => 'UTC',
+		])->all[0];
+
+		$this->assertSame([Proposal::UNREADABLE, 'unit', 'FuelConsumed'], [$proposal->outcome, $proposal->reason, $proposal->column]);
+	}
+
+	/** A counter of hours takes a file in hours as written, and no distance. */
+	public function testAVehicleThatCountsHoursTakesAFileInHoursOnly(): void {
+		[$header, $rows] = self::csv("Date,Odometer\n2026-03-14,812\n");
+		$hours = ['vehicle_units' => ['distance' => 'h', 'volume' => 'l', 'gas' => 'kg'], 'tz' => 'UTC'];
+
+		$inHours = $this->importer->propose('odometer', $header, $rows, ['units' => ['distance' => 'h']] + $hours)->all[0];
+		[$header, $rows] = self::csv("Date,Odometer\n2026-03-14,812\n");
+		$inKilometres = $this->importer->propose('odometer', $header, $rows, ['units' => ['distance' => 'km']] + $hours)->all[0];
+
+		$this->assertSame(812, $inHours->fields['value']);
+		$this->assertSame([Proposal::UNREADABLE, 'unit', 'Odometer'], [$inKilometres->outcome, $inKilometres->reason, $inKilometres->column]);
+	}
+
+	public function testAVehicleUnitTheAppDoesNotKnowIsRefused(): void {
+		$this->expectException(\InvalidArgumentException::class);
+		$this->propose('fuel', 'lubelogger-fuel.csv', self::US + ['vehicle_units' => ['distance' => 'furlong', 'volume' => 'l', 'gas' => 'kg']]);
+	}
+
 	public function testAPartialFuelUpIsNoFullTankAndAFileThatSaysNeitherMeansFull(): void {
 		[$header, $rows] = self::csv("Date,FuelConsumed,partial_fuelup\n2026-03-14,40,true\n2026-03-21,40,\n");
 
 		$proposals = $this->importer->propose('fuel', $header, $rows, ['units' => ['distance' => 'km', 'volume' => 'l'], 'energy' => 'diesel', 'tz' => 'UTC']);
 
 		$this->assertFalse($proposals->all[0]->fields['full_tank']);
-		// The entry sheet's default too (docs/ui.md): most fill-ups are to the brim.
+		// The entry sheet's default too (docs/ui.md#the-entry-sheet-in-detail): most fill-ups are
+		// to the brim.
 		$this->assertTrue($proposals->all[1]->fields['full_tank']);
 		$this->assertFalse($proposals->all[1]->fields['missed_previous']);
 		$this->assertArrayNotHasKey('odo', $proposals->all[1]->fields);
@@ -241,6 +351,7 @@ class LubeLoggerImporterTest extends TestCase {
 			$this->assertSame([
 				'done_at' => self::noon('2026-03-14'),
 				'done_at_off' => -300,
+				'done_at_tz' => 'America/Chicago',
 				'type' => $type,
 				'title' => 'Oil change',
 				'odo' => 83686,
@@ -271,6 +382,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'done_at' => (new \DateTimeImmutable('2026-03-14T12:00:00+01:00'))->getTimestamp(),
 			'done_at_off' => 60,
+			'done_at_tz' => 'Europe/Berlin',
 			'type' => 'service',
 			'title' => 'Ölwechsel',
 			'odo' => 52000,
@@ -288,6 +400,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-01-15'),
 			'spent_at_off' => -360,
+			'spent_at_tz' => 'America/Chicago',
 			'category' => 'tax',
 			'amount' => 12000,
 			'notes' => "Registration\nTwo years",
@@ -300,6 +413,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-03-14'),
 			'spent_at_off' => -300,
+			'spent_at_tz' => 'America/Chicago',
 			'category' => 'other',
 			'amount' => 3299,
 			'notes' => "Engine oil\nPart number: 0W20-5QT\nSupplier: Parts Shop\nQuantity: 1\nFor the spring service",

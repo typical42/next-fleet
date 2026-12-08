@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Controller;
 
-use OCA\NextFleet\Service\RecipientService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
@@ -18,7 +18,8 @@ use OCP\IUserSession;
 
 /**
  * Who hears of one vehicle's bookings. Every rule lives in RecipientService, including the access
- * check; no token, for the reason RecipientController gives.
+ * check. Each route answers with the list as it now stands, so there is no token: each write names
+ * one person, and an add sets the events it sends, so the last such add stands.
  */
 class BookingRecipientController extends Controller {
 	use EntryAnswers;

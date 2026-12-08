@@ -6,7 +6,8 @@
 import { computed, ref } from 'vue'
 
 import { listBookings, readTimeline } from '../services/api.js'
-import { entryName, formatDate, formatSpan, isoInstant } from './format.js'
+import { formatDate, formatSpan, isoInstant } from './dates.js'
+import { entryName } from './words.js'
 import { t } from './l10n.js'
 
 /**
@@ -38,8 +39,8 @@ const HISTORY = 40
  * @param {string} uuid - the vehicle
  * @param {string} type - the kind of Entry
  * @param {number} pages - how many pages at most
- * @param {(rows: import('../services/api.js').Entry[]) => boolean} enough - whether to stop
- * @return {Promise<import('../services/api.js').Entry[]>} those rows, newest first
+ * @param {(rows: import('../services/api.types.js').Entry[]) => boolean} enough - whether to stop
+ * @return {Promise<import('../services/api.types.js').Entry[]>} those rows, newest first
  */
 async function linkable(uuid, type, pages, enough) {
 	const rows = []
@@ -70,8 +71,8 @@ function words(label, at, off, more = []) {
 /**
  * The options, newest first: entries and the bookings handed over that the session may file on.
  *
- * @param {import('../services/api.js').Entry[]} entries - of the linkable kinds
- * @param {import('../services/api.js').Booking[]} bookings - as listed
+ * @param {import('../services/api.types.js').Entry[]} entries - of the linkable kinds
+ * @param {import('../services/api.types.js').Booking[]} bookings - as listed
  * @return {Owner[]} the options
  */
 function owners(entries, bookings) {

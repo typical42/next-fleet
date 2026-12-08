@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { driversTableOf, tripBarsOf, tripTableOf, tripTitlesOf } from './trips.js'
 
-/** @type {import('../services/api.js').DistanceSeries} */
+/** @type {import('../services/api.types.js').DistanceSeries} */
 const KM = {
 	per: 'km',
 	buckets: [
@@ -55,7 +55,7 @@ describe('the trip table', () => {
 
 describe('the drivers table', () => {
 	it('lists each driver\'s trips, distance and business share', () => {
-		/** @type {import('../services/api.js').DriverSeries} */
+		/** @type {import('../services/api.types.js').DriverSeries} */
 		const series = {
 			per: 'km',
 			drivers: [

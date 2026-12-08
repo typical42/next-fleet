@@ -15,7 +15,7 @@ use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Migration\Version000004Date20260922000000;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\Exception;
 use OCP\DB\ISchemaWrapper;
 use OCP\IDBConnection;

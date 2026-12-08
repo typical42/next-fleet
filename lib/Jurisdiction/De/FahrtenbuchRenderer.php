@@ -13,6 +13,7 @@ use OCA\NextFleet\Jurisdiction\IReportRenderer;
 use OCA\NextFleet\Jurisdiction\LogbookReport;
 use OCA\NextFleet\Jurisdiction\PrintedPage;
 use OCA\NextFleet\Notification\VehicleWords;
+use OCA\NextFleet\Service\Units\Units;
 
 /**
  * A Fahrtenbuch as the browser prints it: one line per trip, voided ones included, the periods
@@ -24,6 +25,7 @@ use OCA\NextFleet\Notification\VehicleWords;
  * which is the country's (docs/architecture.md#logbook-mode).
  *
  * @psalm-import-type LateChange from LogbookReport
+ * @psalm-import-type CounterUnitChange from LogbookReport
  */
 class FahrtenbuchRenderer implements IReportRenderer {
 	/**
@@ -46,6 +48,20 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		'category' => 'Art',
 	];
 
+	/** WORDS for a counter in miles: a column of miles headed "Kilometer" misreads every line. */
+	private const MILES = [
+		'start_odo' => 'Meilenstand Beginn',
+		'end_odo' => 'Meilenstand Ende',
+		'distance' => 'Meilen',
+	];
+
+	/** WORDS for a counter of engine hours, as a tractor or a boat counts: none of it is kilometres. */
+	private const HOURS = [
+		'start_odo' => 'Betriebsstundenstand Beginn',
+		'end_odo' => 'Betriebsstundenstand Ende',
+		'distance' => 'Betriebsstunden',
+	];
+
 	/** The header's terms for the vehicle (`PrintedPage::vehicle()`), here and on the mileage claim. */
 	public const VEHICLE = ['plate' => self::WORDS['plate'], 'display' => 'Anzeigename', 'vehicle' => 'Fahrzeug'];
 
@@ -59,11 +75,95 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		Trip::COMMUTE => 'Wohnung – erste Tätigkeitsstätte',
 	];
 
+	/**
+	 * WORDS for a vehicle whose counter counts `$unit`.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function words(string $unit): array {
+		return match ($unit) {
+			'mi' => self::MILES + self::WORDS,
+			'h' => self::HOURS + self::WORDS,
+			default => self::WORDS,
+		};
+	}
+
+	/** A counter unit after "von", and after "in", in "von Kilometern in Meilen umgerechnet". */
+	private const FROM = ['km' => 'Kilometern', 'mi' => 'Meilen'];
+	private const INTO = ['km' => 'Kilometer', 'mi' => 'Meilen'];
+
+	/**
+	 * What both papers say about the counter below the table, or null where there is nothing to say.
+	 * The tax office reads kilometres, and a counter in miles cannot be read in them, so the page
+	 * keeps what was read and names the factor each trip's kilometres come from: an officer can
+	 * check any line by hand. A counter of hours has no kilometres at all, and the page says so
+	 * rather than leave its numbers to be read as distance. A conversion that stands made numbers
+	 * nobody read, so they are not called read, and the day it made them is named.
+	 *
+	 * @param list<CounterUnitChange> $changes the page's (LogbookReport)
+	 */
+	public static function counterNote(string $unit, array $changes, \DateTimeZone $zone): ?string {
+		$conversions = array_filter($changes, static fn (array $change): bool => $change['stands']);
+		$notes = [];
+		if ($unit === 'mi') {
+			$notes[] = 'Der Zähler dieses Fahrzeugs zählt Meilen. Zählerstände und Strecken stehen in Meilen'
+				. ($conversions === [] ? ', wie abgelesen.' : '.');
+		}
+		if ($unit === 'h') {
+			$notes[] = 'Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden'
+				. ($conversions === [] ? ', wie abgelesen.' : '.');
+		}
+		// By when a trip was entered, not when it set off: that is what a conversion reached
+		// (LogbookPeriods::onPage()), and the Fahrtenbuch's "Erfasst" says it for each line.
+		foreach ($conversions as $change) {
+			$notes[] = 'Die bis zum ' . self::stampIn($change['at'], $zone) . ' erfassten Zählerstände und Strecken wurden dann von '
+				. (self::FROM[$change['from']] ?? PrintedPage::text($change['from']))
+				. ' in ' . (self::INTO[$change['to']] ?? PrintedPage::text($change['to']))
+				. ' umgerechnet; sie sind nicht abgelesen.';
+		}
+		if ($unit === 'mi') {
+			$notes[] = 'Die Kilometer einer Fahrt sind ihre Meilen × ' . str_replace('.', ',', Units::factor(Units::DISTANCE, 'mi'))
+				. ', kaufmännisch auf ganze Kilometer gerundet.';
+		}
+
+		return $notes === [] ? null : implode(' ', $notes);
+	}
+
+	/**
+	 * Each change of the counter's unit the page states, dated; both papers print it above their
+	 * table. The lines below print in today's unit: a relabel said the numbers always were in it,
+	 * and a conversion is refused for a kept logbook.
+	 *
+	 * @param list<CounterUnitChange> $changes the page's (LogbookReport)
+	 */
+	public static function unitChanges(array $changes, \DateTimeZone $zone): string {
+		if ($changes === []) {
+			return '';
+		}
+
+		$html = '<section id="einheiten"><h2>Einheiten</h2><ul>';
+		foreach ($changes as $change) {
+			$html .= '<li>' . self::stampIn($change['at'], $zone) . ': Einheiten geändert von ' . PrintedPage::text($change['from'])
+				. ' auf ' . PrintedPage::text($change['to']) . '. '
+				. ($change['converted'] ? 'Jeder Zählerstand wurde umgerechnet.' : 'Die Zahlen blieben, wie sie abgelesen wurden.') . '</li>';
+		}
+
+		return $html . '</ul></section>';
+	}
+
 	/** The reader's time zone, which stamp() writes the server's instants in; render() sets it. */
 	private \DateTimeZone $zone;
 
+	/** What the vehicle's counter counts, which words() and kilometres() follow; render() sets it. */
+	private string $unit;
+
+	/** @var array<string, string> words() for the vehicle's counter; render() sets it. */
+	private array $words;
+
 	public function render(LogbookReport $report): string {
 		$this->zone = $report->zone;
+		$this->unit = $report->vehicle->getOdoUnit();
+		$this->words = self::words($this->unit);
 		$vehicle = $report->vehicle;
 
 		return '<!DOCTYPE html>'
@@ -75,7 +175,9 @@ class FahrtenbuchRenderer implements IReportRenderer {
 			. PrintedPage::vehicle($vehicle, self::VEHICLE, self::UNNAMED)
 			. '</dl></header>'
 			. $this->periods($report)
+			. self::unitChanges($report->unitChanges, $this->zone)
 			. $this->table($report)
+			. $this->counter($report)
 			. $this->footer($report)
 			. '</body></html>';
 	}
@@ -104,7 +206,8 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	}
 
 	/**
-	 * The plates a period was kept under; the header's is today's, and the receipts carry the old one.
+	 * The plates a period was kept under, each from when it took over: the header names the year's
+	 * plates, and only a period says which trips ran under which.
 	 *
 	 * @param list<array{plate: ?string, from: int}> $plates
 	 */
@@ -119,7 +222,8 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	}
 
 	private function table(LogbookReport $report): string {
-		$columns = ['Datum', 'Zeit', self::WORDS['start_odo'], self::WORDS['end_odo'], self::WORDS['distance'],
+		$columns = ['Datum', 'Zeit', $this->words['start_odo'], $this->words['end_odo'], $this->words['distance'],
+			...($this->converts() ? ['Kilometer'] : []),
 			self::WORDS['from_label'], self::WORDS['to_label'], self::WORDS['purpose'], self::WORDS['partner'],
 			self::WORDS['category'], 'Erfasst',
 			...($report->enteredBy === null ? [] : ['Eingetragen von']),
@@ -156,7 +260,8 @@ class FahrtenbuchRenderer implements IReportRenderer {
 			['', gmdate('H:i', $started) . '–' . ($sameDay ? '' : gmdate('d.m.Y ', $ended)) . gmdate('H:i', $ended)],
 			['number', $this->count($trip->getStartOdo())],
 			['number', $this->count($trip->getEndOdo())],
-			['number', $this->count($trip->kilometres())],
+			['number', $this->count($trip->travelled())],
+			...($this->converts() ? [['number', $this->count($this->kilometres($trip->travelled()))]] : []),
 			['', PrintedPage::text($trip->getFromLabel())],
 			['', PrintedPage::text($trip->getToLabel())],
 			['', PrintedPage::text($trip->getPurpose())],
@@ -187,12 +292,12 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		}
 		if ($missing !== []) {
 			$notes[] = 'Unvollständig, es fehlt: ' . PrintedPage::text(implode(', ', array_map(
-				static fn (string $field): string => self::WORDS[$field] ?? $field,
+				fn (string $field): string => $this->words[$field] ?? $field,
 				$missing,
 			)));
 		}
 		if ($trip->getReconciled()) {
-			$notes[] = 'Abgleich: Kilometer aus dem Zählerstand abgeleitet, nicht abgelesen';
+			$notes[] = 'Abgleich: ' . $this->words['distance'] . ' aus dem Zählerstand abgeleitet, nicht abgelesen';
 		}
 		foreach ($late as $change) {
 			$notes[] = $this->lateChange($change);
@@ -223,7 +328,7 @@ class FahrtenbuchRenderer implements IReportRenderer {
 
 		$before = [];
 		foreach ($change['fields'] as $field => [$value]) {
-			$before[] = (self::WORDS[$field] ?? PrintedPage::text($field)) . ' ' . $this->before($field, $value, $change['offsets']);
+			$before[] = ($this->words[$field] ?? PrintedPage::text($field)) . ' ' . $this->before($field, $value, $change['offsets']);
 		}
 
 		return 'Nachträglich geändert am ' . $this->stamp($change['at']) . '. Vorher: ' . implode('; ', $before);
@@ -243,7 +348,7 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		return match ($field) {
 			'started_at' => $this->local((int)$value, $offsets['started_at_off']),
 			'ended_at' => $this->local((int)$value, $offsets['ended_at_off']),
-			'started_at_off', 'ended_at_off' => $this->offset((int)$value),
+			'started_at_off', 'ended_at_off' => self::offset((int)$value),
 			'start_odo', 'end_odo', 'distance' => $this->count((int)$value),
 			'category' => PrintedPage::text(self::CATEGORIES[$value] ?? (string)$value),
 			default => match (true) {
@@ -258,8 +363,24 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		return gmdate('d.m.Y, H:i', $instant + $offset * 60);
 	}
 
-	private function offset(int $minutes): string {
+	private static function offset(int $minutes): string {
 		return sprintf('UTC%s%02d:%02d', $minutes < 0 ? '−' : '+', intdiv(abs($minutes), 60), abs($minutes) % 60);
+	}
+
+	/** Whether the counter is read in another unit than the kilometres the tax office reads. */
+	private function converts(): bool {
+		return $this->unit === 'mi';
+	}
+
+	/** A trip's distance in whole kilometres, as the mileage claim values it. */
+	private function kilometres(?int $distance): ?int {
+		return $distance === null ? null : Units::whole($distance, Units::DISTANCE, $this->unit, 'km');
+	}
+
+	private function counter(LogbookReport $report): string {
+		$note = self::counterNote($this->unit, $report->unitChanges, $this->zone);
+
+		return $note === null ? '' : '<section id="zaehler"><p>' . $note . '</p></section>';
 	}
 
 	private function footer(LogbookReport $report): string {
@@ -279,9 +400,13 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	 * the trips beside it are in their own offsets, which need not be the reader's.
 	 */
 	private function stamp(int $instant): string {
-		$at = (new \DateTimeImmutable('@' . $instant))->setTimezone($this->zone);
+		return self::stampIn($instant, $this->zone);
+	}
 
-		return $at->format('d.m.Y, H:i') . ' ' . $this->offset(intdiv($at->getOffset(), 60));
+	private static function stampIn(int $instant, \DateTimeZone $zone): string {
+		$at = (new \DateTimeImmutable('@' . $instant))->setTimezone($zone);
+
+		return $at->format('d.m.Y, H:i') . ' ' . self::offset(intdiv($at->getOffset(), 60));
 	}
 
 	private function count(?int $value): string {

@@ -18,11 +18,11 @@ vi.mock('../services/api.js', () => ({
  * The settings envelope as the server hands it over.
  *
  * @param {string[]} dismissed - the hints this user has answered
- * @param {Partial<import('../services/api.js').Settings['preferences']>} [more] - the other choices
- * @return {import('../services/api.js').Settings} the whole state of the screen
+ * @param {Partial<import('../services/api.types.js').Settings['preferences']>} [more] - the other choices
+ * @return {import('../services/api.types.js').Settings} the whole state of the screen
  */
 function settings(dismissed, more = {}) {
-	return { preferences: { jurisdiction: 'de', dismissed_hints: dismissed, dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', grid_factor: null, inbox_folder: null, ...more }, jurisdictions: [] }
+	return { preferences: { jurisdiction: 'de', odo_unit: 'km', volume_unit: 'l', gas_unit: 'kg', consumption_unit: 'l_100km', dismissed_hints: dismissed, dismissed_logbook_hints: [], reclaim_vat: false, kpi_period: 'last-12', figure_units: 'mine', grid_factor: null, inbox_folder: null, ...more }, jurisdictions: [] }
 }
 
 describe('preferences store', () => {
@@ -46,37 +46,32 @@ describe('preferences store', () => {
 		expect(store.isDismissed('b')).toBe(false)
 	})
 
-	it('adds a dismissal to the ones already stored', async () => {
+	/**
+	 * The server adds what is sent to what it stores, so this tab sends only the vehicle it adds:
+	 * a dismissal another tab stored after this one read the list stays (the answer holds both).
+	 */
+	it('sends only the dismissal it adds, and holds the list the server answers', async () => {
 		vi.mocked(getPreferences).mockResolvedValue(settings(['a']))
-		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'b']))
+		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'c', 'b']))
 		const store = usePreferencesStore()
 		await store.load()
 
 		await store.dismiss('b')
 
-		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['a', 'b'] })
-		expect(store.isDismissed('b')).toBe(true)
-	})
-
-	it('reads the stored list before writing to it', async () => {
-		vi.mocked(getPreferences).mockResolvedValue(settings(['a']))
-		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'b']))
-
-		await usePreferencesStore().dismiss('b')
-
-		expect(getPreferences).toHaveBeenCalled()
-		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['a', 'b'] })
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['b'] })
+		expect(['a', 'b', 'c'].map(store.isDismissed)).toEqual([true, true, true])
 	})
 
 	it('does not lose a dismissal to the one clicked right after it', async () => {
 		vi.mocked(getPreferences).mockResolvedValue(settings([]))
-		vi.mocked(savePreferences).mockImplementation(async (fields) => settings(fields.dismissed_hints ?? []))
+		let stored = /** @type {string[]} */ ([])
+		vi.mocked(savePreferences).mockImplementation(async (fields) => settings(stored = [...stored, ...(fields.dismissed_hints ?? [])]))
 		const store = usePreferencesStore()
 		await store.load()
 
 		await Promise.all([store.dismiss('a'), store.dismiss('b')])
 
-		expect(savePreferences).toHaveBeenLastCalledWith({ dismissed_hints: ['a', 'b'] })
+		expect(savePreferences).toHaveBeenLastCalledWith({ dismissed_hints: ['b'] })
 		expect(store.isDismissed('a')).toBe(true)
 		expect(store.isDismissed('b')).toBe(true)
 	})
@@ -113,6 +108,20 @@ describe('preferences store', () => {
 		expect(store.period).toBe('this-year')
 	})
 
+	it('shows figures in the reader\'s own units until told otherwise, and keeps a pick', async () => {
+		const store = usePreferencesStore()
+		expect(store.figureUnits).toBe('mine')
+
+		vi.mocked(getPreferences).mockResolvedValue(settings([], { figure_units: 'vehicle' }))
+		await store.load()
+		expect(store.figureUnits).toBe('vehicle')
+
+		vi.mocked(savePreferences).mockRejectedValue(new Error('nope'))
+		await expect(store.chooseFigureUnits('mine')).rejects.toThrow('nope')
+		expect(savePreferences).toHaveBeenCalledWith({ figure_units: 'mine' })
+		expect(store.figureUnits).toBe('mine')
+	})
+
 	it('holds a chosen period before it is stored, and after a refusal', async () => {
 		vi.mocked(savePreferences).mockRejectedValue(new Error('nope'))
 		const store = usePreferencesStore()
@@ -143,5 +152,32 @@ describe('preferences store', () => {
 		pending[1]()
 		await latest
 		expect(store.period).toBe('this-year')
+	})
+
+	it('holds the unit question apart from the other hints', async () => {
+		vi.mocked(getPreferences).mockResolvedValue({ ...settings([], { dismissed_unit_hints: ['a'] }), units_since: 1764806400 })
+		vi.mocked(savePreferences).mockResolvedValue(settings([], { dismissed_unit_hints: ['a', 'b'] }))
+		const store = usePreferencesStore()
+		await store.load()
+
+		expect(store.isUnitsDismissed('a')).toBe(true)
+		expect(store.isDismissed('a')).toBe(false)
+		expect(store.unitsSince).toBe(1764806400)
+
+		await store.dismissUnits('b')
+
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_unit_hints: ['b'] })
+		expect(store.isUnitsDismissed('b')).toBe(true)
+	})
+
+	/** A server from before the unit question sends neither field: nothing is asked. */
+	it('asks about no units when the server does not say since when', async () => {
+		vi.mocked(getPreferences).mockResolvedValue(settings([]))
+		const store = usePreferencesStore()
+
+		await store.load()
+
+		expect(store.unitsSince).toBeNull()
+		expect(store.isUnitsDismissed('a')).toBe(false)
 	})
 })

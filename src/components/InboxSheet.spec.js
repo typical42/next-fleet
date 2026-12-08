@@ -175,7 +175,18 @@ describe('the inbox sheet', () => {
 		await flushPromises()
 
 		expect(wrapper.emitted('attached')).toBeUndefined()
-		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('Only a file of your own can be attached, not one shared with you.')
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('Only a file of your own can be attached, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
+	})
+
+	/** The server answers a deleted entry with the same 404 as a file not the person's own. */
+	it('names what it belongs to among what may be gone', async () => {
+		vi.mocked(attachDocument).mockRejectedValue(new NotFoundError('No such vehicle'))
+		const wrapper = await sheet({ preferred: 'v-2' })
+
+		await attachButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('Only a file of your own can be attached, not one shared with you. If it is yours, the file, the vehicle or what it belongs to was deleted meanwhile.')
 	})
 
 	/** A receipt for a cost nobody entered yet: the entry is logged from it, then it is filed there. */

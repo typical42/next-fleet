@@ -21,11 +21,13 @@ import StatisticsTable from '../components/StatisticsTable.vue'
 import { csvUrl, readStatistics } from '../services/api.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { BANDS, bandWord, barsOf, co2Of, labelsOf, tableOf } from '../utils/costs.js'
-import { categoryWord, energyWord, formatConsumption, formatMoney, nameOf } from '../utils/format.js'
+import { formatMoney } from '../utils/numbers.js'
+import { counterUnitSymbol, formatConsumption, hundredOf } from '../utils/unitWords.js'
+import { categoryWord, energyWord, nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { centresTableOf } from '../utils/costCentres.js'
 import { blank, daysOf, RANGES, rangeWord } from '../utils/statistics.js'
-import { averagesTableOf, bentOf, rateTableOf, segmentsTableOf, vehiclesTableOf } from '../utils/trends.js'
+import { averagesTableOf, bentOf, rateTableOf, segmentsTableOf, unitsOf, vehiclesTableOf } from '../utils/trends.js'
 import { driversTableOf, TRIP_BANDS, tripBarsOf, tripTableOf, tripTitlesOf } from '../utils/trips.js'
 import { placeDropdown } from '../utils/dropdown.js'
 
@@ -33,7 +35,7 @@ const props = defineProps({
 	/**
 	 * The whole fleet, sold vehicles included: the server counts them for the time they were held.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	vehicles: { type: Array, required: true },
 	/** The vehicle the screen opens on; empty for every vehicle. */
@@ -58,6 +60,21 @@ const filter = computed({
 const shown = computed(() => props.vehicles.find((one) => one.uuid === chosen.value) ?? null)
 
 const ranges = RANGES.map((id) => ({ id, label: rangeWord(id) }))
+
+/**
+ * What the figures are shown in, kept per reader; the Partners page follows the same choice.
+ *
+ * @type {{ id: 'mine'|'vehicle', label: string }[]}
+ */
+const unitChoices = [
+	{ id: 'mine', label: t('nextfleet', 'My units') },
+	{ id: 'vehicle', label: t('nextfleet', 'Each vehicle\'s units') },
+]
+const units = computed({
+	get: () => unitChoices.find(({ id }) => id === preferences.figureUnits) ?? unitChoices[0],
+	// The screen reads the new choice at once; a refused write keeps it for this session.
+	set: (choice) => preferences.chooseFigureUnits(choice?.id ?? 'mine').catch(() => {}),
+})
 const range = ref(ranges[0])
 // The reader's own year, as the server cuts it at the reader's midnight.
 const thisYear = new Date().getFullYear()
@@ -104,7 +121,7 @@ function save(table) {
 	link.click()
 }
 
-/** @type {import('vue').Ref<import('../services/api.js').Statistics|null>} */
+/** @type {import('vue').Ref<import('../services/api.types.js').Statistics|null>} */
 const answer = ref(null)
 const failure = ref('')
 
@@ -125,7 +142,7 @@ function byBucket(title) {
  * The range's flags cover every bucket in it. The answer was read with the preference on screen:
  * a change rereads it.
  *
- * @param {import('../services/api.js').CostSum|undefined} range - a currency's range of costs
+ * @param {import('../services/api.types.js').CostSum|undefined} range - a currency's range of costs
  * @return {string[]} what its sums leave out or how they count
  */
 function notesOf(range) {
@@ -136,7 +153,7 @@ function notesOf(range) {
 	]
 }
 // Depreciation is not in the bars: it is an estimate spread over the holding period, not a
-// month's spending (docs/ui.md).
+// month's spending (docs/ui.md#the-statistics-screen).
 const charts = computed(() => (answer.value?.costs ?? []).map((series) => {
 	const table = tableOf(series, labels.value)
 
@@ -152,7 +169,8 @@ const names = computed(() => Object.fromEntries(props.vehicles.map((one) => [one
 const rates = computed(() => (answer.value?.per_distance ?? []).map((series) => {
 	const title = series.per === 'h'
 		? t('nextfleet', 'Cost per hour in {currency}', { currency: series.currency })
-		: t('nextfleet', 'Cost per 100 km in {currency}', { currency: series.currency })
+		// TRANSLATORS: {distance} is a hundred of the counter's unit, such as "100 km" or "100 mi".
+		: t('nextfleet', 'Cost per {distance} in {currency}', { distance: hundredOf(series.per), currency: series.currency })
 
 	return {
 		key: `${series.currency}-${series.per}`,
@@ -172,6 +190,7 @@ const rates = computed(() => (answer.value?.per_distance ?? []).map((series) => 
 }))
 const consumption = computed(() => (answer.value?.consumption ?? []).map((line) => {
 	const segments = line.segments ?? []
+	const fillUnits = unitsOf(line)
 	// A row per segment, headed by the day of the fill-up that closes it.
 	const table = segmentsTableOf(line, undefined, zone)
 
@@ -179,7 +198,7 @@ const consumption = computed(() => (answer.value?.consumption ?? []).map((line) 
 		key: `${line.uuid}:${line.energy}`,
 		title: t('nextfleet', '{energy} consumption', { energy: energyWord(line.energy) }),
 		values: segments.map(({ value }) => value),
-		titles: segments.map((segment, i) => `${table.rows[i].label}: ${formatConsumption(segment, line.energy)}`),
+		titles: segments.map((segment, i) => `${table.rows[i].label}: ${formatConsumption(segment, line.energy, fillUnits)}`),
 		table,
 	}
 }))
@@ -187,7 +206,8 @@ const averages = computed(() => averagesTableOf(answer.value?.consumption ?? [],
 const costBands = BANDS.map((band) => ({ key: band, label: bandWord(band) }))
 const tripBands = TRIP_BANDS.map((band) => ({ key: band, label: categoryWord(band) }))
 const trips = computed(() => (answer.value?.distance ?? []).map((series) => {
-	const title = series.per === 'h' ? t('nextfleet', 'Hours by trip category') : t('nextfleet', 'Distance by trip category')
+	// Named, as each vehicle's units give a section per unit (docs/ui.md#the-statistics-screen).
+	const title = series.per === 'h' ? t('nextfleet', 'Hours by trip category') : t('nextfleet', 'Distance by trip category ({unit})', { unit: counterUnitSymbol(series.per) })
 
 	return {
 		series,
@@ -204,7 +224,7 @@ const trips = computed(() => (answer.value?.distance ?? []).map((series) => {
 }))
 const drivers = computed(() => (answer.value?.by_driver ?? []).map((series) => ({
 	per: series.per,
-	title: series.per === 'h' ? t('nextfleet', 'Hours by driver') : t('nextfleet', 'Distance by driver'),
+	title: series.per === 'h' ? t('nextfleet', 'Hours by driver') : t('nextfleet', 'Distance by driver ({unit})', { unit: counterUnitSymbol(series.per) }),
 	table: driversTableOf(series),
 })))
 // Only "No cost centre" says nothing to a reader whose entries name none.
@@ -235,7 +255,7 @@ const budget = computed(() => {
 		figure: t('nextfleet', '{spent} of {amount} spent, {share}', {
 			spent: formatMoney(use.spent, use.currency),
 			amount: formatMoney(use.amount, use.currency),
-			// Down, as BudgetWarnings::share() counts: 100 % only once it is used up.
+			// Down, as the budget warnings count: 100 % only once it is used up.
 			share: percent.format(Math.floor(use.spent * 100 / use.amount) / 100),
 		}),
 		note: use.net ? t('nextfleet', 'The budget counts net, without VAT.') : t('nextfleet', 'The budget counts gross, with VAT.'),
@@ -255,7 +275,7 @@ let asked = 0
 onMounted(reload)
 // An edit of a vehicle can change its currency or prices; the preference may land after the
 // first read (src/App.vue reads it after the fleet).
-watch([chosen, days, () => shown.value?.updated_at, () => preferences.reclaimVat], reload)
+watch([chosen, days, () => shown.value?.updated_at, () => preferences.reclaimVat, () => preferences.figureUnits], reload)
 
 /** Reads the range shown. */
 async function reload() {
@@ -266,7 +286,7 @@ async function reload() {
 		return
 	}
 	try {
-		const read = await readStatistics({ vehicle: chosen.value, ...days.value, tz: zone, net: preferences.reclaimVat })
+		const read = await readStatistics({ vehicle: chosen.value, ...days.value, tz: zone, net: preferences.reclaimVat, units: preferences.figureUnits })
 		if (mine === asked) {
 			answer.value = read
 		}
@@ -301,6 +321,13 @@ async function reload() {
 			<NcSelect v-model="range"
 				:options="ranges"
 				:input-label="t('nextfleet', 'Range')"
+				:clearable="false"
+				:searchable="false"
+				:calculate-position="placeDropdown"
+				label="label" />
+			<NcSelect v-model="units"
+				:options="unitChoices"
+				:input-label="t('nextfleet', 'Units')"
 				:clearable="false"
 				:searchable="false"
 				:calculate-position="placeDropdown"

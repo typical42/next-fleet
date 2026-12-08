@@ -10,15 +10,17 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcSelectUsers from '@nextcloud/vue/components/NcSelectUsers'
 import { computed, nextTick, onMounted, ref } from 'vue'
 
-import { addGrant, changeGrant, listGrants, revokeGrant, searchGrantees } from '../services/api.js'
+import { addGrant, changeGrant, listGrants, NotFoundError, revokeGrant, searchGrantees } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { ROLES, roleWord } from '../utils/format.js'
+import { retriedCreate } from '../utils/retried.js'
+import { ROLES, roleWord } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { latestSearch } from '../utils/search.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
 	vehicle: { type: Object, required: true },
 	/** Whether the sheet around it is mid-save. */
 	disabled: { type: Boolean, default: false },
@@ -41,7 +43,7 @@ const owns = computed(() => may(props.vehicle, 'own'))
 /**
  * The list as the server last answered, or null while it is unread or could not be read.
  *
- * @type {import('vue').Ref<import('../services/api.js').Grant[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Grant[]|null>}
  */
 const grants = ref(null)
 const { found, search } = latestSearch(searchGrantees)
@@ -86,7 +88,7 @@ onMounted(async () => {
 		grants.value = await listGrants(props.vehicle.uuid)
 	} catch (error) {
 		grants.value = null
-		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: error.message })
+		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: failureReason(error) })
 	}
 })
 
@@ -103,7 +105,7 @@ const REFUSALS = {
 /**
  * One write; the list shown is the one the server answered with, and a refusal leaves it as it was.
  *
- * @param {() => Promise<import('../services/api.js').Grant[]>} work - the write
+ * @param {() => Promise<import('../services/api.types.js').Grant[]>} work - the write
  * @return {Promise<boolean>} whether it went through
  */
 async function write(work) {
@@ -113,24 +115,84 @@ async function write(work) {
 		grants.value = await work()
 		return true
 	} catch (error) {
-		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'Access was not changed: {reason}', { reason: error.message })
+		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'Access was not changed: {reason}', { reason: failureReason(error) })
 		return false
 	} finally {
 		writing.value = false
 	}
 }
 
+/**
+ * Each grantee's grant, one uuid until an answer comes (docs/api.md#retried-creates). Keyed by the
+ * grantee, because an edit changes only the role: a lost try to somebody picked before cannot be
+ * corrected into a grant to somebody else.
+ *
+ * @type {Map<string, import('../utils/retried.js').RetriedCreate>}
+ */
+const creations = new Map()
+
+/**
+ * The server stores a grantee's name as the account or group manager spells it, which may differ
+ * in case from what was sent.
+ *
+ * @param {{ grantee: string, grantee_type: string }} whom - the grantee
+ * @return {string} them, whatever the case
+ */
+function keyOf(whom) {
+	return `${whom.grantee_type}:${whom.grantee.toLowerCase()}`
+}
+
+/**
+ * @param {import('../services/api.types.js').Grant[]} list - the grants as answered
+ * @param {{ grantee: string, grantee_type: string }} whom - the grantee
+ * @param {string} uuid - the uuid a new grant got
+ * @return {import('../services/api.types.js').Grant|undefined} their grant on it
+ */
+function grantOf(list, whom, uuid) {
+	return list.find((one) => one.uuid === uuid) ?? list.find((one) => keyOf(one) === keyOf(whom))
+}
+
 /** Grants the pick its role, and clears the pick for the next one. */
 async function give() {
-	if (await write(() => addGrant(props.vehicle.uuid, picked.value.grantee, role.value.id))) {
+	const whom = picked.value.grantee
+	const key = keyOf(whom)
+	const creation = creations.get(key) ?? retriedCreate()
+	creations.set(key, creation)
+	const given = await write(() => creation.send(
+		{ role: role.value.id },
+		async (sent) => {
+			const list = await addGrant(props.vehicle.uuid, whom, String(sent.role), String(sent.client_uuid))
+			// A retry after the lost try's grant was taken back answers the list without it, and a
+			// retry does not undo a revoke: the next click gives a new grant.
+			if (grantOf(list, whom, creation.uuid) === undefined) {
+				grants.value = list
+				creations.delete(key)
+				throw new NotFoundError('The grant was taken back since it was given')
+			}
+			return list
+		},
+		(list, sent) => changeGrant(props.vehicle.uuid, /** @type {any} */ (grantOf(list, whom, creation.uuid)).uuid, String(sent.role)),
+	).catch(async (error) => {
+		// The grant is there though the role after it was refused: the list shows it.
+		if (creation.landed.value) {
+			grants.value = await listGrants(props.vehicle.uuid).catch(() => grants.value)
+		}
+		throw error
+	}))
+	if (creation.landed.value) {
+		creations.delete(key)
+		emit('granted')
+	}
+	if (given) {
 		picked.value = null
 		found.value = []
-		emit('granted')
+	} else if (creation.behind.value) {
+		failure.value = `${failure.value} ${t('nextfleet', 'This was saved already, without your last changes.')}`
 	}
 }
 
 /**
- * @param {import('../services/api.js').Grant} grant - the row
+ * @param {import('../services/api.types.js').Grant} grant - the row
  * @param {{ id: string }|null} chosen - the role picked for it
  */
 function recast(grant, chosen) {
@@ -140,7 +202,7 @@ function recast(grant, chosen) {
 }
 
 /**
- * @param {import('../services/api.js').Grant} grant - the row
+ * @param {import('../services/api.types.js').Grant} grant - the row
  * @param {boolean} allowed - whether its Take it now skips approval
  */
 function allow(grant, allowed) {
@@ -161,7 +223,7 @@ async function ask(uuid) {
 	row?.querySelector(uuid ? '.grants__answers button' : '.grants__remove')?.focus()
 }
 
-/** @param {import('../services/api.js').Grant} grant - the row */
+/** @param {import('../services/api.types.js').Grant} grant - the row */
 async function revoke(grant) {
 	if (await write(() => revokeGrant(props.vehicle.uuid, grant.uuid))) {
 		asking.value = null

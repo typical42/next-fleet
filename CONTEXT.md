@@ -116,7 +116,7 @@ A Reading computed rather than read — the one a distance-only Trip writes. An 
 wins over a Derived one; contradicted Derived Readings are Flagged, never corrected silently.
 
 **Value**:
-What a Reading holds — kilometres or engine hours: `odo_unit` on the main counter, `second_unit` on
+What a Reading holds — kilometres, miles or engine hours: `odo_unit` on the main counter, `second_unit` on
 the second. Each counter is a chain of its own. Never called "km".
 
 **Segment**:
@@ -129,9 +129,9 @@ of the cluster behind it. It is never Flagged, and the counter's Segments start 
 distance adds up the Segments on either side.
 
 **Gap**:
-Kilometres before a Trip that no Trip accounts for: its `start_odo` above the Reading the last Trip
+Distance before a Trip that no Trip accounts for: its `start_odo` above the Reading the last Trip
 before it left. A Reading with no journey around it proves the counter moved and accounts for no
-kilometre. Closed one at a time by a Reconciliation Trip, never in bulk.
+distance. Closed one at a time by a Reconciliation Trip, never in bulk.
 
 **Reconciliation Trip**:
 A private Trip created to close a Gap. Marked in the audit trail as derived rather than observed.
@@ -235,6 +235,8 @@ _Avoid_: Reservation, appointment, event
 
 **Booker**:
 The person a Booking is for (`user_id`): who takes the car and logs the Trip. Usually its Maker.
+A Booking stands on its Booker's `log`: a write that takes it cancels their `booked` ones, never an
+`out` one (`BookingService::lapse()`). One left without it is only cancelled or declined.
 
 **Maker**:
 Who wrote a Booking (`created_by`). An Approver may make one for a driver: it is the driver's, it
@@ -271,7 +273,7 @@ _Avoid_: Subscription, alert
 
 **Handover**:
 The two moments a Booking changes hands, Check-out and Check-in, each with the counter, the tank or
-battery level and a note. Columns of the Booking, not rows of their own.
+battery level, a note and who gave it. Columns of the Booking, not rows of their own.
 
 **Check-out**:
 Taking the car: the booker's Booking goes from `booked` to `out`, never while another Booking of
@@ -288,13 +290,13 @@ _Avoid_: Drop-off, return (as the type name)
 ### Jurisdiction
 
 **Jurisdiction**:
-The set of rules that apply to one vehicle: units, currency, logbook requirements, inspection
-cadence, rates. One directory under `lib/Jurisdiction/`. Per vehicle, not per instance. The screen
+The law that applies to one vehicle: currency, logbook requirements, inspection cadence, rates.
+It states no unit ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)). One directory under `lib/Jurisdiction/`. Per vehicle, not per instance. The screen
 says "Country" (de "Land"): that is the word a user picks it by.
 _Avoid_ in code and docs: Country, locale, region, profile
 
 **Generic Jurisdiction**:
-The fallback: metric units, no currency, no logbook ruleset, no inspection scheme, no rates, and a
+The fallback: no currency, no logbook ruleset, no inspection scheme, no rates, and a
 plain logbook. A vehicle under it states its own currency. A report that needs a rate is unavailable under it, never
 zero.
 
@@ -302,6 +304,48 @@ zero.
 The per-vehicle switch that makes a vehicle's trips append-only and auditable, under its
 jurisdiction's ruleset.
 _Avoid_: Fahrtenbuch mode (in code), strict mode, compliance mode
+
+### Units
+
+**Unit**:
+What the stored numbers of one Vehicle count. A Vehicle names four: the Counter Unit, the Volume
+Unit, the Gas Unit and the Consumption Unit. A value is stored in the unit it was measured in and is
+never converted, except by a Unit Change ([ADR 0014](docs/adr/0014-a-measured-value-keeps-its-unit.md)).
+_Avoid_: Display unit, unit system, metric, imperial
+
+**Counter Unit**:
+What the main counter counts: kilometres, miles or engine hours (`odo_unit`). Readings, Trip
+distances, a Reminder's points and every other stored counter value are in it.
+
+**Volume Unit**:
+What a liquid is filled in: litres, US gallons or imperial gallons. A fill-up's amount, its unit
+price and the tank capacity are in it.
+
+**Gas Unit**:
+What CNG is filled in: kilograms, cubic metres or gasoline gallon equivalents.
+
+**Consumption Unit**:
+How a liquid's consumption is shown. It holds no stored value, so it changes at any time.
+
+**Unit Defaults**:
+The units, the currency and the Jurisdiction a new Vehicle takes, from the region of its Owner's
+Nextcloud locale. Shown in Personal settings, where the Owner changes the units and the
+Jurisdiction; the currency follows the Jurisdiction, else the region. The units are also the
+reader's units on Statistics and Partners.
+
+**Figure Units**:
+The reader's choice on Statistics and Partners: "My units" converts every Worked-out Figure to the
+reader's Unit Defaults; "Each vehicle's units" shows one section per unit. Engine hours stand apart
+under both.
+
+**Unit Change**:
+The Owner's change of a unit that already holds values. A Relabel changes the unit and no value. A
+Conversion changes each value once and audits it. Under Logbook Mode only the Relabel exists.
+_Avoid_: Migration (that is the schema's)
+
+**Worked-out Figure**:
+A number computed from stored values and never stored: consumption, cost per distance, CO₂, a
+total over several Vehicles. Only a Worked-out Figure is converted between units.
 
 ### Money and time
 
@@ -333,7 +377,8 @@ _Avoid_: Limit, cap
 
 **Mileage Claim**:
 The business Trips one person entered on one vehicle in one year, each valued at its
-jurisdiction's statutory rate per km on its own day. Commutes are not on it, nor anyone else's
+jurisdiction's statutory rate on its own day. The rate names its distance unit; a Trip in another
+converts alone, half up to a whole unit. Commutes are not on it, nor anyone else's
 Trips.
 _Avoid_: Mileage report, Reisekosten (in code)
 
@@ -341,3 +386,40 @@ _Avoid_: Mileage report, Reisekosten (in code)
 A year's Energy Entries times their emission factor, electricity at a grid factor. Always an
 estimate, and unavailable, not zero, where the jurisdiction sets no factor.
 _Avoid_: Emissions, carbon footprint
+
+## Code words
+
+Words for mechanisms, not for the domain: the code uses them, and no user sees them. Each names the
+class that owns it.
+
+- **reach**: find a Vehicle by its uuid, or refuse a user who may not do the operation on it. The
+  one gate every uuid-addressed route passes (`VehicleGate::reach()`).
+- **hold**: lock a row until the transaction ends, by an `UPDATE` that changes nothing, so a second
+  writer waits ([concurrency](docs/architecture.md#concurrency); `VehicleMapper::hold()`,
+  `CostCentreMapper::hold()`, which `CostCentreLinks::hold()` calls for an entry's cost centre). In the frontend, `hold()` keeps the settings the server answered.
+- **settle**: read one counter's chain back, decide every Flag again, and cache the newest Value on
+  the Vehicle (`OdometerService::settle()`). `settleAndFind()` also returns the Reading just written.
+- **trail**: write the audit row of a change (`TripService::trail()`, `VehicleService`,
+  `UnitChange`).
+- **stated**: what a new record says, each field as `[null, value]`, for its audit row
+  (`TripService::stated()`). In `BookingSheet.vue`, `stated()` is the moment a date field holds.
+- **wired**: rows in their wire form, as their route answers them (`ReminderService::wired()`,
+  `BookingService`, `DocumentService`, `GrantService`, `SyncService`).
+- **tell / told**: send a notice (`GrantNotices::tell()`, `BookingNotices::tell()`,
+  `LookalikeNotices::tell()`); told are those who hear it (`BudgetWarnings::told()`).
+- **ring**: a Warning Point falls due: its Notification Receipt is claimed and the notice goes out
+  (`NotificationService::sweep()`).
+- **rearm**: let a notice ring again after an edit moved where it falls
+  (`NotificationService::rearm()` for Warning Points, `BudgetWarnings::rearm()` for a Budget's
+  shares).
+- **Once**: a create a client may send again under its `client_uuid`: the row that uuid names is
+  answered instead of a second one ([retried creates](docs/api.md#retried-creates); `Once`).
+- **Pending**: work an event starts that nothing would start again, such as an erasure: marked
+  until it is done, so `PendingJob` finishes a run cut short (`Pending`).
+- **on top**: a Close is on top while the Reminder stands where that Close left it and no later
+  Close came; taking it back gives the Reminder what the record kept
+  ([reminder engine](docs/architecture.md#reminder-engine); `ReminderCloses::onTop()`, which asks
+  `ReminderEngine::onTop()` whether a recurring Reminder still stands there).
+- **the way back**: the undo the frontend offers after a delete, an import, a paper taken off, a
+  unit change or an edit: one `offer` at a time, set by the store action that made the change
+  (`deleteEntry()`, `runImport()`, `changeUnits()`, …) and taken by `undo()` (`src/store/index.js`).

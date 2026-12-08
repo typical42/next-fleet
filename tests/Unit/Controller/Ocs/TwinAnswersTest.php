@@ -20,20 +20,26 @@ use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\BudgetService;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\ImportService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\PartnerService;
-use OCA\NextFleet\Service\PreferencesService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\TimelineService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Exception\UndoEndedException;
+use OCA\NextFleet\Exception\UnitsChangedException;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Account\PreferencesService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\TimelineService;
+use OCA\NextFleet\Service\Pool\BudgetService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Pool\PartnerService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
+use OCA\NextFleet\Service\Units\UnitChange;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\DataResponse;
@@ -138,6 +144,50 @@ class TwinAnswersTest extends TestCase {
 	}
 
 	/**
+	 * A sheet left open across a unit change hears why, so it can say so above its fields
+	 * (docs/api.md#units-the-sheet-showed).
+	 *
+	 * @dataProvider unitsChanged
+	 * @param class-string $internal
+	 * @param class-string $service
+	 * @param \Closure(object): DataResponse $call
+	 */
+	public function testAWriteInUnitsThatChangedIsA412WithItsReasonThroughEitherDoor(string $internal, string $service, string $method, \Closure $call): void {
+		[$internalAnswer, $ocs] = $this->bothDoors(
+			$internal,
+			$service,
+			['updated_at' => 1750000000, 'units' => ['odo_unit' => 'km']],
+			$call,
+			static fn (object $mock) => $mock->method($method)->willThrowException(new UnitsChangedException('odo_unit is mi now, not km')),
+		);
+
+		$this->assertSame([Http::STATUS_PRECONDITION_FAILED, ['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => 'units_changed']], $internalAnswer);
+		$this->assertSame($internalAnswer, $ocs);
+	}
+
+	/** An undo refused names what ended it, so the toast can say so (docs/api.md#the-unit-change). */
+	public function testAnUndoNoLongerOfferedNamesWhatEndedItThroughEitherDoor(): void {
+		[$internal, $ocs] = $this->bothDoors(
+			Controller\UnitController::class,
+			UnitChange::class,
+			['updated_at' => 1750000000],
+			static fn (object $c): DataResponse => $c->undo(self::UUID),
+			static fn (object $mock) => $mock->method('undo')->willThrowException(new UndoEndedException('a new fill-up', UndoEndedException::ENTRY)),
+		);
+
+		$this->assertSame([Http::STATUS_BAD_REQUEST, ['message' => 'a new fill-up', 'reason' => 'not_undoable', 'ended' => 'entry']], $internal);
+		$this->assertSame($internal, $ocs);
+	}
+
+	/** @return iterable<string, array{class-string, class-string, string, \Closure(object): DataResponse}> */
+	public static function unitsChanged(): iterable {
+		yield 'a new trip' => [Controller\TripController::class, TripService::class, 'record', static fn (object $c): DataResponse => $c->create(self::UUID)];
+		yield 'a reading corrected' => [Controller\OdometerController::class, OdometerService::class, 'update', static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW)];
+		yield 'a reminder edited' => [Controller\ReminderController::class, ReminderService::class, 'update', static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW)];
+		yield 'a check-in' => [Controller\BookingController::class, BookingService::class, 'checkIn', static fn (object $c): DataResponse => $c->checkIn(self::UUID, self::ROW)];
+	}
+
+	/**
 	 * Each family's own refusal, through every OcsAnswers wrapper a twin uses.
 	 *
 	 * @dataProvider familyRefusals
@@ -234,6 +284,29 @@ class TwinAnswersTest extends TestCase {
 		// The service does not say which of the two it missed.
 		yield 'a budget' => [Controller\BudgetController::class, BudgetService::class, 'update',
 			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or budget'];
+		yield 'a trip' => [Controller\TripController::class, TripService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle, trip or booking'];
+		// A trip logged from a booking ties to it, so the booking can be what is gone.
+		yield 'a trip\'s booking' => [Controller\TripController::class, TripService::class, 'record',
+			static fn (object $c): DataResponse => $c->create(self::UUID), 'No such vehicle, trip or booking'];
+		yield 'a paper' => [Controller\DocumentController::class, DocumentService::class, 'restore',
+			static fn (object $c): DataResponse => $c->restore(self::UUID, self::ROW), 'No such vehicle or document'];
+		yield 'a fill-up' => [Controller\EnergyController::class, EnergyService::class, 'delete',
+			static fn (object $c): DataResponse => $c->delete(self::UUID, self::ROW), 'No such vehicle or fill-up'];
+		yield 'a maintenance record' => [Controller\MaintenanceController::class, MaintenanceService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or maintenance record'];
+		yield 'an expense' => [Controller\ExpenseController::class, ExpenseService::class, 'restore',
+			static fn (object $c): DataResponse => $c->restore(self::UUID, self::ROW), 'No such vehicle or expense'];
+		yield 'a reading' => [Controller\OdometerController::class, OdometerService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or reading'];
+		yield 'a reminder' => [Controller\ReminderController::class, ReminderService::class, 'snooze',
+			static fn (object $c): DataResponse => $c->snooze(self::UUID, self::ROW), 'No such vehicle or reminder'];
+		yield 'a booking' => [Controller\BookingController::class, BookingService::class, 'checkOut',
+			static fn (object $c): DataResponse => $c->checkOut(self::UUID, self::ROW), 'No such vehicle or booking'];
+		yield 'a grant' => [Controller\GrantController::class, GrantService::class, 'revoke',
+			static fn (object $c): DataResponse => $c->delete(self::UUID, self::ROW), 'No such vehicle or grant'];
+		yield 'an entry read alone' => [Controller\TimelineController::class, TimelineService::class, 'one',
+			static fn (object $c): DataResponse => $c->show(self::UUID, 'trip', self::ROW), 'No such vehicle or entry'];
 	}
 
 	public function testTheOcsDoorRefusesWithNextcloudsOwnExceptionsForForbiddenAndNotFound(): void {

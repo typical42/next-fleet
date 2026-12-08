@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Controller;
 
 use OCA\NextFleet\Db\Trip;
-use OCA\NextFleet\Service\TripService;
+use OCA\NextFleet\Service\Entries\TripService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -32,6 +32,11 @@ class TripController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** TripService does not say whether the vehicle, the trip or the booking it is logged from is gone. */
+	private function missing(): string {
+		return 'No such vehicle, trip or booking';
 	}
 
 	/**

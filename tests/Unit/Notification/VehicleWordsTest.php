@@ -15,7 +15,7 @@ use OCP\IL10N;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** A vehicle named in a notice or a mail as the screen names it: src/utils/format.spec.js `nameOf` reads the same cases. */
+/** A vehicle named in a notice or a mail as the screen names it: src/utils/words.spec.js `nameOf` reads the same cases. */
 class VehicleWordsTest extends TestCase {
 	/** @return array<string, array{array<string, string>, string}> */
 	public static function vehicles(): array {

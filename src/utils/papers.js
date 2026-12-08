@@ -4,6 +4,7 @@
  */
 
 import { fetchDocument, LockedError, NotFoundError } from '../services/api.js'
+import { failureReason } from './failures.js'
 import { t } from './l10n.js'
 
 /**
@@ -11,7 +12,7 @@ import { t } from './l10n.js'
  * replaces the app with the server's JSON, and the reader is left on a page that says nothing.
  *
  * @param {string} uuid - the vehicle
- * @param {import('../services/api.js').Document} paper - one whose file is listed
+ * @param {import('../services/api.types.js').Document} paper - one whose file is listed
  * @return {Promise<string>} why it was not saved, in words, or the empty string once it is
  */
 export async function savePaper(uuid, paper) {
@@ -25,7 +26,7 @@ export async function savePaper(uuid, paper) {
 		if (error instanceof LockedError) {
 			return t('nextfleet', 'Somebody is saving this file right now. Try again in a moment.')
 		}
-		return t('nextfleet', 'The document could not be opened: {reason}', { reason: /** @type {Error} */ (error).message })
+		return t('nextfleet', 'The document could not be opened: {reason}', { reason: failureReason(error) })
 	}
 
 	const link = document.createElement('a')
@@ -38,4 +39,18 @@ export async function savePaper(uuid, paper) {
 	setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 
 	return ''
+}
+
+/**
+ * Why an attach was answered 404. One 404 answers a file shared with the person
+ * (docs/architecture.md#documents), a file deleted, a vehicle deleted and a row deleted, and the
+ * server's words name only the vehicle; so the words name every cause the attach could meet.
+ *
+ * @param {boolean} linked - whether the paper was to belong to an entry or a booking
+ * @return {string} the refusal in words
+ */
+export function unattached(linked) {
+	return linked
+		? t('nextfleet', 'Only a file of your own can be attached, not one shared with you. If it is yours, the file, the vehicle or what it belongs to was deleted meanwhile.')
+		: t('nextfleet', 'Only a file of your own can be attached, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
 }

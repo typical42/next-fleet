@@ -16,7 +16,8 @@ trait NamesCostCentre {
 	/** The cost centre of the owner's list; never in an answer, which carries its uuid. */
 	protected ?int $costCentreId = null;
 	/**
-	 * That record's uuid. Not a column, and private for the reason Trip::$partnerUuid gives.
+	 * That record's uuid. Not a column, and private so the entity's magic setter never marks it
+	 * for an INSERT.
 	 */
 	private ?string $costCentreUuid = null;
 
@@ -37,8 +38,8 @@ trait NamesCostCentre {
 	}
 
 	/**
-	 * A deleted record, which only an erasure of its owner leaves, is linked by id alone, as
-	 * Trip::linkPartner() keeps a deleted partner.
+	 * A deleted record, which only an erasure of its owner leaves, is linked by id alone: the
+	 * entry keeps the mark, but no answer names the record any more.
 	 */
 	public function linkCostCentre(?CostCentre $costCentre): void {
 		$this->setCostCentreId($costCentre === null ? null : (int)$costCentre->getId());

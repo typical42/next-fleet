@@ -6,7 +6,9 @@
 import { getCanonicalLocale } from '@nextcloud/l10n'
 
 import { may } from './access.js'
-import { energyWord, formatConsumption, formatCount, formatMoney, formatOdometer, formatWallSide } from './format.js'
+import { formatCount, formatMoney } from './numbers.js'
+import { formatConsumption, formatOdometer, formatWallSide, hundredOf } from './unitWords.js'
+import { energyWord } from './words.js'
 import { t } from './l10n.js'
 
 /**
@@ -20,13 +22,14 @@ import { t } from './l10n.js'
  */
 
 /**
- * The vehicle header, one tile per figure (docs/ui.md). Every figure but the odometer belongs to
- * the period and is compared with the period before: a number without context means nothing. A
- * figure either period lacks gets no comparison rather than one against zero.
+ * The vehicle header, one tile per figure (docs/ui.md#one-timeline-not-a-tab-per-table). Every
+ * figure but the odometer belongs to the period and is compared with the period before: a number
+ * without context means nothing. A figure either period lacks gets no comparison rather than one
+ * against zero.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - the vehicle as it was read
- * @param {import('../services/api.js').Kpis|null} now - the period's figures, null until read
- * @param {import('../services/api.js').Kpis|null} before - the period before's, null until read
+ * @param {import('../services/api.types.js').Vehicle} vehicle - the vehicle as it was read
+ * @param {import('../services/api.types.js').Kpis|null} now - the period's figures, null until read
+ * @param {import('../services/api.types.js').Kpis|null} before - the period before's, null until read
  * @param {string} [locale] - defaults to the one Nextcloud resolved for this session
  * @return {Tile[]} the tiles, in reading order
  */
@@ -45,9 +48,9 @@ export function tilesOf(vehicle, now, before, locale = getCanonicalLocale()) {
 /**
  * The header's figures but the odometer, which belongs to no period.
  *
- * @param {import('../services/api.js').Vehicle} vehicle - the vehicle as it was read
- * @param {import('../services/api.js').Kpis} now - the period's figures
- * @param {import('../services/api.js').Kpis|null} before - the period before's, null for no comparison
+ * @param {import('../services/api.types.js').Vehicle} vehicle - the vehicle as it was read
+ * @param {import('../services/api.types.js').Kpis} now - the period's figures
+ * @param {import('../services/api.types.js').Kpis|null} before - the period before's, null for no comparison
  * @param {string} locale - the reader's
  * @return {Tile[]} the tiles, in reading order
  */
@@ -57,27 +60,28 @@ function periodTiles(vehicle, now, before, locale) {
 
 	/**
 	 * @param {string} label - what the figure is
-	 * @param {import('../services/api.js').PeriodConsumption} consumption - one energy's figure
-	 * @param {import('../services/api.js').PeriodConsumption[]|null|undefined} earlier - the same
+	 * @param {import('../services/api.types.js').PeriodConsumption} consumption - one energy's figure
+	 * @param {import('../services/api.types.js').PeriodConsumption[]|null|undefined} earlier - the same
 	 *   kind of figure for the period before
 	 * @param {string[]} notes - what it includes
 	 * @return {Tile} the tile
 	 */
 	const consumptionTile = (label, consumption, earlier, notes) => {
 		/** @type {(value: number) => string} */
-		const write = (value) => formatConsumption({ value, per: consumption.per }, consumption.energy, locale)
+		const write = (value) => formatConsumption({ ...consumption, value }, consumption.energy, vehicle, locale)
 		return {
 			label,
 			figure: write(consumption.value),
-			change: changeOf(consumption.value, earlier?.find((one) => one.energy === consumption.energy && one.per === consumption.per)?.value, write),
+			change: changeOf(consumption.value, earlier?.find((one) => one.energy === consumption.energy && one.per === consumption.per && one.unit === consumption.unit)?.value, write),
 			notes,
 		}
 	}
 
-	// One per energy and never a blend: a litre and a kilowatt-hour do not add up (docs/ui.md). An
-	// energy's figure per engine hour follows its figure per 100 km; either may be missing, as a
-	// segment counts per hour only when both its fill-ups carry engine hours. Gated on the vehicle
-	// as the engine-hours tile is, so an answer read before the hours were switched off shows none.
+	// One per energy and never a blend: a litre and a kilowatt-hour do not add up
+	// (docs/ui.md#one-timeline-not-a-tab-per-table). An energy's figure per engine hour follows its
+	// figure per 100 km; either may be missing, as a segment counts per hour only when both its
+	// fill-ups carry engine hours. Gated on the vehicle as the engine-hours tile is, so an answer
+	// read before the hours were switched off shows none.
 	const perHour = vehicle.second_unit ? now.consumption_per_hour ?? [] : []
 	// A hint stands in for a figure the data can never give yet; a period that closed no segment
 	// of an energy measured before just has no figure. Electricity is rarely charged full, so its
@@ -115,7 +119,7 @@ function periodTiles(vehicle, now, before, locale) {
 		tiles.push({
 			label: t('nextfleet', 'Electric, at the charger'),
 			figure: wall.figure,
-			change: changeOf(now.wall_side.value, before?.wall_side?.value, (value) => formatConsumption({ value, per }, 'electric', locale)),
+			change: changeOf(now.wall_side.value, before?.wall_side?.value, (value) => formatConsumption({ value, per }, 'electric', {}, locale)),
 			notes: [wall.note],
 		})
 	}
@@ -147,8 +151,8 @@ function periodTiles(vehicle, now, before, locale) {
  * whose costs have no currency to be summed in. Cost and energy cost per engine hour follow their
  * tiles where the period has engine hours.
  *
- * @param {import('../services/api.js').Cost} cost - the period's
- * @param {import('../services/api.js').Cost|null} before - the period before's
+ * @param {import('../services/api.types.js').Cost} cost - the period's
+ * @param {import('../services/api.types.js').Cost|null} before - the period before's
  * @param {boolean} engineHours - whether the vehicle counts them, as an older answer may not know
  * @param {string} locale - the reader's
  * @return {Tile[]} the tiles
@@ -166,7 +170,7 @@ function costTiles(cost, before, engineHours, locale) {
 	const perDistance = cost.distance !== null
 	/** @type {(cents: number) => string} */
 	const write = perDistance
-		? (cents) => `${formatMoney(cents, cost.currency, locale)}${cost.per === 'h' ? '/h' : '/100 km'}`
+		? (cents) => `${formatMoney(cents, cost.currency, locale)}/${cost.per === 'h' ? 'h' : hundredOf(cost.per ?? '', locale)}`
 		: (cents) => formatMoney(cents, cost.currency, locale)
 	// A period before without a distance states a total, and a total is no rate to compare with.
 	const comparable = before !== null && before.currency === cost.currency && before.per === cost.per && (before.distance !== null) === perDistance
@@ -231,7 +235,8 @@ function hint(label, what) {
 
 /**
  * How a figure moved, signed in words a screen reader says and a print keeps: never a colour
- * (docs/ui.md). A move too small to show at the figure's precision is no move.
+ * (docs/ui.md#one-timeline-not-a-tab-per-table). A move too small to show at the figure's precision
+ * is no move.
  *
  * @param {number} now - the period's figure
  * @param {number|null|undefined} before - the same figure of the period before

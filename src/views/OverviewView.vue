@@ -12,19 +12,21 @@ import { computed, onMounted, ref, watch } from 'vue'
 import CompleteHint from '../components/CompleteHint.vue'
 import { listFleetReminders } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
-import { formatOdometer, nameOf, subtitleOf } from '../utils/format.js'
+import { formatOdometer } from '../utils/unitWords.js'
+import { nameOf, subtitleOf } from '../utils/words.js'
 import { holderWords } from '../utils/pool.js'
 import { dueWords, fleetByUrgency, light, reminderTitle, stateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
-	/** @type {import('vue').PropType<import('../services/api.js').Vehicle[]>} */
+	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>} */
 	vehicles: { type: Array, required: true },
 	/**
 	 * The vehicles disposed of, which the fleet above leaves out. Listed apart so that a sale
 	 * recorded by mistake can be opened and set back, and a sold car's trips still corrected.
 	 *
-	 * @type {import('vue').PropType<import('../services/api.js').Vehicle[]>}
+	 * @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>}
 	 */
 	disposed: { type: Array, default: () => [] },
 })
@@ -32,7 +34,7 @@ const props = defineProps({
 const emit = defineEmits(['new', 'select'])
 const store = useVehiclesStore()
 
-/** @type {import('vue').Ref<Array<import('../services/api.js').Reminder & {vehicle: string}>>} */
+/** @type {import('vue').Ref<Array<import('../services/api.types.js').Reminder & {vehicle: string}>>} */
 const reminders = ref([])
 const failure = ref('')
 
@@ -63,7 +65,7 @@ async function reload() {
 		}
 	} catch (error) {
 		if (mine === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	}
 }
@@ -75,7 +77,8 @@ useHotKey('n', () => emit('new'))
 </script>
 
 <template>
-	<!-- The empty state teaches: the button that makes the first vehicle (docs/ui.md). -->
+	<!-- The empty state teaches: the button that makes the first vehicle
+	     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 	<NcEmptyContent v-if="vehicles.length === 0"
 		:name="t('nextfleet', 'No vehicles yet')"
 		:description="t('nextfleet', 'Everything else hangs off a vehicle, so that is where a logbook starts.')">
@@ -88,7 +91,7 @@ useHotKey('n', () => emit('new'))
 	<div v-else class="overview">
 		<h2>{{ t('nextfleet', 'Vehicles') }}</h2>
 		<!-- Creating a vehicle asks for five fields; the rest is asked for here, once there is a
-		     fleet to ask it about (docs/ui.md). -->
+		     fleet to ask it about (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 		<CompleteHint :vehicles="vehicles" @select="$emit('select', $event)" />
 		<p v-if="failure" class="overview__failure">
 			{{ t('nextfleet', 'The reminders could not be read: {reason}', { reason: failure }) }}
@@ -101,7 +104,8 @@ useHotKey('n', () => emit('new'))
 				:details="formatOdometer(vehicle)"
 				@click="$emit('select', vehicle.uuid)">
 				<template #subname>
-					<!-- The colour repeats the word, never replaces it (docs/ui.md). -->
+					<!-- The colour repeats the word, never replaces it
+					     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 					<span class="overview__light" :class="`overview__light--${light(next)}`">
 						{{ next ? stateWord(next.state) : t('nextfleet', 'Nothing due') }}
 					</span>

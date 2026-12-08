@@ -13,18 +13,18 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
-use OCA\NextFleet\Service\BookingService;
-use OCA\NextFleet\Service\CostCentreService;
-use OCA\NextFleet\Service\DocumentService;
-use OCA\NextFleet\Service\EnergyService;
-use OCA\NextFleet\Service\ExpenseService;
-use OCA\NextFleet\Service\GrantService;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\RecipientService;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\TripService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Account\GrantService;
+use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\TripService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Pool\CostCentreService;
+use OCA\NextFleet\Service\Reminders\RecipientService;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\App\IAppManager;
 use OCP\Files\IRootFolder;
 use OCP\IConfig;
@@ -187,7 +187,7 @@ class UserMigrationTest extends TestCase {
 		$this->assertSame(['user_id' => self::DRIVER, 'name' => 'Weber'], array_intersect_key($row, array_flip(['user_id', 'name'])));
 	}
 
-	/** And so is their own cost-centre list. */
+	/** Their own cost-centre list comes whole too. */
 	public function testTheCostCentreListComesWhole(): void {
 		$row = $this->nextfleetFiles((string)self::$archive)['nextfleet/fleet_cost_centres.json'][0];
 

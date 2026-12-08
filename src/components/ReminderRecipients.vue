@@ -12,6 +12,7 @@ import { addRecipient, listRecipients, removeRecipient, searchUsers } from '../s
 import { t } from '../utils/l10n.js'
 import { latestSearch } from '../utils/search.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason } from '../utils/failures.js'
 
 const props = defineProps({
 	/** The vehicle's uuid. */
@@ -30,7 +31,7 @@ const cadence = defineModel('cadence', { type: String, default: 'weekly' })
  * The list as the server last answered, or null while unread or refused. The vehicle sheet mounts
  * this only for `edit`; a refusal is a fault then, so it is said, and the cadence stays.
  *
- * @type {import('vue').Ref<import('../services/api.js').Recipient[]|null>}
+ * @type {import('vue').Ref<import('../services/api.types.js').Recipient[]|null>}
  */
 const recipients = ref(null)
 const { found, search } = latestSearch(searchUsers)
@@ -40,7 +41,7 @@ const failure = ref('')
 const unread = ref('')
 
 /**
- * @param {import('../services/api.js').Recipient} one - an account
+ * @param {import('../services/api.types.js').Recipient} one - an account
  * @return {{ id: string, displayName: string, subname: string, user: string }} it as the picker
  *   shows it; the account is the subname, as the picker filters on what it shows and a display
  *   name need not contain what was typed
@@ -64,7 +65,7 @@ onMounted(async () => {
 	try {
 		recipients.value = await listRecipients(props.vehicle)
 	} catch (error) {
-		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: error.message })
+		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: failureReason(error) })
 	}
 })
 
@@ -98,7 +99,7 @@ async function pick(selection) {
 			recipients.value = await removeRecipient(props.vehicle, removed)
 		}
 	} catch (error) {
-		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: error.message })
+		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: failureReason(error) })
 	} finally {
 		writing.value = false
 	}

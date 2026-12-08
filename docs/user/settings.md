@@ -4,9 +4,18 @@ Your NextFleet settings are in **Personal settings** > **Additional settings**, 
 **Settings** in the NextFleet navigation opens them.
 Each setting saves at once; the grid factor when you leave the field.
 
+The country, the units and the currency start from the region of your Nextcloud language settings (**Personal settings** > **Personal info** > **Locale**).
+For example, the locale **English (United States)** gives miles, US gallons, miles per US gallon and US dollars.
+A locale without a region gives kilometres and litres, and no country.
+Only **Deutsch** without a region counts as Germany.
+When you select a country or a unit here, NextFleet uses your selection.
+
+![The section NextFleet in Personal settings: Country, Counter unit, Volume unit, Gas unit and Consumption unit.](../../design/screenshots/settings-units.png)
+
 | Setting | What it does |
 |---|---|
-| **Country** | The country of the vehicles you add from now on. It sets their units, currency and rules. Your vehicles keep theirs. |
+| **Country** | The country of the vehicles you add from now on. It sets their rules, and the currency if the country has one. Your vehicles keep theirs. |
+| **Counter unit**, **Volume unit**, **Gas unit**, **Consumption unit** | The units of the vehicles you add from now on. You can change them for each new vehicle. Your vehicles keep theirs. **Statistics** and **Partners** show their figures in these units when you select **My units**. |
 | **I reclaim VAT** | Shows the costs net of VAT, for example for a business. |
 | **Grid factor for charging, g CO₂/kWh** | The CO₂ of your electricity. Keep it empty for the average of the country. |
 | **Inbox folder** | The folder of the [receipt inbox](documents.md#use-the-receipt-inbox). |

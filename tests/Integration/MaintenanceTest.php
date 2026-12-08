@@ -18,12 +18,12 @@ use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceipt;
 use OCA\NextFleet\Db\ReminderReceiptMapper;
 use OCA\NextFleet\Exception\StaleUpdateException;
-use OCA\NextFleet\Service\AfterCommit;
-use OCA\NextFleet\Service\MaintenanceService;
-use OCA\NextFleet\Service\OdometerService;
-use OCA\NextFleet\Service\ReminderEngine;
-use OCA\NextFleet\Service\ReminderService;
-use OCA\NextFleet\Service\VehicleService;
+use OCA\NextFleet\Service\Entries\AfterCommit;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Reminders\ReminderEngine;
+use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCP\IDBConnection;
 use PHPUnit\Framework\TestCase;
 
@@ -37,6 +37,7 @@ class MaintenanceTest extends TestCase {
 	/** Not a Nextcloud account: `user_id` is a string column with no key on it. */
 	private const OWNER = 'nextfleet-test-alice';
 	private const DRIVER = 'nextfleet-test-carol';
+	private const PSEUDONYM = 'erased:nextfleettestcarol00';
 
 	private MaintenanceService $maintenance;
 	private OdometerService $odometer;
@@ -60,7 +61,7 @@ class MaintenanceTest extends TestCase {
 		$db = \OCP\Server::get(IDBConnection::class);
 		foreach (['fleet_vehicles' => 'user_id', 'fleet_access' => 'created_by', 'fleet_odo_readings' => 'created_by', 'fleet_maintenance' => 'created_by', 'fleet_reminders' => 'created_by', 'fleet_reminder_receipts' => 'user_id'] as $table => $column) {
 			$qb = $db->getQueryBuilder();
-			$qb->delete($table)->where($qb->expr()->in($column, $qb->createNamedParameter([self::OWNER, self::DRIVER], $qb::PARAM_STR_ARRAY)));
+			$qb->delete($table)->where($qb->expr()->in($column, $qb->createNamedParameter([self::OWNER, self::DRIVER, self::PSEUDONYM], $qb::PARAM_STR_ARRAY)));
 			$qb->executeStatement();
 		}
 	}
@@ -204,6 +205,39 @@ class MaintenanceTest extends TestCase {
 		$this->assertSame(120540, $this->vehicles->find(self::OWNER, $uuid)->getOdoValue());
 	}
 
+	/** Hours switched off hide the field, and an edit that leaves it out keeps them (EnergyTest). */
+	public function testAnEditAfterHoursAreSwitchedOffKeepsTheRecordsHours(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'vehicle_type' => 'truck', 'second_unit' => 'h']);
+		$uuid = $vehicle->getUuid();
+		$written = $this->maintenance->record(self::OWNER, $uuid, $this->work(['odo' => 300000, 'second_odo' => 5120]));
+		$this->vehicles->update(self::OWNER, $uuid, $this->vehicles->find(self::OWNER, $uuid)->getUpdatedAt(), ['second_unit' => '']);
+
+		$edited = $this->maintenance->update(self::OWNER, $uuid, $written['uuid'], $written['updated_at'], $this->work([
+			'title' => 'Oil and filter',
+			'odo' => 300000,
+		]));
+
+		$this->assertSame(5120, $edited['second_odo']);
+		$chains = [];
+		foreach ($this->odometer->list(self::OWNER, $uuid) as $reading) {
+			$chains[$reading->getCounter()] = $reading->getValue();
+		}
+		$this->assertSame([OdoReading::MAIN => 300000, OdoReading::SECOND => 5120], $chains);
+	}
+
+	/** Hours an edit leaves out are kept, also on a vehicle that counts them; a null empties them. */
+	public function testAnEditThatLeavesOutTheHoursKeepsThem(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'vehicle_type' => 'truck', 'second_unit' => 'h']);
+		$uuid = $vehicle->getUuid();
+		$written = $this->maintenance->record(self::OWNER, $uuid, $this->work(['odo' => 300000, 'second_odo' => 5120]));
+
+		$edited = $this->maintenance->update(self::OWNER, $uuid, $written['uuid'], $written['updated_at'], $this->work(['odo' => 300000]));
+		$this->assertSame(5120, $edited['second_odo']);
+
+		$emptied = $this->maintenance->update(self::OWNER, $uuid, $written['uuid'], $edited['updated_at'], $this->work(['odo' => 300000, 'second_odo' => null]));
+		$this->assertNull($emptied['second_odo']);
+	}
+
 	public function testDeleteTakesTheReadingAlongAndUndoBringsItBack(): void {
 		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123']);
 		$uuid = $vehicle->getUuid();
@@ -266,6 +300,53 @@ class MaintenanceTest extends TestCase {
 
 		$this->assertSame($oil['uuid'], $written['closes']);
 		$this->assertSame(2, $this->reminder($uuid, $oil['uuid'])['occurrence']);
+	}
+
+	/**
+	 * A counter the owner adds to a driver's record is the record's, so it is the driver's: the
+	 * timeline offers them "Counter replaced" on it, by the record's author (rule 5).
+	 */
+	public function testACounterAnEditAddsIsTheRecordsAuthors(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123']);
+		$uuid = $vehicle->getUuid();
+		$this->grantDriver((int)$vehicle->getId());
+		$this->odometer->record(self::OWNER, $uuid, ['read_at' => 1749900000, 'read_at_off' => 120, 'value' => 120000]);
+		$record = $this->maintenance->record(self::DRIVER, $uuid, $this->work());
+
+		$this->maintenance->update(self::OWNER, $uuid, $record['uuid'], $record['updated_at'], $this->work(['odo' => 1200]));
+
+		$added = $this->readingOf($uuid, $record['uuid']);
+		$this->assertSame(self::DRIVER, $added->getCreatedBy());
+		$this->assertTrue($added->getFlagged());
+		$answered = $this->odometer->reset(self::DRIVER, $uuid, $added->getUuid(), $added->getUpdatedAt());
+		$this->assertSame(OdoReading::RESET, $answered->getKind());
+	}
+
+	/**
+	 * An erased author answers nothing, so a counter an edit adds to their record is the editor's,
+	 * as on a fill-up (EnergyTest).
+	 */
+	public function testACounterAnEditAddsToAnErasedAuthorsRecordIsTheEditors(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123']);
+		$uuid = $vehicle->getUuid();
+		$this->grantDriver((int)$vehicle->getId());
+		$record = $this->maintenance->record(self::DRIVER, $uuid, $this->work());
+		foreach ([MaintenanceMapper::class, AccessMapper::class] as $mapper) {
+			\OCP\Server::get($mapper)->pseudonymise(self::DRIVER, self::PSEUDONYM);
+		}
+
+		$this->maintenance->update(self::OWNER, $uuid, $record['uuid'], $record['updated_at'], $this->work(['odo' => 1200]));
+
+		$this->assertSame(self::OWNER, $this->readingOf($uuid, $record['uuid'])->getCreatedBy());
+	}
+
+	private function readingOf(string $vehicleUuid, string $recordUuid): OdoReading {
+		foreach ($this->odometer->list(self::OWNER, $vehicleUuid) as $reading) {
+			if ($reading->getSourceUuid() === $recordUuid) {
+				return $reading;
+			}
+		}
+		$this->fail('the record wrote no Reading');
 	}
 
 	private function grantDriver(int $vehicleId): void {
@@ -482,6 +563,31 @@ class MaintenanceTest extends TestCase {
 
 		$this->assertDue(['2027-03-01', 60000, 1], $uuid, $oil['uuid']);
 		$this->assertSame('2032-04-01', $this->reminder($uuid, $oil['uuid'])['snoozed_until']);
+	}
+
+	/**
+	 * The new HU/AU sticker names the month of the inspection, and the car may run to its end. So
+	 * the close, a corrected day, the undo of a delete and the record's kept due all land on the
+	 * end of the month 24 months on.
+	 */
+	public function testAnInspectionIsNextDueAtTheEndOfTheMonthItWasDoneIn(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'jurisdiction' => 'de']);
+		$uuid = $vehicle->getUuid();
+		$huAu = $this->reminders->create(self::OWNER, $uuid, ['template_key' => 'hu_au', 'due_date' => '2027-02-28']);
+
+		$written = $this->maintenance->record(self::OWNER, $uuid, $this->work(['done_at' => self::on('2027-02-10'), 'title' => 'HU/AU', 'closes' => $huAu['uuid']]));
+
+		$this->assertDue(['2029-02-28', null, 2], $uuid, $huAu['uuid']);
+		$this->assertSame(['2029-02-28', null], $this->nextDueBy($written['uuid']));
+
+		$edited = $this->maintenance->update(self::OWNER, $uuid, $written['uuid'], $written['updated_at'], $this->work(['done_at' => self::on('2027-04-05'), 'title' => 'HU/AU', 'closes' => $huAu['uuid']]));
+		$this->assertDue(['2029-04-30', null, 2], $uuid, $huAu['uuid']);
+
+		$deleted = $this->maintenance->delete(self::OWNER, $uuid, $written['uuid'], $edited['updated_at']);
+		$this->assertDue(['2027-02-28', null, 1], $uuid, $huAu['uuid']);
+
+		$this->maintenance->restore(self::OWNER, $uuid, $written['uuid'], $deleted['updated_at']);
+		$this->assertDue(['2029-04-30', null, 2], $uuid, $huAu['uuid']);
 	}
 
 	/**
@@ -720,6 +826,42 @@ class MaintenanceTest extends TestCase {
 		$reopened = $this->reminder($uuid, $oil['uuid']);
 		$this->assertSame('2036-06-01', $reopened['snoozed_until']);
 		$this->assertSame(Reminder::SNOOZED, $reopened['state']);
+	}
+
+	/**
+	 * A snooze ends at midnight where its snoozer was, so the record keeps each snooze with its
+	 * offset, and a delete and its undo give each back with its own.
+	 */
+	public function testADeleteAndItsUndoGiveEachSnoozeBackWithItsOffset(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123']);
+		$uuid = $vehicle->getUuid();
+		$oil = $this->oilChange($uuid, '2027-03-01', 60000);
+		$this->reminders->snooze(self::OWNER, $uuid, $oil['uuid'], $oil['updated_at'], '2034-03-01', -300);
+		$written = $this->maintenance->record(self::OWNER, $uuid, $this->work(['done_at' => self::on('2027-02-10'), 'odo' => 58500, 'closes' => $oil['uuid']]));
+		$this->reminders->snooze(self::OWNER, $uuid, $oil['uuid'], $this->reminder($uuid, $oil['uuid'])['updated_at'], '2032-06-01', 60);
+
+		$deleted = $this->maintenance->delete(self::OWNER, $uuid, $written['uuid'], $written['updated_at']);
+
+		$this->assertSame(['2034-03-01', -300], self::snoozeOf($oil['uuid']));
+		$this->assertSame(['2032-06-01', 60], [self::record($written['uuid'])->getNextSnoozedUntil()?->format('Y-m-d'), self::record($written['uuid'])->getNextSnoozedOff()]);
+
+		$this->maintenance->restore(self::OWNER, $uuid, $written['uuid'], $deleted['updated_at']);
+
+		$this->assertSame(['2032-06-01', 60], self::snoozeOf($oil['uuid']));
+		$record = self::record($written['uuid']);
+		$this->assertSame(['2034-03-01', -300, null, null], [
+			$record->getClosedSnoozedUntil()?->format('Y-m-d'), $record->getClosedSnoozedOff(),
+			$record->getNextSnoozedUntil()?->format('Y-m-d'), $record->getNextSnoozedOff(),
+		]);
+	}
+
+	/**
+	 * @return array{?string, ?int} the reminder's snooze day and offset as stored
+	 */
+	private static function snoozeOf(string $reminderUuid): array {
+		$reminder = \OCP\Server::get(ReminderMapper::class)->findAnyByUuid($reminderUuid);
+
+		return [$reminder->getSnoozedUntil()?->format('Y-m-d'), $reminder->getSnoozedOff()];
 	}
 
 	/** A record from before it kept the due it closed: the due comes back at its own day and km. */
