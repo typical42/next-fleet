@@ -17,6 +17,7 @@ declare(strict_types=1);
  */
 
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IAppConfig;
 use OCP\IDBConnection;
 
 if ($argc !== 3 || !ctype_digit($argv[2])) {
@@ -36,5 +37,14 @@ $changed = $query->update('fleet_vehicles')
 if ($changed !== 1) {
 	fwrite(STDERR, "No vehicle {$argv[1]}\n");
 	exit(1);
+}
+
+// An install that never ran an older version has no `units_since`: an app installed fresh gets its
+// schema without its migrations' steps, and has no vehicle from before to ask about. Stamped one
+// second after this vehicle, it makes this one alone older, so the vehicles other specs made are
+// not asked about.
+$config = \OCP\Server::get(IAppConfig::class);
+if (!$config->hasKey('nextfleet', 'units_since')) {
+	$config->setValueInt('nextfleet', 'units_since', (int)$argv[2] + 1);
 }
 echo "{$argv[1]} was created at {$argv[2]}\n";

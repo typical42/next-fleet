@@ -352,6 +352,9 @@ test.describe('a newcomer in the United States', () => {
 		await api(page, { method: 'POST', path: `/api/vehicles/${vehicle.uuid}/readings`, body: { value: 20000, read_at: now - 86400, read_at_off: -300 } })
 		await api(page, { method: 'POST', path: `/api/vehicles/${vehicle.uuid}/energy`, body: { energy: 'petrol', amount: 40000, total: 6000, full_tank: true, odo: 20000, filled_at: now - 3600, filled_at_off: -300 } })
 		await createdAt(testInfo.project.name, vehicle.uuid, new Date('2026-01-01T00:00:00Z'))
+		// On a fresh install the script stamps when vehicles began to name their units, and the web
+		// server keeps the app's config a few seconds: the page reads its preferences once.
+		await expect.poll(async () => (await api(page, { method: 'GET', path: '/api/preferences' })).units_since).not.toBeNull()
 
 		await page.goto(appPage)
 		await open(page, plate)

@@ -827,7 +827,9 @@ class ErasureTest extends TestCase {
 		$queued = [];
 		foreach ($jobs->getJobsIterator(ErasureAgainJob::class, null, 0) as $job) {
 			if ($job->getArgument() === ['uid' => $uid]) {
-				$queued[] = $job;
+				// A copy: the job list hands out one shared instance and gives it each row's id and
+				// argument in turn, so the instance itself ends as the last queued row's job.
+				$queued[] = clone $job;
 			}
 		}
 		$this->assertCount(1, $queued, 'the deletion queued no late pass');
