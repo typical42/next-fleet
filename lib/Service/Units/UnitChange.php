@@ -26,6 +26,7 @@ use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Figures\LogbookPeriods;
+use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\TTransactional;
 use OCP\IDBConnection;
 
@@ -50,7 +51,7 @@ class UnitChange {
 	public const COLUMNS = ['odo_unit' => Units::DISTANCE, 'volume_unit' => Units::VOLUME, 'gas_unit' => Units::GAS];
 
 	/** The words the audit rows carry (docs/architecture.md#the-audit-trail). */
-	public const CHANGE = 'units';
+	public const CHANGE = Audit::UNIT_CHANGE;
 	public const CONVERTED = 'converted';
 	/** How many audit rows the undo reads at a time. */
 	private const PAGE = 1000;
@@ -130,13 +131,15 @@ class UnitChange {
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user does not own the vehicle
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 * @throws StaleUpdateException if the vehicle or one of its rows changed since
+	 * @return array{vehicle: Vehicle, change: int} the vehicle in its new units, and the id of the
+	 *                                              change, which its undo names
 	 * @throws RefusedException `logbook_kept`
 	 * @throws \InvalidArgumentException
 	 */
-	public function change(string $userId, string $uuid, int $expectedUpdatedAt, array $fields): Vehicle {
-		$this->changeOf($this->gate->reach($userId, VehicleAccess::OWN, $uuid), $userId, $expectedUpdatedAt, $fields, $userId);
+	public function change(string $userId, string $uuid, int $expectedUpdatedAt, array $fields): array {
+		['change' => $change] = $this->changeOf($this->gate->reach($userId, VehicleAccess::OWN, $uuid), $userId, $expectedUpdatedAt, $fields, $userId);
 
-		return $this->vehicleService->find($userId, $uuid);
+		return ['vehicle' => $this->vehicleService->find($userId, $uuid), 'change' => $change];
 	}
 
 	/**
@@ -144,20 +147,19 @@ class UnitChange {
 	 *
 	 * @param array<string, mixed> $fields
 	 * @param ?string $owner who must still own the vehicle once it is held, or null for an admin
-	 * @return int how many values it changed, as the preview counts them
+	 * @return array{values: int, change: int} how many values it changed, as the preview counts
+	 *                                         them, and the id of the change
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if `$owner` no longer owns it
 	 * @throws StaleUpdateException
+	 * @throws DoesNotExistException if the vehicle went to the trash since it was read
 	 * @throws RefusedException
 	 * @throws \InvalidArgumentException
 	 */
-	public function changeOf(Vehicle $vehicle, string $by, int $expectedUpdatedAt, array $fields, ?string $owner = null): int {
-		$ask = self::ask($vehicle, $fields);
-
-		return $this->atomic(function () use ($vehicle, $by, $expectedUpdatedAt, $ask, $owner): int {
+	public function changeOf(Vehicle $read, string $by, int $expectedUpdatedAt, array $fields, ?string $owner = null): array {
+		return $this->atomic(function () use ($read, $by, $expectedUpdatedAt, $fields, $owner): array {
+			$vehicle = $this->held($read, $expectedUpdatedAt, $owner);
 			$vehicleId = (int)$vehicle->getId();
-			// Every write of a value in a unit holds the vehicle too, so none slips in between.
-			$this->vehicles->hold($vehicleId);
-			$this->refuseTransferred($vehicleId, $owner);
+			$ask = self::ask($vehicle, $fields);
 			$this->refuseLogbook($vehicle, $ask);
 			$conversions = $this->conversions($vehicle, $ask);
 			$tank = $this->tank($vehicle, $ask);
@@ -169,8 +171,6 @@ class UnitChange {
 			if ($tank !== null) {
 				$fields['tank_ml'] = [$vehicle->getTankMl(), $tank];
 			}
-			// First, so a sheet that read the units before a change made elsewhere is refused
-			// before anything moves.
 			$this->writeVehicle($vehicle, $fields, 1, $expectedUpdatedAt);
 
 			$written = $this->apply($vehicle, $conversions, 'after', $ask['convert']);
@@ -190,7 +190,7 @@ class UnitChange {
 			$row = $this->trail($by, $vehicleId, $diff);
 			$this->trailRows($by, $written, (int)$row->getId());
 
-			return self::values($conversions, $tank);
+			return ['values' => self::values($conversions, $tank), 'change' => (int)$row->getId()];
 		}, $this->db);
 	}
 
@@ -209,21 +209,26 @@ class UnitChange {
 	}
 
 	/**
-	 * Takes the vehicle's newest unit change back, as long as no value in one of the vehicle's
-	 * units changed since: the values the audit rows say each converted row had before, and the
-	 * units it had. Only those columns are written, so what else changed on a row stays. The undo
-	 * is a change too and leaves rows of its own.
+	 * Takes a unit change back, as long as no value in one of the vehicle's units changed since:
+	 * the values the audit rows say each converted row had before, and the units it had. Only those
+	 * columns are written, so what else changed on a row stays. The undo is a change too and leaves
+	 * rows of its own.
 	 *
 	 * @param int $expectedUpdatedAt the vehicle's `updated_at` the client read
+	 * @param ?int $change the change to take back, as change() answered it, or null for the newest.
+	 *                     A token read again after a 412 says nothing of a unit change made since,
+	 *                     so only the id keeps that change from being taken back in its place. A
+	 *                     change already undone, as a retry finds it, writes nothing.
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user does not own the vehicle
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 * @throws StaleUpdateException if the vehicle changed since it was read
-	 * @throws UndoEndedException `not_undoable`, naming what came after the change
+	 * @throws UndoEndedException `not_undoable`, naming what came after the change; `vehicle` where
+	 *                            the newest change is not `$change`
 	 * @throws RefusedException `not_undoable` where there is no change to take back; `logbook_kept`
 	 *                          where the way back converts what Logbook Mode keeps
 	 */
-	public function undo(string $userId, string $uuid, int $expectedUpdatedAt): Vehicle {
-		$this->undoOf($this->gate->reach($userId, VehicleAccess::OWN, $uuid), $userId, $expectedUpdatedAt, $userId);
+	public function undo(string $userId, string $uuid, int $expectedUpdatedAt, ?int $change = null): Vehicle {
+		$this->undoOf($this->gate->reach($userId, VehicleAccess::OWN, $uuid), $userId, $expectedUpdatedAt, $userId, $change);
 
 		return $this->vehicleService->find($userId, $uuid);
 	}
@@ -232,17 +237,25 @@ class UnitChange {
 	 * undo() by whoever `$by` names, with no access asked (`occ nextfleet:units --undo`).
 	 *
 	 * @param ?string $owner who must still own the vehicle once it is held, or null for an admin
+	 * @param ?int $named the change to take back, or null for the newest (undo())
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if `$owner` no longer owns it
 	 * @throws StaleUpdateException
+	 * @throws DoesNotExistException if the vehicle went to the trash since it was read
 	 * @throws RefusedException
 	 */
-	public function undoOf(Vehicle $vehicle, string $by, int $expectedUpdatedAt, ?string $owner = null): void {
-		$this->atomic(function () use ($vehicle, $by, $expectedUpdatedAt, $owner): void {
+	public function undoOf(Vehicle $read, string $by, int $expectedUpdatedAt, ?string $owner = null, ?int $named = null): void {
+		$this->atomic(function () use ($read, $by, $expectedUpdatedAt, $owner, $named): void {
+			$vehicle = $this->held($read, $expectedUpdatedAt, $owner);
 			$vehicleId = (int)$vehicle->getId();
-			$this->vehicles->hold($vehicleId);
-			$this->refuseTransferred($vehicleId, $owner);
 			$change = $this->lastChange($vehicleId);
 			$diff = $change?->getDiffJson() ?? [];
+			if ($named !== null && ($diff['undoes'] ?? null) === $named) {
+				// A retry whose first try landed and lost its answer: the change is undone already.
+				return;
+			}
+			if ($named !== null && $change !== null && (int)$change->getId() !== $named) {
+				throw new UndoEndedException('the vehicle\'s units changed again after the change named', UndoEndedException::VEHICLE);
+			}
 			if ($change === null || isset($diff['undoes'])) {
 				throw new RefusedException('the vehicle has no unit change to undo', 'not_undoable');
 			}
@@ -272,16 +285,35 @@ class UnitChange {
 	}
 
 	/**
-	 * The access check read the owner before the hold. A transfer committed in between moves the
-	 * token, but to a value the former owner can guess (VehicleMapper::ownerOf()).
+	 * The vehicle held, and read again under the hold. Every write of a value in a unit holds it
+	 * too, so none slips in between. The copy read before the hold can miss a write that committed
+	 * since, and a refusal decided on it would name a state the client never saw.
 	 *
-	 * @throws AccessDeniedException
-	 * @throws \OCP\AppFramework\Db\DoesNotExistException
+	 * The owner comes first: a transfer moves the token, but to a value the former owner can guess,
+	 * the time or one past the old token (BaseMapper::updateChecked()). Then a moved token is a
+	 * 412, before anything is decided.
+	 *
+	 * @param ?string $owner who must still own the vehicle, or null for an admin
+	 * @throws AccessDeniedException if `$owner` no longer owns it
+	 * @throws StaleUpdateException if the vehicle changed since the client read it
+	 * @throws DoesNotExistException if it went to the trash
 	 */
-	private function refuseTransferred(int $vehicleId, ?string $owner): void {
-		if ($owner !== null && $this->vehicles->ownerOf($vehicleId) !== $owner) {
+	private function held(Vehicle $read, int $expectedUpdatedAt, ?string $owner): Vehicle {
+		$vehicleId = (int)$read->getId();
+		$this->vehicles->hold($vehicleId);
+		$vehicle = $this->vehicles->findAnyById($vehicleId);
+		if ($owner !== null && $vehicle->getUserId() !== $owner) {
 			throw new AccessDeniedException();
 		}
+		// Gone, as on every route: its delete moved the token too, but a 412 would say somebody wrote.
+		if ($vehicle->getDeletedAt() !== null) {
+			throw new DoesNotExistException('fleet_vehicles row ' . $vehicleId . ' is in the trash');
+		}
+		if ($vehicle->getUpdatedAt() !== $expectedUpdatedAt) {
+			throw new StaleUpdateException('fleet_vehicles row ' . $vehicleId . ' has changed since it was read');
+		}
+
+		return $vehicle;
 	}
 
 	/**
@@ -600,17 +632,11 @@ class UnitChange {
 	}
 
 	/**
-	 * The vehicle's newest unit change, an undo included, or null.
+	 * The vehicle's newest unit change, an undo included, or null: the one the vehicle read names
+	 * (VehicleService::pool()).
 	 */
 	private function lastChange(int $vehicleId): ?Audit {
-		$last = null;
-		foreach ($this->audit->findForEntity(Audit::VEHICLE, $vehicleId) as $row) {
-			if (($row->getDiffJson()['change'] ?? null) === self::CHANGE) {
-				$last = $row;
-			}
-		}
-
-		return $last;
+		return $this->audit->lastUnitChanges([$vehicleId])[$vehicleId] ?? null;
 	}
 
 	/**

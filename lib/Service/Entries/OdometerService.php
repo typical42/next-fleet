@@ -14,6 +14,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\RefusedException;
+use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Support\Field;
 use OCA\NextFleet\Service\Units\ShownUnits;
 use OCP\AppFramework\Db\DoesNotExistException;
@@ -145,16 +146,16 @@ class OdometerService {
 		$readAt = Field::count('read_at', $fields['read_at'] ?? null, Field::MOMENT);
 		$readAtOff = Field::offset('read_at_off', $fields['read_at_off'] ?? null);
 		$value = Field::count('value', $fields['value'] ?? null, Field::COUNTER);
-		$counter = self::counterOf($vehicle, $fields['counter'] ?? null);
 
 		// Looked up inside the transaction: a replay starts from the row as stored, not one a
 		// rolled-back attempt stamped.
-		return $this->atomicRetry(function () use ($userId, $vehicle, $readingUuid, $expectedUpdatedAt, $readAt, $readAtOff, $value, $counter, $fields): OdoReading {
+		return $this->atomicRetry(function () use ($userId, $vehicle, $readingUuid, $expectedUpdatedAt, $readAt, $readAtOff, $value, $fields): OdoReading {
 			$this->vehicles->holdUnits($vehicle);
 			$reading = self::entry($this->readings->findOnVehicle((int)$vehicle->getId(), $readingUuid));
 			$this->gate->change($userId, VehicleAccess::EDIT, $vehicle, $reading->getCreatedBy());
 			ShownUnits::check($vehicle, $fields);
 			$was = $reading->getCounter();
+			$counter = self::counterOf($vehicle, $fields['counter'] ?? null, $was);
 
 			self::renumber($reading, $value, $counter);
 			$reading->setReadAt($readAt);
@@ -184,10 +185,10 @@ class OdometerService {
 
 		return $this->atomicRetry(function () use ($userId, $vehicle, $readingUuid, $expectedUpdatedAt): OdoReading {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$reading = self::entry($this->readings->findOnVehicle((int)$vehicle->getId(), $readingUuid));
+			$reading = self::entry($this->readings->findAnyOnVehicle((int)$vehicle->getId(), $readingUuid));
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $reading->getCreatedBy());
 
-			return $this->remove($vehicle, $reading, $expectedUpdatedAt);
+			return $reading->getDeletedAt() !== null ? $reading : $this->remove($vehicle, $reading, $expectedUpdatedAt);
 		}, $this->db);
 	}
 
@@ -274,14 +275,19 @@ class OdometerService {
 	 * Which chain an Odometer Entry reads (rule 4): `main` unless the request names the engine
 	 * hours of a vehicle that counts them. A trip never asks - it is on `main` by definition.
 	 *
+	 * An edit that names none keeps the chain the Entry is on, as does one naming it again: once
+	 * hours are switched off the sheet asks for no counter, and an hour Reading moved onto `main`
+	 * would cache hours as the vehicle's km.
+	 *
+	 * @param OdoReading::MAIN|OdoReading::SECOND|null $stored the Entry's chain; null for a new one
 	 * @return OdoReading::MAIN|OdoReading::SECOND
 	 * @throws \InvalidArgumentException
 	 */
-	private static function counterOf(Vehicle $vehicle, mixed $counter): string {
+	private static function counterOf(Vehicle $vehicle, mixed $counter, ?string $stored = null): string {
 		if ($counter === null || $counter === '') {
-			return OdoReading::MAIN;
+			return $stored ?? OdoReading::MAIN;
 		}
-		$counters = $vehicle->getSecondUnit() === null
+		$counters = $vehicle->getSecondUnit() === null && $stored !== OdoReading::SECOND
 			? [OdoReading::MAIN]
 			: [OdoReading::MAIN, OdoReading::SECOND];
 
@@ -324,13 +330,16 @@ class OdometerService {
 	 *
 	 * The caller has reached and held the vehicle, as for fromTrip().
 	 *
+	 * @param string $author the Entry's author, who owns a Reading it writes, as fromTrip()'s does
+	 * @param string $writer who writes the Entry now; owns what it writes where the author is erased (owner())
 	 * @param OdoReading::ENERGY|OdoReading::MAINTENANCE $sourceType
 	 * @param bool $fresh the Entry was inserted just now, so it has no Reading to look for
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException if a Reading is not as it was read
 	 */
 	public function followEntry(
 		Vehicle $vehicle,
-		string $userId,
+		string $author,
+		string $writer,
 		string $sourceType,
 		int $sourceId,
 		int $readAt,
@@ -341,6 +350,7 @@ class OdometerService {
 		bool $fresh = false,
 	): void {
 		$written = $fresh ? [] : $this->readings->findAnyForSource((int)$vehicle->getId(), $sourceType, $sourceId);
+		$owner = self::owner($author, $writer);
 
 		foreach ([OdoReading::MAIN => $odo, OdoReading::SECOND => $secondOdo] as $counter => $value) {
 			$own = array_values(array_filter(
@@ -352,7 +362,7 @@ class OdometerService {
 
 			if ($newest === null) {
 				if ($wanted !== null) {
-					$this->write($vehicle, $userId, $readAt, $readAtOff, $wanted, self::OBSERVED, $counter, $sourceType, $sourceId);
+					$this->write($vehicle, $owner, $readAt, $readAtOff, $wanted, self::OBSERVED, $counter, $sourceType, $sourceId);
 				}
 				continue;
 			}
@@ -366,10 +376,14 @@ class OdometerService {
 				continue;
 			}
 
+			$changed = [$newest->getValue(), $newest->getReadAt(), $newest->getReadAtOff()] !== [$wanted, $readAt, $readAtOff];
+			if (!$live || $changed) {
+				$this->answerable($newest, $owner);
+			}
 			if (!$live) {
 				$this->readings->restoreChecked($newest, $newest->getUpdatedAt());
 			}
-			if ([$newest->getValue(), $newest->getReadAt(), $newest->getReadAtOff()] !== [$wanted, $readAt, $readAtOff]) {
+			if ($changed) {
 				self::renumber($newest, $wanted);
 				$newest->setReadAt($readAt);
 				$newest->setReadAtOff($readAtOff);
@@ -382,23 +396,55 @@ class OdometerService {
 	}
 
 	/**
+	 * Who a Reading an Entry's write leaves standing belongs to, and so who may answer the
+	 * questions it raises (reset()): the Entry's author, or the writer where the author is erased,
+	 * since a pseudonym is nobody's to answer (docs/architecture.md#odometer-rules, rule 5).
+	 */
+	private static function owner(string $author, string $writer): string {
+		return ErasureService::isPseudonym($author) ? $writer : $author;
+	}
+
+	/**
+	 * A Reading an Entry's write brings back or restates asks its questions again, so one left
+	 * under a pseudonym passes to owner() first. One under a live account stays where it is.
+	 */
+	private function answerable(OdoReading $reading, string $owner): void {
+		if ($reading->getCreatedBy() !== $owner && ErasureService::isPseudonym($reading->getCreatedBy())) {
+			$this->readings->reown($reading, $owner);
+		}
+	}
+
+	/**
 	 * The counters a fill-up or a maintenance record was posted with, `odo` and `second_odo`, each
 	 * null when not given - what followEntry() takes.
 	 *
+	 * Hours left out are kept: a sheet hides them while the vehicle counts none, and the vehicle
+	 * may count them again by the time it saves. A vehicle that counts no engine hours keeps them
+	 * on a null too: the field is not the editor's to empty, and switching hours on again shows
+	 * them as they were (docs/architecture.md#odometer-rules, rule 4).
+	 *
 	 * @param array<string, mixed> $fields
+	 * @param ?int $storedSecond the hours the Entry holds; null for a new one
 	 * @return array{?int, ?int}
 	 * @throws \InvalidArgumentException if a counter is not one, or names a chain the vehicle lacks
 	 */
-	public static function entryCounters(Vehicle $vehicle, array $fields): array {
+	public static function entryCounters(Vehicle $vehicle, array $fields, ?int $storedSecond = null): array {
 		$odo = Field::read('odo', 'count', Field::COUNTER, $fields['odo'] ?? null);
-		$secondOdo = Field::read('second_odo', 'count', Field::COUNTER, $fields['second_odo'] ?? null);
-		// Refused as an Odometer Entry naming the hour counter is (counterOf()): the number would
-		// be a Reading on a chain the vehicle does not have.
-		if ($secondOdo !== null && $vehicle->getSecondUnit() === null) {
-			throw new \InvalidArgumentException('second_odo is for a vehicle that counts engine hours');
+		if (!array_key_exists('second_odo', $fields)) {
+			return [is_int($odo) ? $odo : null, $storedSecond];
+		}
+		$secondOdo = Field::read('second_odo', 'count', Field::COUNTER, $fields['second_odo']);
+		$secondOdo = is_int($secondOdo) ? $secondOdo : null;
+		if ($vehicle->getSecondUnit() === null) {
+			// Refused as an Odometer Entry naming the hour counter is (counterOf()): a new number
+			// would be a Reading on a chain the vehicle does not have.
+			if ($secondOdo !== null && $secondOdo !== $storedSecond) {
+				throw new \InvalidArgumentException('second_odo is for a vehicle that counts engine hours');
+			}
+			$secondOdo = $storedSecond;
 		}
 
-		return [is_int($odo) ? $odo : null, is_int($secondOdo) ? $secondOdo : null];
+		return [is_int($odo) ? $odo : null, $secondOdo];
 	}
 
 	/**
@@ -431,9 +477,10 @@ class OdometerService {
 	 * The Reading keeps its row; the checked write is against the Reading as read here: nothing
 	 * else writes it, and the token the client holds is the trip's, spent on the trip itself.
 	 *
+	 * @param string $writer who edits the trip; owns the Reading where the author is erased (owner())
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException if the Reading is not as it was read
 	 */
-	public function followEdit(Vehicle $vehicle, Trip $was, Trip $trip): void {
+	public function followEdit(Vehicle $vehicle, Trip $was, Trip $trip, string $writer): void {
 		$recount = self::basis($was) !== self::basis($trip);
 		if (!$recount && [$was->getEndedAt(), $was->getEndedAtOff()] === [$trip->getEndedAt(), $trip->getEndedAtOff()]) {
 			return;
@@ -444,6 +491,7 @@ class OdometerService {
 			throw new \RuntimeException('the trip has no Reading of its own to follow it');
 		}
 
+		$this->answerable($reading, self::owner($trip->getCreatedBy(), $writer));
 		$reading->setReadAt($trip->getEndedAt());
 		$reading->setReadAtOff($trip->getEndedAtOff());
 		if ($recount) {
@@ -532,15 +580,17 @@ class OdometerService {
 	 * Reading's `deleted_at`: the token a client holds is the trip's, and the caller has already
 	 * spent it on the trip itself.
 	 *
+	 * @param string $writer who voids or restores the trip; owns a restored Reading where the author is erased (owner())
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException if the Reading is not as it was read
 	 */
-	public function followTrip(Vehicle $vehicle, Trip $trip): void {
+	public function followTrip(Vehicle $vehicle, Trip $trip, string $writer): void {
 		$reading = $this->readings->findAnyForTrip((int)$vehicle->getId(), (int)$trip->getId());
 		if ($reading === null) {
 			throw new \RuntimeException('the trip has no Reading of its own to follow it');
 		}
 
 		if ($trip->getDeletedAt() === null) {
+			$this->answerable($reading, self::owner($trip->getCreatedBy(), $writer));
 			$this->readings->restoreChecked($reading, $reading->getUpdatedAt());
 		} else {
 			$this->readings->softDelete($reading, $reading->getUpdatedAt());

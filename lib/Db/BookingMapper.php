@@ -39,11 +39,56 @@ class BookingMapper extends BaseMapper {
 	}
 
 	/**
-	 * The booker as well as the author: a booking names the person who plans to drive, and the
-	 * one who answered it.
+	 * The booker as well as the author: a booking names the person who plans to drive, the one
+	 * who answered it, and who handed the car over and took it back.
 	 */
 	protected function accountColumns(): array {
-		return ['user_id', 'created_by', 'approval_by'];
+		return ['user_id', 'created_by', 'approval_by', 'out_by', 'in_by'];
+	}
+
+	/**
+	 * Every vehicle the account has a booking on that is not yet back, for an erasure to hold
+	 * (ErasureService::erase()).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsOf(string $userId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+			->andWhere($qb->expr()->orX(
+				$qb->expr()->eq('state', $qb->createNamedParameter(Booking::BOOKED)),
+				$qb->expr()->eq('state', $qb->createNamedParameter(Booking::OUT)),
+			))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
+	}
+
+	/**
+	 * Every vehicle, trashed ones too, with a `booked` booking not over at `now`: what lapse() could
+	 * cancel (LapsedBookings).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsBooked(int $now): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('state', $qb->createNamedParameter(Booking::BOOKED)))
+			->andWhere($qb->expr()->gt('ends_at', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
 	}
 
 	/**
@@ -81,7 +126,7 @@ class BookingMapper extends BaseMapper {
 
 	/**
 	 * The booking the vehicle is out under, if any. Check-out refuses a second, so there is one at
-	 * most; the caller holds the vehicle for the same reason findLiveOverlapping()'s does.
+	 * most. The caller holds the vehicle, or two check-outs at once could both find none.
 	 */
 	public function findOut(int $vehicleId): ?Booking {
 		$qb = $this->db->getQueryBuilder();
@@ -127,7 +172,8 @@ class BookingMapper extends BaseMapper {
 		$counters = [];
 		foreach ($instants as $at) {
 			$id = $at['id'];
-			// Rows sharing an instant come by id, so the last one read wins, as it does there.
+			// Rows sharing an instant come by id, so the last one read wins: the newest by the
+			// order of OdoReadingMapper::findNewestAtOrBefore().
 			$reading = end($readings[$id]);
 			$return = end($returns[$id]);
 			if ($reading !== false || $return !== false) {

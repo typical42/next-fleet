@@ -224,6 +224,50 @@ class FahrtenbuchRendererTest extends TestCase {
 		$this->assertStringEndsWith('Vorher: Meilen 25', $rows[1]['Vermerk']);
 	}
 
+	/**
+	 * A counter of engine hours is headed in hours, on the line and below the table, and has no
+	 * kilometres to add: no rate turns hours into distance.
+	 */
+	public function testACounterOfHoursIsNamedInHoursEverywhere(): void {
+		$page = $this->render([
+			['trip' => $this->trip(['start_odo' => 1200, 'end_odo' => 1206]), 'missing' => [], 'late' => []],
+			['trip' => $this->trip(['end_odo' => null]), 'missing' => ['end_odo'], 'late' => []],
+			['trip' => $this->trip(['start_odo' => null, 'end_odo' => null, 'distance' => 3, 'reconciled' => true]), 'missing' => [], 'late' => [
+				['change' => 'edited', 'at' => 1775469600, 'fields' => ['distance' => [4, 3]], 'offsets' => ['started_at_off' => 60, 'ended_at_off' => 60]],
+			]],
+		], odoUnit: 'h');
+		$rows = $this->rows($page);
+
+		$this->assertSame(
+			['Datum', 'Zeit', 'Betriebsstundenstand Beginn', 'Betriebsstundenstand Ende', 'Betriebsstunden', 'Abfahrtsort'],
+			array_slice(array_keys($rows[0]), 0, 6),
+		);
+		$this->assertSame(['1.200', '1.206', '6'], [$rows[0]['Betriebsstundenstand Beginn'], $rows[0]['Betriebsstundenstand Ende'], $rows[0]['Betriebsstunden']]);
+		$this->assertSame('Unvollständig, es fehlt: Betriebsstundenstand Ende', $rows[1]['Vermerk']);
+		$this->assertStringStartsWith('Abgleich: Betriebsstunden aus dem Zählerstand abgeleitet, nicht abgelesen', $rows[2]['Vermerk']);
+		$this->assertStringEndsWith('Vorher: Betriebsstunden 4', $rows[2]['Vermerk']);
+		$this->assertSame(
+			'Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden, wie abgelesen.',
+			$this->text($page, '//section[@id="zaehler"]'),
+		);
+		$this->assertNotContains('Kilometer', array_keys($rows[0]));
+		$this->assertStringNotContainsString('Km-Stand', $this->text($page, '//body'));
+	}
+
+	/**
+	 * A counter relabelled to hours after a conversion that stands: the numbers that conversion
+	 * made are not called read, in hours as in miles.
+	 */
+	public function testACounterOfHoursAfterAConversionDoesNotCallItsNumbersRead(): void {
+		$note = $this->text($this->render([['trip' => $this->trip(), 'missing' => [], 'late' => []]], odoUnit: 'h', unitChanges: [
+			['at' => 1764932400, 'from' => 'km', 'to' => 'mi', 'converted' => true, 'stands' => true],
+			['at' => 1767610800, 'from' => 'mi', 'to' => 'h', 'converted' => false, 'stands' => false],
+		]), '//section[@id="zaehler"]');
+
+		$this->assertStringStartsWith('Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden. Die bis zum', $note);
+		$this->assertStringNotContainsString('wie abgelesen', $note);
+	}
+
 	/** A counter in kilometres needs no second column and no note. */
 	public function testACounterInKilometresNeedsNoNote(): void {
 		$page = $this->render([['trip' => $this->trip(), 'missing' => [], 'late' => []]]);

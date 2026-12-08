@@ -54,6 +54,7 @@ class ExportService {
 		private LoggerInterface $logger,
 		private CostsShown $costs,
 		private CostCentreMapper $costCentres,
+		private LogbookPeriods $periods,
 	) {
 	}
 
@@ -96,7 +97,7 @@ class ExportService {
 		]);
 
 		return [
-			'name' => self::fileName($vehicle, $year, $table),
+			'name' => self::fileName($this->periods->ofYear($vehicle, $year), $year, $table),
 			'body' => Csv::of(self::HEADERS[$table], $rows),
 		];
 	}
@@ -237,8 +238,9 @@ class ExportService {
 	}
 
 	/**
-	 * The vehicle's name, as a notice calls it; a filename carries nothing a file system could
-	 * misread. With no name, or none left, the uuid: a file is not called "Unnamed vehicle".
+	 * The vehicle's name, as a notice calls it, from the plates of the year (LogbookPeriods::ofYear());
+	 * a filename carries nothing a file system could misread. With no name, or none left, the uuid:
+	 * a file is not called "Unnamed vehicle".
 	 */
 	private static function fileName(Vehicle $vehicle, int $year, string $table): string {
 		$label = trim((string)preg_replace('/[^A-Za-z0-9-]+/', '_', VehicleWords::nameOr($vehicle, '')), '_');

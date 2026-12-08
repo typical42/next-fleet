@@ -40,6 +40,16 @@ class Jurisdictions {
 	];
 
 	/**
+	 * The template keys due by the end of a month, not on a day: an inspection sticker names only
+	 * a month, and the vehicle may run to its end. A key names one template wherever it is used
+	 * (`ReminderWords` titles it without a vehicle), so the reminder engine asks by key alone.
+	 * A reminder keeps the rule when its vehicle changes jurisdiction: it is still that inspection.
+	 */
+	public const MONTH_END = [
+		De\InspectionScheme::KEY,
+	];
+
+	/**
 	 * Profiles are built by the container rather than by `new`, so the first one that needs an
 	 * `IL10N`, a clock or a rate table takes it in its constructor and no caller changes.
 	 */
@@ -66,6 +76,10 @@ class Jurisdictions {
 		$key = strtolower($region ?? '');
 
 		return $key !== self::FALLBACK && isset(self::PROFILES[$key]) ? $key : self::FALLBACK;
+	}
+
+	public static function endsMonth(?string $templateKey): bool {
+		return in_array($templateKey, self::MONTH_END, true);
 	}
 
 	/** The region a locale without one counts as, from its language alone, or null. */

@@ -41,6 +41,11 @@ class TripController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** TripService does not say whether the vehicle, the trip or the booking it is logged from is gone. */
+	private function missing(): string {
+		return 'No such vehicle, trip or booking';
+	}
+
 	/**
 	 * Log a trip
 	 *
@@ -51,8 +56,10 @@ class TripController extends OCSController {
 	 * @param string $uuid the vehicle's uuid
 	 * @param int|null $started_at required: when it set off, unix seconds
 	 * @param int|null $started_at_off required: its UTC offset in minutes
+	 * @param string|null $started_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param int|null $ended_at required: when it arrived, unix seconds
 	 * @param int|null $ended_at_off required: its UTC offset in minutes
+	 * @param string|null $ended_at_tz the IANA zone it was stated in, as `started_at_tz`
 	 * @param int|null $start_odo the counter at the start
 	 * @param int|null $end_odo the counter at the end
 	 * @param int|null $distance the distance driven, when the counters were not read
@@ -81,8 +88,10 @@ class TripController extends OCSController {
 		string $uuid,
 		mixed $started_at = null,
 		mixed $started_at_off = null,
+		mixed $started_at_tz = null,
 		mixed $ended_at = null,
 		mixed $ended_at_off = null,
+		mixed $ended_at_tz = null,
 		mixed $start_odo = null,
 		mixed $end_odo = null,
 		mixed $distance = null,
@@ -133,8 +142,10 @@ class TripController extends OCSController {
 	 * @param int|null $updated_at required: the trip's `updated_at` as the caller read it
 	 * @param int|null $started_at required: when it set off, unix seconds
 	 * @param int|null $started_at_off required: its UTC offset in minutes
+	 * @param string|null $started_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param int|null $ended_at required: when it arrived, unix seconds
 	 * @param int|null $ended_at_off required: its UTC offset in minutes
+	 * @param string|null $ended_at_tz the IANA zone it was stated in, as `started_at_tz`
 	 * @param int|null $start_odo the counter at the start
 	 * @param int|null $end_odo the counter at the end
 	 * @param int|null $distance the distance driven, when the counters were not read
@@ -161,8 +172,10 @@ class TripController extends OCSController {
 		mixed $updated_at = null,
 		mixed $started_at = null,
 		mixed $started_at_off = null,
+		mixed $started_at_tz = null,
 		mixed $ended_at = null,
 		mixed $ended_at_off = null,
+		mixed $ended_at_tz = null,
 		mixed $start_odo = null,
 		mixed $end_odo = null,
 		mixed $distance = null,

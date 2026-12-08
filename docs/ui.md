@@ -152,6 +152,7 @@ It opens on the trip, because a logbook is for trips.
   **Neither counter is prefilled.**
   The start counter is a claim about what the dashboard read, and filling it in would answer the question gap detection asks.
   The sheet *offers* where the last trip ended, and *Use it* makes it the driver's word.
+  A trip stored by distance hides its start counter, and an edit keeps it; switching a trip to a distance drops the start the driver saw.
   The category is the one this person last used here, else none: calling a trip business is the claim, and the app does not make it.
   Places and purposes complete from this vehicle's history, which keeps six spellings of one client out of the reports.
   Partners complete from the owner's whole list, since a firm visits the same partner in each car: the ones this vehicle named first, latest first, then the rest by name.
@@ -160,6 +161,9 @@ It opens on the trip, because a logbook is for trips.
   Only the vehicle's `energy_types` are offered.
   "Full tank" is on by default, because it usually is.
   VAT is the country's rate on that day.
+  A unit price nobody typed is not sent beside a total, and the server derives it from the total: a station's last price is a guess.
+  An edit sends the price only when the editor typed it, or after a refusal when the fill-up read back holds another, so the server keeps the stored one ([api](api.md#writes-and-tokens)): a pump price beside a discounted total stays.
+  Only a price the total gave is derived again, when the amount or the total changes; one typed, or stored without a total, stays.
 - **Maintenance**: the title is required.
   *Closes reminder* offers the open reminders as chips and picks the most urgent one that matches the type.
   That keeps recurrence right without anyone thinking about it ([rule 4](architecture.md#reminder-engine)).
@@ -183,6 +187,18 @@ Rules for all five:
   Three for KWD, so `1.234` is a dinar and not a thousand: the column keeps cents, so the third decimal rounds half up, and the field shows *Saved as …* under it before the save.
   The edit sheet's money fields and the budgets do the same, by the currency in the sheet.
   Amounts on screen show the same decimals.
+- **A field the sheet hides is not the editor's to change.**
+  Engine hours switched off hide the hours and the counter chooser; an edit leaves them out and the server keeps them ([rule 4](architecture.md#odometer-rules)), also when hours are switched on again before it saves.
+  Shown, an emptied hours field goes out as none.
+  An hour Reading opened then is labelled *Engine hours*, as no chooser says which counter it is on.
+  A fill-up's charging place and DC switch show only for a charge, and only a public one asks about DC: an edit sends them only where they show, and the server keeps them unless the edit changed the energy or the place ([api](api.md#writes-and-tokens)).
+  The undo of an edit names them, and the price, as the sheet opened on them.
+- **A moment shows in its own offset.**
+  An entry's or a booking's date and time read the wall clock it was stored at, as its timeline row does, in whatever zone the browser is ([time](architecture.md#time)).
+  An edit sends that offset back; a new entry or booking takes the browser's offset and zone.
+  A moved time takes the offset its own zone has then, so a move across summer time stays on the clock it was stated on; one that names no zone keeps the old rule ([time](architecture.md#time)).
+  A returned booking's trip opens on the handovers' moments, with their offsets and zones, as an edit does.
+  A wall clock the browser's zone skips shows an hour later, and goes back as stored while nobody touches it; picked, it is read an hour later, whatever zone the moment names.
 - **The sheet never blocks on validation.**
   An odd counter is saved and flagged.
   A driver at a pump will not debug a form.
@@ -191,15 +207,54 @@ Rules for all five:
   The sheet stays open with every value and offers a retry.
   Nothing goes to `localStorage`: a queue would put destinations and purposes on a phone that may be shared or lost.
   The retry sends the same row again, not a second one ([retried creates](api.md#retried-creates)).
+  The server answers it with what the lost try wrote, so a value corrected in between goes out as an edit of that row (`src/utils/retried.js`).
+  If that edit, or any later try, is refused, by a clash or a 412 as much as by a refusal, the sheet says the entry is saved already, without the last changes.
+  It claims nothing when the edit's own answer is lost: that edit may have gone through.
+  After a lost answer the entry type stays until a save succeeds, and the chooser says why: the lost try may have written that kind's row.
+  The reminder, booking, take-now and vehicle sheets retry the same way, and say the same.
+  A reminder saved already shows in the due banner at once, though its sheet stays open.
+  The vehicle sheet says it of the vehicle and of its first Reading.
+  So does the HU/AU question. An edit replaces every field, so its edit sends the rest of the reminder as the retry answered it.
+  An edit changes neither a reminder's template nor whom a booking is for, so after a lost answer each stays, and the sheet says why.
+  The new vehicle's engine stays too: only a create derives the energies from it.
+  Taking the car now keeps the start the lost try booked; only a changed end goes out as an edit.
+  The budget and cost-centre forms send each new row under one uuid until it is answered; a budget for another year is another row, and the list is read again if a lost one may stand.
+  A refused edit after a cost centre's or a budget's retry lists the row and says it was saved without the last changes.
+  That edit sends the record's `archived` as the retry answered it: the form has no such field.
+  A retry answered with a row deleted since, or whose edit after it finds the row gone, is no save: the form says it is gone, keeps what was typed, and its next save writes a new row under a new uuid.
+  A booking is never deleted, only cancelled: a retry answers it cancelled, and the booker has the notice that says so.
+  Deleting the row a lost try wrote frees its uuid, so adding again writes a new row; so does taking off a paper a lost attach wrote.
+  A paper attached again after a lost answer goes under the same uuid when file, kind and entry are the same, from whichever screen; nothing edits a paper, so one that says another thing is a paper of its own, and the list answered shows both.
+- **A failure is said in the app's words.**
+  The server's messages are English, for a log.
+  Each error class `api.js` throws has words in `src/utils/failures.js`: an ended session asks for a reload, a role that does not cover the write says so, a lost answer or the rate limit asks for a retry.
+  A screen that knows more says it first: an edit or delete refused with a 404 says the entry, or the reminder, was deleted somewhere else.
+  A delete sent again after a lost answer is no such refusal: the server answers the row it deleted ([retried deletes](api.md#retried-deletes)), so the sheet closes and the toast offers the undo.
+  A refusal only its message names, a field the screen should have caught, shows that message inside a translated sentence.
+  `src/failures.spec.js` fails on a screen that shows a message bare.
 - **A refused write offers _Save anyway_.**
   When the row moved on ([concurrency](architecture.md#concurrency)), the sheet says so.
   *Save anyway* reads the row back and writes what is on screen under the new token.
+  An edit whose answer was lost may have landed and moved the token, so its retry is refused as if somebody else wrote (`retriedEdit()`, `src/utils/retried.js`).
+  After that 412 the sheet reads the row back: if it holds what the retry sends, the edit landed, and the sheet closes as saved; if it holds what any lost try of that row sent, the retry is a correction and goes out under the token read.
+  Only a row that holds neither gets the words and *Save anyway*, and the lost tries are forgotten.
+  Text is compared as the server stores it, trimmed; a field the server stores in another shape makes no match, so the sheet offers *Save anyway* as before.
+  The same holds for the vehicle and its HU/AU interval, a reminder's snooze and skip, a booking change, and a partner; a cost centre's or a budget's row in its list takes the change without a word.
+  A snooze is read back by its day, a skip by the next occurrence, or, for a reminder that does not recur, by its dismissal, which refuses the retry as over before the token.
+  A cost centre's rename and archive send the rest of the record as the row they are written over holds it, so neither takes back the other.
+  A new row's retry has nothing to read back: it answers the row afresh. So the offer and its words last until the next try, which says what refused it, if anything did.
+  That retry edits the row though what is on screen equals a lost try: the refusal showed the row holds another write. So it does until an edit goes through, and so after a 412 for a unit change, whose conversion may have rounded the row's numbers.
+  A field the sheet hides but still sends goes out as read back, not as the sheet opened on it: it was nobody's choice there, so it does not undo a change made elsewhere.
+  These are a trip's start counter beside a distance, the vehicle's gas unit without CNG, its consumption beside an hour counter, and its fleet settings before it was shared.
+  A value typed or picked before its field hid is a choice, and stays.
+  A field that appears after the read shows the value read.
 - **A write in units the vehicle no longer has offers no _Save anyway_.**
-  Each sheet with a counter, volume or gas value sends the units it opened on ([api](api.md#units-the-sheet-showed)).
+  Each sheet with a counter, volume or gas value sends the units it opened on ([api](api.md#units-the-sheet-showed)), and its labels name those, whatever the store reads meanwhile.
   On 412 `units_changed` it keeps every value typed and asks for the numbers to be checked.
   It reads again the vehicle, the row it edits, whose token a conversion moved, and what it prefilled.
-  A number it filled in that nobody changed (the edited row's, the counter as it stood, a handover's) takes the value read again.
+  A number it filled in that nobody changed (the edited row's, the counter as it stood, a handover's, a reminder template's) takes the value read again.
   The labels follow the new units; the next *Save* is the person's own click.
+  A read that fails leaves the old units on screen, so the next *Save* is refused again and reads again.
   An edit saved after it offers no *Undo*: what the sheet opened on is in the old units.
   The person looking at it knows whether the other change matters.
 - **Undo, not "are you sure?".**
@@ -213,6 +268,18 @@ Rules for all five:
   A new entry leaves a standing undo alone.
   A new maintenance record drops the undo of a deleted or edited record that closed the same reminder, before or after the edit: that change is no longer the reminder's latest.
   So does a create or an edit that closes, or closed, that reminder and whose answer is lost (offline, a server fault, a page that is not the server's): it may have landed.
+  An undo still on its way leaves a toast that came meanwhile as it is: it neither takes it away when it lands nor shows its refusal on it.
+- **A refused undo leaves only _Dismiss_**, since the row moved on and the same click would be refused again.
+  One rule sorts every failure (`failureKind()`, `src/utils/failures.js`), the same as the sheets use for a lost answer.
+  The rate limit took nothing, so *Undo* stays.
+  It also stays on a plain 412 for the undo of a unit change or of an import: the store read the vehicle again, or the undo names no token.
+  An undo whose answer was lost (offline, a server fault, a page that is not the server's) may have landed, and then the same click would be refused by the token it spent.
+  So the store reads the row first: a deleted Entry, reminder or vehicle that is back counts as undone, and the toast closes.
+  An edited Entry whose token moved and that holds what the undo writes back was undone.
+  One that holds something else was changed by somebody else, before the undo or after it: the toast says both, with only *Dismiss*, and the timeline shows the Entry as it is.
+  Otherwise *Undo* stays, and the next click reads again before it sends.
+  The undo of an import, a paper or a unit change answers its own retry as it did, so its *Undo* simply stays; a unit change's vehicle is read again first, for its token.
+  The undo of a unit change names the change the toast offered, so its retry never takes back one made meanwhile.
 
 ### The QR shortcut
 
@@ -252,7 +319,7 @@ The create sheet has no sections; its few fields need none.
 
 *Access* and *Bookings* are the owner's alone.
 *Drivers and viewers see costs* and the whole *Bookings* section show only once anybody else has or had access (`ever_granted`, as for the [Bookings section](#the-bookings-section)): a vehicle only its owner uses shows no fleet setting ([ADR 0012](adr/0012-nextfleet-also-serves-a-small-fleet.md)).
-Hidden, a setting keeps its value and saves as it was read.
+Hidden, a setting keeps its value and saves as it was last read ([_Save anyway_](#the-entry-sheet-in-detail)).
 *Access* always shows to the owner, because it is how a vehicle becomes shared.
 Each switch carries a line that says what it does, in plain words.
 
@@ -267,6 +334,9 @@ The role picker offers driver first: a car is lent to be driven.
 While the sheet's approval choice applies, a driver row also has the switch *{name} may take it now without approval*.
 Managers approve their own bookings and viewers book nothing, so their rows have none; a hidden value stays.
 Each change saves at once.
+*Give access* after a lost answer sends the same grant again ([retried creates](api.md#retried-creates)); a role changed in between follows as a change of role.
+A new grant taken back in between is reported gone, and the next click gives a new one; somebody who held a grant before the lost try is simply granted again.
+Picking somebody else starts a new grant.
 *Remove* asks once, because only the owner can grant again.
 It is never called "Share" ([CONTEXT.md](../CONTEXT.md)).
 
@@ -285,9 +355,11 @@ It shows only once anybody else has or had access (`ever_granted`): alone with a
 - A booking made for a driver reads "Booked for you by Anna" to the driver.
   An approver reads "Not seen yet by Ben" on it until the driver presses *Seen* in their notification, and only while the car is still to be taken.
 - *Cancel booking* asks once, because a cancel has no undo.
+  A cancel or an answer whose reply is lost reads the list again. If the booking changed since it was read and now stands cancelled, or with this approver's answer and comment, the row says so and no failure shows.
 - On a vehicle whose bookings need approval, a waiting booking reads "Waiting for approval" to its booker and "Requested" to everyone else, and a clash with it "Requested by Anna, …".
   An asked-back booking reads "Asked back", a declined one "Declined".
   *Answer* opens a comment and *Approve*, *Ask back* and *Decline* in the row, as *Cancel booking* opens its question.
+  Where the booker may no longer book the car, *Answer* opens *Decline* alone, and the row offers no *Change* or *Take the car*.
   The answer's comment shows on the row, to the booker and the approvers only.
   A waiting booking offers no *Take the car*.
   *Take it now* kept past midnight is a request: before the save the sheet says so and its button reads *Request*; after it, the sheet stays open with the alert "The booking waits for approval." and focus on *Close*.
@@ -295,6 +367,13 @@ It shows only once anybody else has or had access (`ever_granted`): alone with a
 - *Take the car* and *Return the car* ask the counter, the tank or battery level, and a note.
   On return the counter starts empty, because a prefilled one would be saved unread.
   On someone else's booking *Take the car* reads "Hand over to Anna", in the button and its sheet: the owner or a manager is not the one who drives.
+  A handover carries the booking's token ([writes and tokens](api.md#writes-and-tokens)).
+  After a lost answer, the retry's 412, or its refusal by the state the lost try left, reads the booking back.
+  If it stands taken or given back under the reader's name (`out_by`, `in_by`), the lost try landed: that is the answer, and a return asks for the trip.
+  Who wrote it decides, not the values, so a unit change between the tries changes nothing.
+  Nothing edits a handover, so it keeps the lost try's counter, and one corrected since is corrected in the trip. Otherwise the refusal's words stand.
+  A 412 with no lost try reads the booking again and says it changed; the next try goes under the token read.
+  A unit change converts the counter of a car out and moves its booking's token, so a return refused for the units reads the booking again with the vehicle.
 - *Take it now* books from now and checks out in one step.
   Before it books, it checks that the counter is a whole number, the level a percentage and the note within its length, so these refusals book nothing.
   A counter the check-out refuses on the server's side still leaves the booking.
@@ -328,6 +407,8 @@ The import sheet takes the vehicle sheet's place, so one dialog is open at a tim
    Every answer previews again.
 4. **The import**: the result is the undo toast.
    *Undo* takes back the whole import or nothing.
+   A file changed since the preview, or 412 `units_changed`, previews again with a line that says which; the latter reads the vehicle first.
+   A plain 412 or a 423 says in words that the same click is the retry; so does a plain 412 on *Undo*.
 
 ### Changing units
 
@@ -337,6 +418,9 @@ Where its units differ from the owner's defaults, its page shows the owner one h
 The edit sheet offers *Change units…* to the owner at any time; it takes that sheet's place, as the import does.
 The edit sheet shows a unit the vehicle's `units_frozen` names read-only, with a line that points to *Change units…*.
 A vehicle type picked there never changes a frozen counter unit; the sheet says the counter stays.
+Nor does it make hours the main counter beside an hour counter that holds a value ([rule 4](architecture.md#odometer-rules)).
+The sheet knows that value from `second_value`, the newest live hour Reading, so a vehicle with no main value and only deleted hour Readings still takes hours as a tractor, and those Readings stay on a chain the vehicle no longer shows.
+Kept: only a vehicle that never had a main value gets there, and closing it would need the server to count deleted hour Readings.
 
 1. **The question**, once for each unit that changes.
    From the hint, each unit is preset to the owner's default; from the edit sheet, to the vehicle's own, so changing one unit asks nothing about the others.
@@ -346,6 +430,10 @@ A vehicle type picked there never changes a frozen counter unit; the sheet says 
 2. **The preview**: the last Reading, fill-up and tank before and after, how many values change, and each trip whose converted distance no longer fits its Readings.
 3. **The change**: the result is the undo toast, until an entry with a value in a unit ([architecture](architecture.md#the-unit-change)).
    A refused undo says what ended it.
+   On 412 the store reads the vehicle again, so the next try carries its token.
+   The sheet offers neither the preview nor the change again, since its rows were read off the old copy, and asks to be opened again.
+   A change whose answer was lost may have landed: the store reads the vehicle at once, and if that read fails, on the retry's 412 or from any read in between.
+   A read that shows the change ([architecture](architecture.md#the-unit-change)) closes the sheet with the undo toast, as an answer would; the 412 is then no other writer's.
 
 ### Screens follow the role
 
@@ -382,7 +470,9 @@ A vehicle nobody else was given looks as before.
 
 A grantee with a grant of their own sees *Leave vehicle* under the name.
 It asks once, because only the owner grants again.
+Once no group still reaches the vehicle, the toast's undo for it goes too.
 Access through a group cannot be left: the screen names the group instead.
+A leave refused because the grant is gone, as when its answer was lost, reads the vehicle again, and the vehicle leaves the fleet if that read is refused too.
 
 ### Details that decide whether it feels easy
 
@@ -399,6 +489,7 @@ Access through a group cannot be left: the screen names the group instead.
 - **Only what undo cannot reach asks.**
   Switching Logbook mode off asks: switching back on is a second flip, not a way back.
   Switching on asks nothing.
+  Refused on the overview by a 412, the switch reads the vehicle again, so the next click carries its token.
   A partner's merge and delete ask, because a delete is an erasure and a merge cannot be split again.
   A cost centre's delete does not ask: only one that nothing names goes, so adding it again brings all of it back.
   Nor does a budget's: it is one amount, typed again in a moment.
@@ -449,8 +540,16 @@ Ship both, worded differently.
   Add `// TRANSLATORS:` notes where a string is ambiguous.
 - **Files:** `l10n/en`, `l10n/de` and `l10n/de_DE`, `.json` and `.js` each, edited by hand.
 - **Background jobs have no request locale.**
-  A mail or notification from cron uses the *recipient's* language (`IFactory::getUserLanguage($uid)`).
+  A mail or notification from cron uses the *recipient's* language (`IFactory::getUserLanguage($user)`) and locale, and the personal data export its account's.
+  Each loads them through `Service\Support\Catalogues`: the reader's language, else its base language, else the instance's `default_language`, else English; the reader's locale, else the instance's `default_locale`, else the language the words are in.
+  Never the request's account's, which is what core falls back to on its own, and a push is prepared in the request of whoever caused it.
+  Where core cannot load a code with an underscore by name, as on Nextcloud 31 (`L10N\Factory::cleanLanguage()` strips it), `de_DE` reads the base language, `de`: German, informal. 35 loads `de_DE`.
+  Such a code is not even asked, or core would cache the language it falls to with this reader's locale.
   Getting this wrong sends German mail to English users, and single-user testing never shows it.
+- **One date format per language and process.**
+  Core keeps one catalogue per language and app for the whole process (`L10N\Factory::get()`, `$this->instances[$lang][$app]`), with the locale it was first loaded with.
+  So in one run over many accounts (the digest, core's notification mail job), every reader of a language gets the date format of the first: `Dec 9, 2026` for `en_US` and `en_GB` alike.
+  Nextcloud 31 to 35 offer no public way past it: `IDateTimeFormatter` formats through the `IL10N` it is given, and `intl` is only recommended.
 - **Notifications translate late,** in `INotifier::prepare()`, which receives the language.
 - **Enums are codes, never words:** `petrol`, `diesel`, `electric` in the database, labels from l10n.
 - **HU/AU has no English word.**

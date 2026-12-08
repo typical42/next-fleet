@@ -16,10 +16,11 @@ import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
 import { DOCUMENT_KINDS, documentKindWord } from '../utils/words.js'
 import { ownerSearch, readOwners } from '../utils/owners.js'
-import { savePaper } from '../utils/papers.js'
+import { savePaper, unattached } from '../utils/papers.js'
 import { pickNode } from '../utils/picker.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason, failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -72,7 +73,7 @@ async function load() {
 		}
 	} catch (error) {
 		if (question === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 			// The paperclips on the timeline would otherwise be the last vehicle's.
 			emit('listed', [])
 		}
@@ -132,7 +133,7 @@ async function detach(paper) {
 	try {
 		show(await store.detach(props.vehicle.uuid, paper))
 	} catch (error) {
-		failure.value = t('nextfleet', 'The document was not removed: {reason}', { reason: error.message })
+		failure.value = t('nextfleet', 'The document was not removed: {reason}', { reason: failureReason(error) })
 	} finally {
 		writing.value = false
 	}
@@ -182,7 +183,7 @@ async function add() {
 	try {
 		node = await pickNode(t('nextfleet', 'Choose a document'))
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -217,11 +218,7 @@ async function attach() {
 		// The file may have waited in the inbox folder. Not awaited: the list is the answer.
 		inbox.refresh()
 	} catch (error) {
-		// A file shared with the person is refused like a missing one (docs/architecture.md#documents),
-		// and the server's words for that name only the vehicle.
-		attachFailure.value = error instanceof NotFoundError
-			? t('nextfleet', 'Only a file of your own can be attached, not one shared with you.')
-			: error.message
+		attachFailure.value = error instanceof NotFoundError ? unattached(belongs.value !== null) : failureWords(error)
 	} finally {
 		writing.value = false
 	}

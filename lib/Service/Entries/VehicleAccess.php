@@ -141,14 +141,6 @@ class VehicleAccess {
 		return $this->oversees($userId, $vehicle);
 	}
 
-	/**
-	 * Whether the user's Take it now, back by midnight, skips approval. Read off the gate's
-	 * answer, so it asks nothing twice.
-	 */
-	public function mayTakeNow(string $userId, Vehicle $vehicle): bool {
-		return !self::erased($userId) && in_array(self::TAKE_NOW, $vehicle->getMay(), true);
-	}
-
 	/** Whether the user sees every driver's figures on the Statistics screen, not only their own. */
 	public function mayCompareDrivers(string $userId, Vehicle $vehicle): bool {
 		return $this->oversees($userId, $vehicle);
@@ -276,7 +268,7 @@ class VehicleAccess {
 	 * (docs/adr/0008-erasing-a-driver-pseudonymises.md).
 	 */
 	private static function erased(string $userId): bool {
-		return str_starts_with($userId, ErasureService::PREFIX);
+		return ErasureService::isPseudonym($userId);
 	}
 
 	/**

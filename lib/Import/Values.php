@@ -11,6 +11,7 @@ namespace OCA\NextFleet\Import;
 use OCA\NextFleet\Exception\UnreadableCellException;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Support\Field;
+use OCA\NextFleet\Service\Units\Digits;
 use OCA\NextFleet\Service\Units\Units;
 
 /**
@@ -202,7 +203,7 @@ final class Values {
 		[$digits, $scale] = self::product(ltrim($decimal, '+-'), $times);
 		// One digit more than kept, so the last one says which way to round; what the division
 		// leaves over lies below that digit and cannot make a half.
-		$digits = self::divided($digits . '0', $over);
+		$digits = Digits::divided($digits . '0', $over);
 		$scale++;
 		$digits = str_pad($digits, $scale + 1, '0', STR_PAD_LEFT);
 		$kept = ltrim(substr($digits, 0, strlen($digits) - $scale), '0');
@@ -265,19 +266,6 @@ final class Values {
 		return [$scale === 0 ? $digits : substr($digits, 0, -$scale) . '.' . substr($digits, -$scale), (int)($intoWhole . $intoFraction)];
 	}
 
-	/** A string of digits divided by a whole number as at school, the remainder dropped. */
-	private static function divided(string $digits, int $divisor): string {
-		$quotient = '';
-		$carry = 0;
-		foreach (str_split($digits) as $digit) {
-			$carry = $carry * 10 + (int)$digit;
-			$quotient .= intdiv($carry, $divisor);
-			$carry %= $divisor;
-		}
-
-		return $quotient;
-	}
-
 	/**
 	 * Two unsigned decimals multiplied exactly.
 	 *
@@ -287,21 +275,7 @@ final class Values {
 		[$aWhole, $aFraction] = array_pad(explode('.', $a), 2, '');
 		[$bWhole, $bFraction] = array_pad(explode('.', $b), 2, '');
 
-		return [self::times($aWhole . $aFraction, $bWhole . $bFraction), strlen($aFraction) + strlen($bFraction)];
-	}
-
-	/** Two strings of digits multiplied as at school: short, since decimal() caps their length. */
-	private static function times(string $a, string $b): string {
-		$product = array_fill(0, strlen($a) + strlen($b), 0);
-		for ($i = strlen($a) - 1; $i >= 0; $i--) {
-			for ($j = strlen($b) - 1; $j >= 0; $j--) {
-				$sum = $product[$i + $j + 1] + (int)$a[$i] * (int)$b[$j];
-				$product[$i + $j + 1] = $sum % 10;
-				$product[$i + $j] += intdiv($sum, 10);
-			}
-		}
-
-		return implode('', $product);
+		return [Digits::times($aWhole . $aFraction, $bWhole . $bFraction), strlen($aFraction) + strlen($bFraction)];
 	}
 
 	/**

@@ -425,6 +425,24 @@ class DocumentTest extends TestCase {
 		$this->assertSame([], $this->documents->detach(self::DRIVER, $vehicle->getUuid(), $listed[0]['uuid']));
 	}
 
+	/**
+	 * A detach sent again after its answer was lost is answered with the list, as the first was
+	 * (docs/api.md#retried-deletes). To whom the gate refuses the detach it refuses the retry too.
+	 */
+	public function testADetachSentAgainAnswersTheListAndAStrangerStillNothing(): void {
+		$vehicle = $this->vehicle(self::OWNER);
+		$this->grant($vehicle, self::DRIVER, 'driver');
+		$kept = $this->documents->attach(self::OWNER, $vehicle->getUuid(), ['file_id' => $this->file(self::OWNER, 'Fahrzeugschein.pdf'), 'kind' => 'registration'])[0]['uuid'];
+		$gone = array_values(array_diff(array_column($this->documents->attach(self::OWNER, $vehicle->getUuid(), ['file_id' => $this->file(self::OWNER, 'Police.pdf'), 'kind' => 'insurance']), 'uuid'), [$kept]))[0];
+
+		$first = $this->documents->detach(self::OWNER, $vehicle->getUuid(), $gone);
+
+		$this->assertSame([$kept], array_column($first, 'uuid'));
+		$this->assertSame($first, $this->documents->detach(self::OWNER, $vehicle->getUuid(), $gone));
+		$this->expectException(AccessDeniedException::class);
+		$this->documents->detach(self::DRIVER, $vehicle->getUuid(), $gone);
+	}
+
 	/** Somebody else's entry is theirs, or a manager's, to file papers on. */
 	public function testADriverAttachesNothingToSomebodyElsesEntry(): void {
 		$vehicle = $this->vehicle(self::OWNER);

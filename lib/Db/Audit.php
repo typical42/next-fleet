@@ -50,6 +50,9 @@ class Audit extends BaseEntity {
 	/** Who changed a vehicle's units through `occ nextfleet:units`; no account did, as above. */
 	public const UNITS_BY = 'occ:units';
 
+	/** The `change` of a vehicle's row of a unit change or its undo (Service\Units\UnitChange). */
+	public const UNIT_CHANGE = 'units';
+
 	protected string $entity = '';
 	protected int $entityId = 0;
 	/**

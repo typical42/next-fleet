@@ -21,6 +21,7 @@ use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\UnitInUseException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -125,6 +126,9 @@ class VehicleServiceTest extends TestCase {
 	}
 
 	private function service(?CostCentreLinks $costCentres = null): VehicleService {
+		$pool = $this->createMock(BookingService::class);
+		$pool->method('approveWaiting')->willReturn([[], []]);
+
 		return new VehicleService(
 			$this->mapper,
 			$this->access,
@@ -138,6 +142,7 @@ class VehicleServiceTest extends TestCase {
 			$this->createMock(GrantNotices::class),
 			$this->createMock(BookingNotices::class),
 			$this->createMock(BookingMapper::class),
+			$pool,
 			$this->createMock(ITimeFactory::class),
 			$this->users,
 			$this->money,
@@ -1003,7 +1008,8 @@ class VehicleServiceTest extends TestCase {
 	 * that deletes a vehicle someone else has just edited loses too.
 	 */
 	public function testDeleteStampsTheRowUnderTheClientsToken(): void {
-		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('findAnyByUuid')->willReturn($this->stored());
+		$this->mapper->method('findAnyById')->willReturn($this->stored());
 		$this->mapper->expects($this->once())
 			->method('softDelete')
 			->with($this->anything(), 1750000000)
@@ -1013,11 +1019,30 @@ class VehicleServiceTest extends TestCase {
 	}
 
 	/**
+	 * A delete sent again while the first is still on its way reads the vehicle as it stood before
+	 * either. Under the hold it finds the first one's, and answers that (docs/api.md#retried-deletes).
+	 */
+	public function testADeleteSentTwiceAtOnceAnswersTheFirstUnderTheHold(): void {
+		$deleted = $this->stored();
+		$deleted->setDeletedAt(1750000100);
+		$deleted->setUpdatedAt(1750000100);
+		$this->mapper->method('findAnyByUuid')->willReturn($this->stored());
+		$this->mapper->method('findAnyById')->willReturn($deleted);
+		$this->mapper->expects($this->once())->method('hold');
+		$this->mapper->expects($this->never())->method('softDelete');
+
+		$answer = $this->service()->delete(self::OWNER, self::UUID, 1750000000);
+
+		$this->assertSame(1750000100, $answer->getUpdatedAt());
+	}
+
+	/**
 	 * A check that stopped at "this user reaches the vehicle" would hand the co-driver the delete
 	 * button. Which operation is asked for is half the question.
 	 */
 	public function testAGrantToLookIsNotAGrantToDelete(): void {
 		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('findAnyByUuid')->willReturn($this->stored());
 		$this->mapper->expects($this->never())->method('softDelete');
 
 		$this->assertSame(self::UUID, $this->service()->find(self::DRIVER, self::UUID)->getUuid());
@@ -1028,7 +1053,7 @@ class VehicleServiceTest extends TestCase {
 
 	/** The car is the owner's: a manager changes everything on it but whether it exists. */
 	public function testAManagerDoesNotDeleteTheVehicle(): void {
-		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->mapper->method('findAnyByUuid')->willReturn($this->stored());
 		$this->mapper->expects($this->never())->method('softDelete');
 
 		$this->expectException(AccessDeniedException::class);
@@ -1124,6 +1149,41 @@ class VehicleServiceTest extends TestCase {
 		$listed = $this->service()->list(self::OWNER);
 
 		$this->assertSame([false, true], array_map(static fn (Vehicle $one): bool => $one->jsonSerialize()['units_frozen']['odo_unit'], $listed));
+	}
+
+	/**
+	 * The read names the newest unit change to the owner, who makes them, so a change whose answer
+	 * was lost is recognised on a re-read. Whoever else reads the vehicle is told nothing of it.
+	 */
+	public function testTheReadNamesTheNewestUnitChangeToTheOwnerOnly(): void {
+		$this->mapper->method('findByUuid')->willReturnCallback(fn (): Vehicle => $this->stored());
+		$this->audit->expects($this->once())
+			->method('lastUnitChanges')
+			->with([7])
+			->willReturn([7 => self::unitChange(41, ['change' => 'units', 'fields' => ['odo_unit' => ['km', 'mi']]])]);
+
+		$this->assertSame(41, $this->service()->find(self::OWNER, self::UUID)->jsonSerialize()['unit_change']);
+		$this->assertNull($this->service()->find(self::DRIVER, self::UUID)->jsonSerialize()['unit_change']);
+	}
+
+	/** An undo is no change the client sent, nor one an undo takes back. */
+	public function testAnUndoAsTheNewestUnitChangeIsNamedAsNone(): void {
+		$this->mapper->method('findByUuid')->willReturn($this->stored());
+		$this->audit->method('lastUnitChanges')
+			->willReturn([7 => self::unitChange(42, ['change' => 'units', 'fields' => ['odo_unit' => ['mi', 'km']], 'undoes' => 41])]);
+
+		$this->assertNull($this->service()->find(self::OWNER, self::UUID)->jsonSerialize()['unit_change']);
+	}
+
+	/** @param array<string, mixed> $diff */
+	private static function unitChange(int $id, array $diff): Audit {
+		$row = new Audit();
+		$row->setId($id);
+		$row->setEntity(Audit::VEHICLE);
+		$row->setEntityId(7);
+		$row->setDiffJson($diff);
+
+		return $row;
 	}
 
 	/** A vehicle is found by its identity, never by the row number. */

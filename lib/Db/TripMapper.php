@@ -51,7 +51,7 @@ class TripMapper extends BaseMapper {
 
 	/**
 	 * Hangs on each trip the uuid of the record it links, one query per InList chunk. A live record
-	 * only, as Trip::linkPartner() names one.
+	 * only: a deleted one stays linked by id, but no answer names it any more.
 	 *
 	 * @param list<Trip> $trips
 	 */
@@ -306,14 +306,20 @@ class TripMapper extends BaseMapper {
 	}
 
 	/**
-	 * Writes one of the trip's links and moves its token, in any state: a voided trip keeps its links
-	 * too. Unchecked, as the caller read the row under the vehicle's hold (TripService::relink()).
-	 * The other link is left as the row has it, so a write the caller did not see is not undone.
+	 * Writes one of the trip's links, in any state: a voided trip keeps its links too. Unchecked, as
+	 * the caller read the row under the vehicle's hold (TripService::relink()). The other link is
+	 * left as the row has it, so a write the caller did not see is not undone.
+	 *
+	 * A live trip's token moves, so a sync sends the new link. A voided one keeps it, as
+	 * MeasuredRows::rewrite() keeps a deleted row's: its undo must still match the token its void
+	 * answered with, and brings the new link back with a token of its own.
 	 *
 	 * @param 'partnerId'|'costCentreId' $link
 	 */
 	public function relink(Trip $trip, string $link): Trip {
-		$trip->setUpdatedAt(max($this->time->getTime(), $trip->getUpdatedAt() + 1));
+		if ($trip->getDeletedAt() === null) {
+			$trip->setUpdatedAt(max($this->time->getTime(), $trip->getUpdatedAt() + 1));
+		}
 		$this->writeOnly($trip, [$link, 'updatedAt'])->executeStatement();
 		$trip->resetUpdatedFields();
 

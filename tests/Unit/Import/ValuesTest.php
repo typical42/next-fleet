@@ -108,7 +108,7 @@ class ValuesTest extends TestCase {
 		yield '40 l are 10.566882 US gal' => ['40', 'volume', 'l', 'us_gal', 10567];
 		yield 'a UK gallon is 1.200950 US gal' => ['1', 'volume', 'uk_gal', 'us_gal', 1201];
 		yield 'kilograms into kilograms stay' => ['12.34', 'gas', 'kg', 'kg', 12340];
-		yield '10 kg are 3.895598 GGE' => ['10', 'gas', 'kg', 'gge', 3896];
+		yield '10 kg are 3.895093 GGE' => ['10', 'gas', 'kg', 'gge', 3895];
 		yield 'cubic metres into cubic metres stay' => ['20.5', 'gas', 'm3', 'm3', 20500];
 		yield 'a kWh is 1000 Wh' => ['42.5', 'energy', 'kwh', null, 42500];
 		yield 'money in cents' => ['65.4', 'money', 'major', null, 6540];

@@ -52,9 +52,9 @@ class EmissionServiceTest extends TestCase {
 		$this->assertSame(30000, $this->grams('l', 'cng', 12000, 'kg'));
 	}
 
-	/** 4 GGE are 10.268 kg: 25 670 g. */
+	/** 4 GGE are 10.269331 kg: 25 673 g. */
 	public function testAGasolineGallonEquivalentBurnsAsTheKilogramsItHolds(): void {
-		$this->assertSame(25670, $this->grams('us_gal', 'cng', 4000, 'gge'));
+		$this->assertSame(25673, $this->grams('us_gal', 'cng', 4000, 'gge'));
 	}
 
 	/** A cubic metre of gas has no fixed mass, so its CO₂ is unavailable, not zero. */

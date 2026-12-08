@@ -30,6 +30,11 @@ class TimelineController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** TimelineService does not say whether the vehicle or its entry is gone. */
+	private function missing(): string {
+		return 'No such vehicle or entry';
+	}
+
 	/**
 	 * The chip and the scroll position are the query string's, and both are optional: a client that
 	 * sends neither asks for the newest rows of every kind.

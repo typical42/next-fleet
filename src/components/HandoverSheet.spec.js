@@ -13,15 +13,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useVehiclesStore } from '../store/index.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BookingConflictError, checkIn, checkOut, createBooking, getVehicle, UnitsChangedError } from '../services/api.js'
+import { BookingConflictError, changeBooking, checkIn, checkOut, ConflictError, createBooking, getVehicle, listBookings, OfflineError, RefusedError, UnansweredError, UnitsChangedError } from '../services/api.js'
 import HandoverSheet from './HandoverSheet.vue'
 
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
+	changeBooking: vi.fn(),
 	checkIn: vi.fn(),
 	checkOut: vi.fn(),
 	createBooking: vi.fn(),
 	getVehicle: vi.fn(),
+	listBookings: vi.fn(),
 }))
 
 vi.mock('@nextcloud/l10n', async (original) => ({
@@ -44,6 +46,8 @@ const BLOCKED = { ...APPROVAL, may: ['view', 'log'] }
 
 /** Built from a local wall clock, so the expectations hold in whatever zone the run is in. */
 const FRIDAY_ONE_TWENTY = new Date(2026, 9, 2, 13, 20)
+/** The browser's zone, which a handover is stated in. */
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /** @type {import('../services/api.types.js').Booking} */
 const MINE = /** @type {any} */ ({
@@ -126,14 +130,14 @@ describe('taking the car', () => {
 		await button(wrapper, 'Take the car').vm.$emit('click')
 		await flushPromises()
 
-		expect(checkOut).toHaveBeenCalledWith('v-1', MINE, { odo: 52140, level: 80, at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), units: { odo_unit: 'km' } })
+		expect(checkOut).toHaveBeenCalledWith('v-1', MINE, { odo: 52140, level: 80, at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), at_tz: HERE, units: { odo_unit: 'km' } })
 		expect(wrapper.emitted('saved')).toEqual([[out]])
 	})
 
 	/** The counter stated is a value in the counter unit, which ends a unit change's undo (store.measured()). */
 	it('ends the undo of a unit change with the counter it states', async () => {
 		vi.mocked(checkOut).mockResolvedValue({ ...MINE, state: /** @type {const} */ ('out') })
-		useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1' }
+		useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1', change: 41 }
 		const wrapper = sheet()
 
 		await button(wrapper, 'Take the car').vm.$emit('click')
@@ -160,6 +164,60 @@ describe('taking the car', () => {
 	it('prefills the larger of the vehicle\'s counter and the one the car last came back at', () => {
 		expect(field(sheet(MINE, 52140), 'Counter reading (km)').props('modelValue')).toBe('52140')
 		expect(field(sheet(MINE, 51000), 'Counter reading (km)').props('modelValue')).toBe('52000')
+	})
+
+	describe('when the units changed meanwhile', () => {
+		/** The last return, whose counter the conversion moved with the vehicle's. */
+		const RETURNED = /** @type {any} */ ({ ...MINE, uuid: 'b-0', state: 'returned', trip_uuid: null, in_odo: 32398, in_at: FRIDAY_ONE_TWENTY.getTime() / 1000 - 3600 })
+
+		beforeEach(() => {
+			vi.mocked(checkOut).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+			vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, odo_unit: 'mi', odo_value: 32311 }))
+			vi.mocked(listBookings).mockResolvedValue([RETURNED])
+		})
+
+		/** 52 140 km sent as miles would put the car 32 000 miles on; the sheet filled it in, so it reads it again. */
+		it('fills in again the counter nobody changed, in the unit read again', async () => {
+			vi.mocked(checkOut).mockResolvedValueOnce({ ...MINE, state: /** @type {const} */ ('out') })
+			const wrapper = sheet(MINE, 52140)
+
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(listBookings).toHaveBeenCalledWith('v-1')
+			expect(field(wrapper, 'Counter reading (mi)').props('modelValue')).toBe('32398')
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(checkOut).toHaveBeenLastCalledWith('v-1', MINE, expect.objectContaining({ odo: 32398, units: { odo_unit: 'mi' } }))
+		})
+
+		it('keeps a counter the driver typed, for them to check', async () => {
+			const wrapper = sheet()
+
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52140')
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(field(wrapper, 'Counter reading (mi)').props('modelValue')).toBe('52140')
+		})
+
+		/** Its counter would stay in the old unit; sent under the old one, the server refuses it again. */
+		it.each([
+			['the bookings', () => vi.mocked(listBookings).mockRejectedValue(new OfflineError('offline'))],
+			['the vehicle', () => vi.mocked(getVehicle).mockRejectedValue(new OfflineError('offline'))],
+		])('stays on the old units when %s cannot be read', async (what, fail) => {
+			fail()
+			const wrapper = sheet()
+
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(field(wrapper, 'Counter reading (km)').props('modelValue')).toBe('52000')
+			expect(checkOut).toHaveBeenLastCalledWith('v-1', MINE, expect.objectContaining({ odo: 52000, units: { odo_unit: 'km' } }))
+		})
 	})
 
 	/** The refusal names whose the car is, so the driver knows whom to ask, and the form stays. */
@@ -213,6 +271,82 @@ describe('taking the car', () => {
 		await flushPromises()
 
 		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The booking is over, so the car is no longer taken under it.')
+	})
+
+	describe('after a lost answer', () => {
+		const TAKEN = new RefusedError('only a booking not yet taken changes, is cancelled or is checked out', '')
+
+		/**
+		 * @param {import('@vue/test-utils').VueWrapper} wrapper - the sheet
+		 * @return {Promise<void>} when the car was taken twice, the first answer lost
+		 */
+		async function takeTwice(wrapper) {
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52140')
+			await button(wrapper, 'Take the car').vm.$emit('click')
+			await flushPromises()
+			await button(wrapper, 'Try again').vm.$emit('click')
+			await flushPromises()
+		}
+
+		/** The retry carries the token the lost try moved, so the server answers 412 before the state. */
+		it('takes the check-out the lost try made as the answer', async () => {
+			const out = /** @type {any} */ ({ ...MINE, state: 'out', out_odo: 52140, out_level: null, out_notes: null, out_by: 'me' })
+			vi.mocked(checkOut).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+			vi.mocked(listBookings).mockResolvedValue([out])
+			useVehiclesStore().offer = { kind: 'units', vehicle: 'v-1', change: 41 }
+			const wrapper = sheet()
+
+			await takeTwice(wrapper)
+
+			expect(listBookings).toHaveBeenCalledWith('v-1', { from: MINE.starts_at })
+			expect(wrapper.emitted('saved')).toEqual([[out]])
+			expect(useVehiclesStore().offer).toBeNull()
+		})
+
+		/** Who handed it over says so, not the values: the counter may have been converted since. */
+		it('takes the check-out the lost try made as the answer when the state refuses the retry', async () => {
+			const out = /** @type {any} */ ({ ...MINE, state: 'out', out_odo: 32397, out_level: null, out_notes: null, out_by: 'me' })
+			vi.mocked(checkOut).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(TAKEN)
+			vi.mocked(listBookings).mockResolvedValue([out])
+			const wrapper = sheet()
+
+			await takeTwice(wrapper)
+
+			expect(wrapper.emitted('saved')).toEqual([[out]])
+		})
+
+		it('says the booking was taken meanwhile when somebody else took the car with the same counter', async () => {
+			vi.mocked(checkOut).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(TAKEN)
+			const out = /** @type {any} */ ({ ...MINE, state: 'out', out_odo: 52140, out_level: null, out_notes: null, out_by: 'anna' })
+			vi.mocked(listBookings).mockResolvedValue([out])
+			const wrapper = sheet()
+
+			await takeTwice(wrapper)
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('This booking was taken, returned or cancelled meanwhile.')
+			expect(wrapper.emitted('saved')).toBeUndefined()
+		})
+	})
+
+	/** Somebody changed the booking since the sheet read it: the next try goes under the booking read again. */
+	it('reads the booking again on a 412, says it changed, and tries again under the token read', async () => {
+		const read = { ...MINE, updated_at: MINE.updated_at + 5, purpose: 'Site visit' }
+		const out = { ...read, state: /** @type {const} */ ('out') }
+		vi.mocked(checkOut).mockRejectedValueOnce(new ConflictError('Changed since you read it')).mockResolvedValueOnce(out)
+		vi.mocked(listBookings).mockResolvedValue([read])
+		const wrapper = sheet()
+
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('This was changed somewhere else meanwhile.')
+		expect(wrapper.emitted('saved')).toBeUndefined()
+
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		expect(checkOut).toHaveBeenLastCalledWith('v-1', read, expect.objectContaining({ odo: 52000 }))
+		expect(wrapper.emitted('saved')).toEqual([[out]])
 	})
 
 	it('says a note over the bound in words', async () => {
@@ -273,7 +407,7 @@ describe('giving the car back', () => {
 		await button(wrapper, 'Return the car').vm.$emit('click')
 		await flushPromises()
 
-		expect(checkIn).toHaveBeenCalledWith('v-1', OUT, { odo: 52310, notes: 'Wiper fluid low', at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), units: { odo_unit: 'km' } })
+		expect(checkIn).toHaveBeenCalledWith('v-1', OUT, { odo: 52310, notes: 'Wiper fluid low', at_off: -FRIDAY_ONE_TWENTY.getTimezoneOffset(), at_tz: HERE, units: { odo_unit: 'km' } })
 		expect(wrapper.emitted('saved')).toEqual([[answer]])
 	})
 
@@ -294,20 +428,136 @@ describe('giving the car back', () => {
 
 		expect(getVehicle).toHaveBeenCalledWith('v-1')
 		expect(wrapper.getComponent(NcNoteCard).props()).toMatchObject({ type: 'warning', text: 'The units of this vehicle changed while you had this open. Check the numbers before you save again.' })
-		expect(field(wrapper, 'Counter reading (km)').props('modelValue')).toBe('52310')
+		expect(field(wrapper, 'Counter reading (mi)').props('modelValue')).toBe('52310')
 		// The booking's counter was converted too, but the sheet holds the copy it opened on.
-		expect(field(wrapper, 'Counter reading (km)').props('helperText')).toBe('')
+		expect(field(wrapper, 'Counter reading (mi)').props('helperText')).toBe('')
 		expect(checkIn).toHaveBeenCalledTimes(1)
 		expect(wrapper.emitted('saved')).toBeUndefined()
 
-		// The parent hands the sheet the vehicle the store read again.
-		await wrapper.setProps({ vehicle: { ...VEHICLE, odo_unit: 'mi', odo_value: 32505 } })
 		await field(wrapper, 'Counter reading (mi)').vm.$emit('update:modelValue', '32505')
 		await button(wrapper, 'Return the car').vm.$emit('click')
 		await flushPromises()
 
 		expect(checkIn).toHaveBeenLastCalledWith('v-1', OUT, expect.objectContaining({ odo: 32505, units: { odo_unit: 'mi' } }))
 		expect(wrapper.emitted('saved')).toEqual([[answer]])
+	})
+
+	describe('after a lost answer', () => {
+		const NOT_OUT = new RefusedError('only a booking whose car is out is checked in', '')
+
+		/**
+		 * @param {import('@vue/test-utils').VueWrapper} wrapper - the sheet
+		 * @return {Promise<void>} when the car was given back twice, the first answer lost
+		 */
+		async function returnTwice(wrapper) {
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52310')
+			await wrapper.getComponent(NcTextArea).vm.$emit('update:modelValue', ' Wiper fluid low ')
+			await button(wrapper, 'Return the car').vm.$emit('click')
+			await flushPromises()
+			await button(wrapper, 'Try again').vm.$emit('click')
+			await flushPromises()
+		}
+
+		it('takes the return the lost try made as the answer, and asks for the trip', async () => {
+			const returned = /** @type {any} */ ({ ...OUT, state: 'returned', in_odo: 52310, in_level: null, in_notes: 'Wiper fluid low', in_by: 'me', trip_draft: {}, may: ['log_trip'] })
+			vi.mocked(checkIn).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+			vi.mocked(listBookings).mockResolvedValue([returned])
+			const wrapper = sheet(OUT)
+
+			await returnTwice(wrapper)
+
+			expect(listBookings).toHaveBeenCalledWith('v-1', { from: OUT.starts_at })
+			expect(wrapper.findComponent(NcNoteCard).exists()).toBe(false)
+			expect(wrapper.emitted('saved')).toEqual([[returned]])
+		})
+
+		/**
+		 * The unit change converted the counter the lost try stated and moved the booking's token, so
+		 * the retry is refused for the units first and then for the token.
+		 */
+		it('takes the return the lost try made as the answer though the units changed between the tries', async () => {
+			const returned = /** @type {any} */ ({ ...OUT, state: 'returned', in_odo: 32505, in_level: null, in_notes: 'Wiper fluid low', in_by: 'me', trip_draft: {}, may: ['log_trip'] })
+			vi.mocked(checkIn)
+				.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+				.mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+				.mockRejectedValueOnce(NOT_OUT)
+			vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, odo_unit: 'mi', odo_value: 32505 }))
+			vi.mocked(listBookings).mockResolvedValue([returned])
+			const wrapper = sheet(OUT)
+
+			await returnTwice(wrapper)
+			await field(wrapper, 'Counter reading (mi)').vm.$emit('update:modelValue', '32505')
+			await button(wrapper, 'Return the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(checkIn).toHaveBeenLastCalledWith('v-1', returned, expect.objectContaining({ odo: 32505 }))
+			expect(wrapper.emitted('saved')).toEqual([[returned]])
+		})
+
+		/** No route edits a handover; the trip it asks for takes the corrected counter. */
+		it('takes the return the lost try made though the counter was corrected since', async () => {
+			const returned = /** @type {any} */ ({ ...OUT, state: 'returned', in_odo: 52310, in_level: null, in_notes: 'Wiper fluid low', in_by: 'me', trip_draft: {}, may: ['log_trip'] })
+			vi.mocked(checkIn).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(NOT_OUT)
+			vi.mocked(listBookings).mockResolvedValue([returned])
+			const wrapper = sheet(OUT)
+
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52310')
+			await wrapper.getComponent(NcTextArea).vm.$emit('update:modelValue', 'Wiper fluid low')
+			await button(wrapper, 'Return the car').vm.$emit('click')
+			await flushPromises()
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52301')
+			await button(wrapper, 'Try again').vm.$emit('click')
+			await flushPromises()
+
+			expect(wrapper.emitted('saved')).toEqual([[returned]])
+		})
+
+		it('says the car is not out when somebody else gave it back with the same counter', async () => {
+			const returned = /** @type {any} */ ({ ...OUT, state: 'returned', in_odo: 52310, in_level: null, in_notes: 'Wiper fluid low', in_by: 'anna' })
+			vi.mocked(checkIn).mockRejectedValueOnce(new OfflineError('No connection to the server.')).mockRejectedValueOnce(NOT_OUT)
+			vi.mocked(listBookings).mockResolvedValue([returned])
+			const wrapper = sheet(OUT)
+
+			await returnTwice(wrapper)
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The car is not out under this booking, so it is not given back under it.')
+			expect(wrapper.emitted('saved')).toBeUndefined()
+		})
+
+		it('says the car is not out when the bookings cannot be read', async () => {
+			vi.mocked(checkIn).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(NOT_OUT)
+			vi.mocked(listBookings).mockRejectedValue(new OfflineError('No connection to the server.'))
+			const wrapper = sheet(OUT)
+
+			await returnTwice(wrapper)
+
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The car is not out under this booking, so it is not given back under it.')
+			expect(wrapper.emitted('saved')).toBeUndefined()
+		})
+
+		it('reads nothing back on a refusal with no lost answer before it', async () => {
+			vi.mocked(checkIn).mockRejectedValue(NOT_OUT)
+			const wrapper = sheet(OUT)
+
+			await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52310')
+			await button(wrapper, 'Return the car').vm.$emit('click')
+			await flushPromises()
+
+			expect(listBookings).not.toHaveBeenCalled()
+			expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The car is not out under this booking, so it is not given back under it.')
+		})
+	})
+
+	it('still names the counter it was taken at when the vehicle cannot be read again', async () => {
+		vi.mocked(checkIn).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed since you read it'))
+		vi.mocked(getVehicle).mockRejectedValue(new OfflineError('offline'))
+		const wrapper = sheet(OUT)
+
+		await field(wrapper, 'Counter reading (km)').vm.$emit('update:modelValue', '52310')
+		await button(wrapper, 'Return the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(field(wrapper, 'Counter reading (km)').props('helperText')).toBe('Taken at 52,140 km')
 	})
 })
 
@@ -330,10 +580,13 @@ describe('taking it now', () => {
 		expect(createBooking).toHaveBeenCalledWith('v-1', {
 			starts_at: FRIDAY_ONE_TWENTY.getTime() / 1000,
 			starts_at_off: off,
+			starts_at_tz: HERE,
 			ends_at: new Date(2026, 9, 2, 17, 30).getTime() / 1000,
 			ends_at_off: -new Date(2026, 9, 2, 17, 30).getTimezoneOffset(),
+			ends_at_tz: HERE,
+			client_uuid: expect.any(String),
 		})
-		expect(checkOut).toHaveBeenCalledWith('v-1', BOOKED_NOW, { odo: 52000, at_off: off, units: { odo_unit: 'km' } })
+		expect(checkOut).toHaveBeenCalledWith('v-1', BOOKED_NOW, { odo: 52000, at_off: off, at_tz: HERE, units: { odo_unit: 'km' } })
 		expect(wrapper.emitted('saved')).toEqual([[{ ...BOOKED_NOW, state: /** @type {const} */ ('out') }]])
 	})
 
@@ -354,6 +607,96 @@ describe('taking it now', () => {
 		expect(createBooking).toHaveBeenCalledTimes(1)
 		expect(checkOut).toHaveBeenLastCalledWith('v-1', BOOKED_NOW, expect.anything())
 		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	/**
+	 * A retry answers the booking a lost try made (docs/api.md#retried-creates), so the car is taken
+	 * under it rather than refused as booked by the driver themselves. Its start is that try's.
+	 */
+	it('takes the car under the booking a lost answer made', async () => {
+		vi.mocked(createBooking).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValueOnce(BOOKED_NOW)
+		vi.mocked(checkOut).mockResolvedValue({ ...BOOKED_NOW, state: /** @type {const} */ ('out') })
+		const wrapper = sheet(null)
+
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+		vi.setSystemTime(FRIDAY_ONE_TWENTY.getTime() + 40 * 1000)
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		const sent = vi.mocked(createBooking).mock.calls.map(([, fields]) => /** @type {{client_uuid: string}} */ (fields).client_uuid)
+		expect(sent[0]).toMatch(/^[0-9a-f-]{36}$/)
+		expect(sent[1]).toBe(sent[0])
+		expect(changeBooking).not.toHaveBeenCalled()
+		expect(checkOut).toHaveBeenCalledWith('v-1', BOOKED_NOW, expect.anything())
+		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	it('moves the end of the booking a lost answer made to the one typed since', async () => {
+		const later = { ...BOOKED_NOW, ends_at: new Date(2026, 9, 2, 18, 0).getTime() / 1000, updated_at: BOOKED_NOW.updated_at + 1 }
+		vi.mocked(createBooking).mockRejectedValueOnce(new OfflineError('No connection to the server.')).mockResolvedValueOnce(BOOKED_NOW)
+		vi.mocked(changeBooking).mockResolvedValue(later)
+		vi.mocked(checkOut).mockResolvedValue({ ...later, state: /** @type {const} */ ('out') })
+		const wrapper = sheet(null)
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		await wrapper.getComponent(NcDateTimePickerNative).vm.$emit('update:modelValue', new Date(2026, 9, 2, 18, 0))
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		expect(changeBooking).toHaveBeenCalledWith('v-1', BOOKED_NOW, {
+			starts_at: BOOKED_NOW.starts_at,
+			starts_at_off: BOOKED_NOW.starts_at_off,
+			ends_at: later.ends_at,
+			ends_at_off: -new Date(2026, 9, 2, 18, 0).getTimezoneOffset(),
+		})
+		expect(checkOut).toHaveBeenCalledWith('v-1', later, expect.anything())
+	})
+
+	it('says the car is booked already when the moved end is refused', async () => {
+		vi.mocked(createBooking).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValueOnce(BOOKED_NOW)
+		vi.mocked(changeBooking).mockRejectedValue(new Error('The server answered 500'))
+		const wrapper = sheet(null)
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		await wrapper.getComponent(NcDateTimePickerNative).vm.$emit('update:modelValue', new Date(2026, 9, 2, 18, 0))
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toBe('The server answered 500 This was saved already, without your last changes.')
+		expect(checkOut).not.toHaveBeenCalled()
+	})
+
+	it('says the car is booked already when the moved end clashes', async () => {
+		vi.mocked(createBooking).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValueOnce(BOOKED_NOW)
+		vi.mocked(changeBooking).mockRejectedValue(new BookingConflictError('the vehicle is booked then', ANNAS))
+		const wrapper = sheet(null)
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		await wrapper.getComponent(NcDateTimePickerNative).vm.$emit('update:modelValue', new Date(2026, 9, 2, 18, 0))
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).toMatch(/^Booked by Anna, .* This was saved already, without your last changes\.$/)
+		expect(checkOut).not.toHaveBeenCalled()
+	})
+
+	/** That change may have gone through. */
+	it('claims nothing about the moved end whose own answer was lost', async () => {
+		vi.mocked(createBooking).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValueOnce(BOOKED_NOW)
+		vi.mocked(changeBooking).mockRejectedValue(new OfflineError('No connection to the server.'))
+		const wrapper = sheet(null)
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		await wrapper.getComponent(NcDateTimePickerNative).vm.$emit('update:modelValue', new Date(2026, 9, 2, 18, 0))
+		await button(wrapper, 'Try again').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.getComponent(NcNoteCard).props('text')).not.toContain('without your last changes')
 	})
 
 	/** Kept past midnight on a vehicle that wants answers, it is a request; nothing typed is asked for. */

@@ -312,6 +312,7 @@ final class SpritmonitorImporter implements IImporter {
 			return [Proposal::ENERGY, [
 				'filled_at' => $at['at'],
 				'filled_at_off' => $at['off'],
+				'filled_at_tz' => $at['tz'],
 				'energy' => $energy,
 				'odo' => $cells->count('Km-Stand', 'distance', $distance),
 				// Spritmonitor states CNG in kilograms, whatever its liquids are in.
@@ -355,6 +356,7 @@ final class SpritmonitorImporter implements IImporter {
 				return [Proposal::MAINTENANCE, [
 					'done_at' => $at['at'],
 					'done_at_off' => $at['off'],
+					'done_at_tz' => $at['tz'],
 					'type' => $what,
 					// A record needs a title: the code's name while it means what it does by default,
 					// else the category text.
@@ -370,6 +372,7 @@ final class SpritmonitorImporter implements IImporter {
 			return [Proposal::EXPENSE, [
 				'spent_at' => $at['at'],
 				'spent_at_off' => $at['off'],
+				'spent_at_tz' => $at['tz'],
 				'category' => $what,
 				'amount' => $cells->must('Kosten', $amount),
 				// An expense has no title.

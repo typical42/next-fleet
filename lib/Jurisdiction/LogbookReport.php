@@ -28,6 +28,8 @@ final class LogbookReport {
 	 * offsets as they stood before it. `unlogged` is the server instant a trip set off under the mode
 	 * was last changed by something that left no audit row, or null (LogbookExport).
 	 *
+	 * @param Vehicle $vehicle as the year's papers name it, with its plates of the year as its plate
+	 *                         (LogbookPeriods::ofYear())
 	 * @param int $year the local calendar year the trips set off in (docs/architecture.md#time)
 	 * @param list<array{trip: Trip, missing: list<string>, late: list<LateChange>, unlogged?: ?int}> $trips
 	 * @param list<array{from: int, to: ?int, plates?: list<array{plate: ?string, from: int}>}> $periods the instants Logbook Mode was switched on and

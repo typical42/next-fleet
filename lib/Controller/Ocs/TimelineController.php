@@ -40,6 +40,11 @@ class TimelineController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** TimelineService does not say whether the vehicle or its entry is gone. */
+	private function missing(): string {
+		return 'No such vehicle or entry';
+	}
+
 	/**
 	 * A page of a vehicle's timeline
 	 *

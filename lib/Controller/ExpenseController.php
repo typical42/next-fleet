@@ -33,6 +33,11 @@ class ExpenseController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** ExpenseService does not say whether the vehicle or its expense is gone. */
+	private function missing(): string {
+		return 'No such vehicle or expense';
+	}
+
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function create(string $uuid): DataResponse {

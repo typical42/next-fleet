@@ -10,7 +10,7 @@ import { t } from '../../utils/l10n.js'
 import { formatDecimal } from '../../utils/numbers.js'
 import { amountUnitSymbol, unitPriceWord } from '../../utils/unitWords.js'
 import { energyWord } from '../../utils/words.js'
-import { decimal, decimalText, money, offset, omitted, requireMoment, seconds, text } from './fields.js'
+import { decimal, decimalText, money, omitted, text } from './fields.js'
 
 /**
  * A fill-up. The amount is the one field it requires (docs/ui.md#the-entry-sheet-in-detail);
@@ -18,11 +18,15 @@ import { decimal, decimalText, money, offset, omitted, requireMoment, seconds, t
  *
  * @param {object} sheet - the entry sheet this kind is part of
  * @param {import('./fields.js').SheetProps} sheet.props - what it was opened with
+ * @param {import('vue').ShallowRef<import('../../services/api.types.js').Vehicle>} sheet.shown - the vehicle
+ *   whose units the save sends, which the labels name
  * @param {boolean} sheet.editing - whether it edits an Entry
+ * @param {import('vue').Ref<any>} sheet.held - the fill-up the edit is written against, as last
+ *   read; null for a new one
  * @param {ReturnType<typeof import('./useCostFields.js').useCostFields>} sheet.costs - what the
  *   costs share
  */
-export function useEnergyFields({ props, editing, costs }) {
+export function useEnergyFields({ props, shown, editing, held, costs }) {
 	// A fill-up is only of the vehicle's `energy_types` (docs/architecture.md#data-model).
 	const energies = computed(() => (props.vehicle.energy_types ?? [])
 		.map((/** @type {string} */ id) => ({ id, label: energyWord(id) })))
@@ -52,12 +56,12 @@ export function useEnergyFields({ props, editing, costs }) {
 	// What the amount and the price count in, by the energy and the vehicle's units.
 	const amountLabel = computed(() => (electric.value
 		? t('nextfleet', 'Amount (kWh)')
-		: t('nextfleet', 'Amount ({unit})', { unit: amountUnitSymbol(energy.value?.id ?? '', props.vehicle) })))
-	const priceLabel = computed(() => unitPriceWord(energy.value?.id ?? '', props.vehicle))
+		: t('nextfleet', 'Amount ({unit})', { unit: amountUnitSymbol(energy.value?.id ?? '', shown.value) })))
+	const priceLabel = computed(() => unitPriceWord(energy.value?.id ?? '', shown.value))
 	const stationList = useId()
 	const stations = computed(() => [...new Set(prefilled.value.stations.map((one) => one.station))])
 	// Hours are read off a counter, kilometres off the odometer, as in the trip's labels.
-	const consumptionNeeds = computed(() => (props.vehicle.odo_unit === 'h'
+	const consumptionNeeds = computed(() => (shown.value.odo_unit === 'h'
 		? t('nextfleet', 'Consumption needs the counter reading.')
 		: t('nextfleet', 'Consumption needs the odometer reading.')))
 
@@ -81,44 +85,52 @@ export function useEnergyFields({ props, editing, costs }) {
 	watch([station, energy, prefilled], reprice)
 
 	/**
+	 * The price, the charging place and DC go out only where they are the editor's word: a price
+	 * typed, or on a new fill-up one with no total to derive it from; a place where it shows. The
+	 * server keeps what an edit leaves out of these, or derives the price again
+	 * (docs/ui.md#the-entry-sheet-in-detail, Energy).
+	 *
+	 * @param {boolean} whole - every one of them as the fields hold it: the way back an undo writes
 	 * @return {Record<string, unknown>} the fill-up, as its write takes it
 	 * @throws {Error} when a field cannot be read
 	 */
-	function fields() {
+	function fields(whole = false) {
 		const complaint = t('nextfleet', 'That is not an amount.')
 		const thousandths = decimal(amount, 3, complaint)
 		if (thousandths === null) {
 			throw new Error(complaint)
 		}
-		const moment = requireMoment(costs.costAt.value, t('nextfleet', 'A fill-up needs a date.'))
+		const moment = costs.stated(t('nextfleet', 'A fill-up needs a date.'))
 		const price = t('nextfleet', 'That is not a price.')
 		const paid = money(props, total, price, 'total')
+		const perUnit = decimal(unitPrice, 3, price)
+		// Also one the row read back after a refusal does not hold: Save anyway writes what is shown.
+		const priced = whole || unitPrice.value !== prefilledPrice.value || (!editing && paid === null)
+			|| (held.value !== null && perUnit !== held.value.unit_price)
 
 		return {
-			filled_at: seconds(moment),
-			filled_at_off: offset(moment),
+			filled_at: moment.at,
+			filled_at_off: moment.off,
+			filled_at_tz: moment.tz,
 			energy: energy.value?.id ?? '',
 			full_tank: fullTank.value,
 			missed_previous: missedPrevious.value,
 			...omitted({
 				amount: thousandths,
 				total: paid,
-				// A price the station last charged is a guess the total answers better, so it is
-				// sent only when the driver typed it or there is no total to derive it from.
-				unit_price: paid === null || unitPrice.value !== prefilledPrice.value
-					? decimal(unitPrice, 3, price)
-					: null,
 				...costs.sharedFields(),
 			}),
+			...(priced ? { unit_price: perUnit } : {}),
+			...costs.hours(),
 			...(station.value.trim() === '' ? {} : { station: station.value.trim() }),
-			...(electric.value && where.value !== '' ? { location_kind: where.value } : {}),
-			...(electric.value && where.value === 'public' ? { is_dc: isDc.value } : {}),
+			...(whole || (electric.value && where.value !== '') ? { location_kind: where.value || null } : {}),
+			...(whole || (electric.value && where.value === 'public') ? { is_dc: isDc.value } : {}),
 		}
 	}
 
 	/**
 	 * @param {any} row - the fill-up the sheet was opened on
-	 * @param {Date} at - when it happened
+	 * @param {{at: number, off: number, tz: string|null}} at - when it happened, its offset and zone
 	 */
 	function seed(row, at) {
 		costs.seed(row, at)
@@ -127,8 +139,7 @@ export function useEnergyFields({ props, editing, costs }) {
 		energy.value = energies.value.find((one) => one.id === row.energy) ?? { id: row.energy, label: energyWord(row.energy) }
 		amount.value = decimalText(row.amount, 3)
 		total.value = decimalText(row.total, 2)
-		// Held as if prefilled, so it is sent only when changed: a price the server derived from
-		// the total is derived again from a corrected one rather than contradicting it.
+		// Held as if prefilled, so fields() can tell it from a price the driver typed.
 		unitPrice.value = prefilledPrice.value = decimalText(row.unit_price, 3)
 		fullTank.value = row.full_tank
 		missedPrevious.value = row.missed_previous

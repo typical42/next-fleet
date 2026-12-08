@@ -20,8 +20,12 @@ final class Units {
 	public const CONSUMPTION = 'consumption';
 
 	/**
-	 * One of each unit in the first unit of its kind, exactly: a mile and both gallons by their
-	 * legal definitions, and a gasoline gallon equivalent of CNG by the mass the US counts for it.
+	 * One of each unit in the first unit of its kind, exactly, by its legal definition:
+	 * - a mile is 1760 yd of 0.9144 m (international yard and pound, 1959);
+	 * - a US gallon is 231 in³ of 25.4 mm;
+	 * - an imperial gallon is 4.54609 l (UK Weights and Measures Act 1985);
+	 * - a gasoline gallon equivalent is 5.660 lb of natural gas (NIST Handbook 130), the pound
+	 *   0.45359237 kg. The 2.567 kg often quoted is that mass rounded.
 	 * Decimal strings, so code that multiplies without a float reads every digit. A cubic metre of
 	 * gas holds no fixed mass, since that depends on pressure and temperature, so it has no factor.
 	 *
@@ -30,7 +34,7 @@ final class Units {
 	private const FACTORS = [
 		self::DISTANCE => ['km' => '1', 'mi' => '1.609344'],
 		self::VOLUME => ['l' => '1', 'us_gal' => '3.785411784', 'uk_gal' => '4.54609'],
-		self::GAS => ['kg' => '1', 'm3' => null, 'gge' => '2.567'],
+		self::GAS => ['kg' => '1', 'm3' => null, 'gge' => '2.5673328142'],
 	];
 
 	/**
@@ -69,27 +73,35 @@ final class Units {
 	}
 
 	/**
-	 * A whole value in the nearest whole unit of another, half up. Worked in integers from the
-	 * decimal factors, so a value that lands on a half exactly is not read a hair below it.
+	 * A whole value in the nearest whole unit of another, half up. Worked in digits from the
+	 * decimal factors, so a value that lands on a half exactly is not read a hair below it, and a
+	 * long factor times a large value does not overflow.
 	 *
 	 * @param positive-int $step the multiple to round to, such as 100; rounding the whole units
 	 *                           to it instead would round twice
 	 * @throws \InvalidArgumentException for a unit the kind does not have, one without a factor, or
-	 *                                   a value too large to work out exactly
+	 *                                   a value that converts to more than eighteen digits
 	 */
 	public static function whole(int $value, string $kind, string $from, string $to, int $step = 1): int {
 		[$fromDigits, $fromScale] = self::integral(self::factor($kind, $from));
 		[$toDigits, $toScale] = self::integral(self::factor($kind, $to));
-		// Cut down before the value multiplies it: two long factors would overflow on a large value.
+		// Cut down first, so the divisor stays small enough for Digits::divided().
 		$ratio = [$fromDigits * $toScale, $toDigits * $fromScale];
 		$common = self::gcd(...$ratio);
 		$times = intdiv($ratio[0], $common);
 		$denominator = intdiv($ratio[1], $common) * $step;
-		$numerator = abs($value) * $times;
-		if (!is_int($numerator) || !is_int($denominator) || $numerator > intdiv(PHP_INT_MAX - $denominator, 2)) {
+		if (!is_int($denominator) || $denominator > intdiv(PHP_INT_MAX, 10)) {
+			throw new \InvalidArgumentException('a step of ' . $step . ' is too large to round to');
+		}
+		// One digit more than kept, so the last one says which way to round.
+		// The digits of the value, not abs(): the smallest integer has no positive twin.
+		$digits = Digits::divided(Digits::times(ltrim((string)$value, '-'), (string)$times) . '0', $denominator);
+		$kept = ltrim(substr($digits, 0, -1), '0');
+		// Eighteen digits and a carry still fit an integer.
+		if (strlen($kept) > 18 || ($steps = (int)$kept + ($digits[-1] >= '5' ? 1 : 0)) > intdiv(PHP_INT_MAX, $step)) {
 			throw new \InvalidArgumentException($value . ' ' . $from . ' is too large to convert exactly');
 		}
-		$whole = intdiv(2 * $numerator + $denominator, 2 * $denominator) * $step;
+		$whole = $steps * $step;
 
 		return $value < 0 ? -$whole : $whole;
 	}

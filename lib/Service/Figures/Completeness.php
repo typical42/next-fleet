@@ -20,28 +20,40 @@ use OCA\NextFleet\Jurisdiction\Jurisdictions;
 class Completeness {
 	public function __construct(
 		private Jurisdictions $jurisdictions,
+		private LogbookPeriods $periods,
 	) {
 	}
 
 	/**
-	 * The required fields the trip leaves unstated, in the order the ruleset names them - which is
-	 * the order the follow-up question asks for them in.
+	 * For each trip of the vehicle, the required fields it leaves unstated, in the order the ruleset
+	 * names them - which is the order the follow-up question asks for them in. One measure serves a
+	 * page of trips: it reads the vehicle's trail once, at the first trip whose ruleset asks for the
+	 * plate, unless the page has read the plates already and states them on it too.
 	 *
-	 * @return list<string>
+	 * @param ?non-empty-list<array{plate: ?string, from: int}> $plates LogbookPeriods::plates()
+	 * @return \Closure(Trip): list<string>
 	 */
-	public function missing(Vehicle $vehicle, Trip $trip): array {
+	public function missing(Vehicle $vehicle, ?array $plates = null): \Closure {
 		$rules = $this->jurisdictions->get($vehicle->getJurisdiction())->logbookRules();
 		if ($rules === null) {
-			return [];
+			return static fn (Trip $trip): array => [];
 		}
 
-		// The ruleset names fields as the trip's wire form does, plus the plate, which is the
-		// vehicle's (ILogbookRules::mandatoryFields()).
-		$stated = ['plate' => $vehicle->getPlate()] + $trip->jsonSerialize();
+		return function (Trip $trip) use ($rules, $vehicle, &$plates): array {
+			$required = $rules->mandatoryFields($trip->getCategory());
+			// The ruleset names fields as the trip's wire form does, plus the plate, which is the
+			// vehicle's (ILogbookRules::mandatoryFields()): the one it carried when the trip set
+			// off, read off the trail, so a past year's paper does not change with today's plate.
+			$stated = $trip->jsonSerialize();
+			if (in_array('plate', $required, true)) {
+				$plates ??= $this->periods->plates($vehicle);
+				$stated['plate'] = LogbookPeriods::plateAt($plates, $trip->getStartedAt());
+			}
 
-		return array_values(array_filter(
-			$rules->mandatoryFields($trip->getCategory()),
-			static fn (string $field): bool => ($stated[$field] ?? null) === null || $stated[$field] === '',
-		));
+			return array_values(array_filter(
+				$required,
+				static fn (string $field): bool => ($stated[$field] ?? null) === null || $stated[$field] === '',
+			));
+		};
 	}
 }

@@ -21,8 +21,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 /**
- * One vehicle's readings. Every rule is OdometerService's, so this tests request to answer only,
- * as VehicleControllerTest does.
+ * One vehicle's readings. Every rule is OdometerService's, so this tests request to answer only.
  */
 class OdometerControllerTest extends TestCase {
 	private const UUID = '0195e2f1-0000-4000-8000-000000000001';

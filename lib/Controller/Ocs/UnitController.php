@@ -26,6 +26,7 @@ use OCP\IUserSession;
  *
  * @psalm-import-type NextFleetVehicle from ResponseDefinitions
  * @psalm-import-type NextFleetUnitPreview from ResponseDefinitions
+ * @psalm-import-type NextFleetUnitChange from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions
  * @psalm-import-type NextFleetConflict from ResponseDefinitions
  */
@@ -68,7 +69,8 @@ class UnitController extends OCSController {
 	 *
 	 * Only the owner. A relabel keeps every number; a conversion changes each value once, rounded
 	 * half up to the whole unit or thousandth it is stored in, gives each changed row a new
-	 * `updated_at` and an audit row. Under Logbook Mode only a relabel is taken.
+	 * `updated_at` and an audit row. Under Logbook Mode only a relabel is taken. The answer names
+	 * the change by `change`, which its undo sends back.
 	 *
 	 * @param string $uuid the vehicle
 	 * @param int|null $updated_at the vehicle's, as read
@@ -76,31 +78,36 @@ class UnitController extends OCSController {
 	 * @param string|null $volume_unit l, us_gal or uk_gal
 	 * @param string|null $gas_unit kg, m3 or gge
 	 * @param list<string>|null $convert the unit columns whose values convert; every other changed unit is relabelled
-	 * @return DataResponse<Http::STATUS_OK, NextFleetVehicle, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
+	 * @return DataResponse<Http::STATUS_OK, NextFleetUnitChange, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller does not own this vehicle
 	 * @throws OCSNotFoundException no such vehicle
 	 *
-	 * 200: the vehicle in its new units
+	 * 200: the vehicle in its new units, and the change's id
 	 * 400: as for the preview
 	 * 412: the vehicle or one of its rows changed since it was read
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 20, period: 60)]
 	public function change(string $uuid, mixed $updated_at = null, mixed $odo_unit = null, mixed $volume_unit = null, mixed $gas_unit = null, mixed $convert = null): DataResponse {
-		return $this->write(fn (): DataResponse => new DataResponse(
-			$this->service->change($this->userId(), $uuid, $this->token(), $this->request->getParams())->jsonSerialize(),
-		));
+		return $this->write(function () use ($uuid): DataResponse {
+			['vehicle' => $vehicle, 'change' => $change] = $this->service->change($this->userId(), $uuid, $this->token(), $this->request->getParams());
+
+			return new DataResponse(['vehicle' => $vehicle->jsonSerialize(), 'change' => $change]);
+		});
 	}
 
 	/**
-	 * Undo a vehicle's newest unit change
+	 * Undo a vehicle's unit change
 	 *
 	 * Only the owner, and only until a value in one of the vehicle's units changes: a new row that
 	 * holds one, such a value changed, or a unit or the tank edited. `ended` in the refusal says
-	 * which. Every converted value gets back what it was.
+	 * which. Every converted value gets back what it was. With `change`, only that change is taken
+	 * back: a newer one made since ends the undo, as a unit edited does, and one already undone
+	 * answers the vehicle as it stands. Without, the newest change.
 	 *
 	 * @param string $uuid the vehicle
 	 * @param int|null $updated_at the vehicle's, as read
+	 * @param int|null $change the change to take back, as the change answered it; left out, the newest
 	 * @return DataResponse<Http::STATUS_OK, NextFleetVehicle, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller does not own this vehicle
 	 * @throws OCSNotFoundException no such vehicle
@@ -111,9 +118,9 @@ class UnitController extends OCSController {
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 20, period: 60)]
-	public function undo(string $uuid, mixed $updated_at = null): DataResponse {
+	public function undo(string $uuid, mixed $updated_at = null, mixed $change = null): DataResponse {
 		return $this->write(fn (): DataResponse => new DataResponse(
-			$this->service->undo($this->userId(), $uuid, $this->token())->jsonSerialize(),
+			$this->service->undo($this->userId(), $uuid, $this->token(), $this->unitChange())->jsonSerialize(),
 		));
 	}
 }

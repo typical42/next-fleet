@@ -15,17 +15,16 @@ export const GAS = 'gas'
 export const CONSUMPTION = 'consumption'
 
 /**
- * One of each unit in the first unit of its kind, exactly: a mile and both gallons by their legal
- * definitions, and a gasoline gallon equivalent of CNG by the mass the US counts for it. Strings, as
- * the server keeps them, so both read the same digits. A cubic metre of gas holds no fixed mass, so it
- * has no factor.
+ * One of each unit in the first unit of its kind, exactly, by the legal definitions the server's
+ * table cites. Strings, as the server keeps them, so both read the same digits. A cubic metre of gas
+ * holds no fixed mass, so it has no factor.
  *
  * @type {Record<string, Record<string, string|null>>}
  */
 const FACTORS = {
 	[DISTANCE]: { km: '1', mi: '1.609344' },
 	[VOLUME]: { l: '1', us_gal: '3.785411784', uk_gal: '4.54609' },
-	[GAS]: { kg: '1', m3: null, gge: '2.567' },
+	[GAS]: { kg: '1', m3: null, gge: '2.5673328142' },
 }
 
 /**

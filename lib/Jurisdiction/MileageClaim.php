@@ -30,6 +30,7 @@ final class MileageClaim {
 	 * `$total` and `$distance` count only the lines that remain with an amount, and are null when
 	 * none does: "not stated", never a claim of nothing.
 	 *
+	 * @param Vehicle $vehicle as `LogbookReport` takes it
 	 * @param int $year the local calendar year the trips set off in (docs/architecture.md#time)
 	 * @param list<array{trip: Trip, read: ?int, distance: ?int, rate: ?int, amount: ?int, missing?: list<string>, reconciled?: bool}> $lines
 	 * @param ?int $total cents of the jurisdiction's currency

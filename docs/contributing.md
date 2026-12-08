@@ -27,6 +27,7 @@ The seams stay, as internal interfaces:
 | Service templates | `IServiceTemplates`: intervals by market, distances in km. No law sets them, so no country owns them. | Oil, brake fluid, tyres |
 
 A country is `lib/Jurisdiction/<Cc>/` plus one line in `Jurisdictions::PROFILES`.
+An inspection due by a month's end, as a sticker names it, also adds its template key to `Jurisdictions::MONTH_END`.
 Its key is its ISO 3166 code in lower case, so a user whose locale names that region gets it for a new vehicle.
 A language spoken in that country above all others may add a line to `Jurisdictions::LANGUAGES`, for a locale without a region.
 Reviewing it means reading one directory.

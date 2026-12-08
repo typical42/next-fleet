@@ -16,7 +16,9 @@ import { getPreferences, readInbox, savePreferences } from '../services/api.js'
 import CostCentreList from '../components/CostCentreList.vue'
 import SettingsView from './SettingsView.vue'
 
-vi.mock('../services/api.js', () => ({
+vi.mock('../services/api.js', async (original) => ({
+	// The error classes, which src/utils/failures.js tells apart.
+	...(await original()),
 	getPreferences: vi.fn(),
 	readInbox: vi.fn(),
 	savePreferences: vi.fn(),

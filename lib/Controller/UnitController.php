@@ -41,12 +41,12 @@ class UnitController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 20, period: 60)]
 	public function change(string $uuid): DataResponse {
-		return $this->checked(fn (int $token): Vehicle => $this->service->change($this->userId(), $uuid, $token, $this->request->getParams()));
+		return $this->checked(fn (int $token): array => $this->service->change($this->userId(), $uuid, $token, $this->request->getParams()));
 	}
 
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 20, period: 60)]
 	public function undo(string $uuid): DataResponse {
-		return $this->checked(fn (int $token): Vehicle => $this->service->undo($this->userId(), $uuid, $token));
+		return $this->checked(fn (int $token): Vehicle => $this->service->undo($this->userId(), $uuid, $token, $this->unitChange()));
 	}
 }

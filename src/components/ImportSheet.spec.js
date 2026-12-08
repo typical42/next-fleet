@@ -11,7 +11,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ChangedError, getVehicle, ImportRefusedError, NotFoundError, previewImport, RefusedError, runImport } from '../services/api.js'
+import { ChangedError, ConflictError, getVehicle, ImportRefusedError, LockedError, NotFoundError, previewImport, RefusedError, runImport, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import ImportSheet from './ImportSheet.vue'
 
@@ -316,6 +316,73 @@ describe('the import sheet', () => {
 		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text'))).toEqual(['The file is not text.'])
 	})
 
+	/** The preview counted in the units the vehicle had then; the server converts into those it has now. */
+	it('reads the vehicle and previews again when its units changed since the preview', async () => {
+		vi.mocked(runImport).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed while the file was read'))
+		const wrapper = await sheet()
+		useVehiclesStore().upsert(VEHICLE)
+		await previewed(wrapper)
+		vi.mocked(getVehicle).mockResolvedValue({ ...VEHICLE, odo_unit: 'mi', updated_at: 1700000500 })
+
+		await button(wrapper, 'Import').vm.$emit('click')
+		await flushPromises()
+
+		expect(getVehicle).toHaveBeenCalledWith('v-1')
+		expect(useVehiclesStore().byUuid.get('v-1')?.odo_unit).toBe('mi')
+		expect(previewImport).toHaveBeenCalledTimes(2)
+		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text')))
+			.toEqual(['The units of this vehicle changed since the preview. This is the file in its new units; check it and import again.'])
+		expect(wrapper.emitted('imported')).toBeUndefined()
+	})
+
+	/** The old preview's etag would import in units nobody was shown. */
+	it('offers no import while it reads the vehicle after its units changed', async () => {
+		vi.mocked(runImport).mockRejectedValueOnce(new UnitsChangedError('The units of the vehicle changed while the file was read'))
+		const wrapper = await sheet()
+		await previewed(wrapper)
+		let answer = () => {}
+		vi.mocked(getVehicle).mockReturnValue(new Promise((resolve) => { answer = () => resolve(VEHICLE) }))
+
+		await button(wrapper, 'Import').vm.$emit('click')
+		await flushPromises()
+
+		expect(button(wrapper, 'Import').props('disabled')).toBe(true)
+		answer()
+	})
+
+	it('says to import again when another write to the vehicle raced the import', async () => {
+		vi.mocked(runImport).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		const wrapper = await sheet()
+		await previewed(wrapper)
+
+		await button(wrapper, 'Import').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text')))
+			.toEqual(['Somebody wrote to this vehicle at the same moment. Nothing was imported; import again.'])
+		expect(button(wrapper, 'Import').props('disabled')).toBe(false)
+	})
+
+	it.each([
+		['the preview', async (/** @type {any} */ wrapper) => {
+			vi.mocked(previewImport).mockRejectedValueOnce(new LockedError('The file is locked'))
+			await previewed(wrapper)
+		}],
+		['the import', async (/** @type {any} */ wrapper) => {
+			await previewed(wrapper)
+			vi.mocked(runImport).mockRejectedValueOnce(new LockedError('The file is locked'))
+			await button(wrapper, 'Import').vm.$emit('click')
+			await flushPromises()
+		}],
+	])('says the file is being written when %s finds it locked', async (_, act) => {
+		const wrapper = await sheet()
+
+		await act(wrapper)
+
+		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text')))
+			.toContain('Somebody is saving this file right now. Try again in a moment.')
+	})
+
 	it('says why the picker failed', async () => {
 		picked = Promise.reject(new Error('Files is not reachable'))
 
@@ -346,13 +413,14 @@ describe('the import sheet', () => {
 			.toContain('Choose the energy this vehicle takes under Edit vehicle first.')
 	})
 
-	it('says a file shared with the person is not theirs to import', async () => {
+	/** The same 404 answers a file not the person's own, a file deleted and a vehicle deleted. */
+	it('says a file shared with the person is not theirs to import, or that something is gone', async () => {
 		vi.mocked(previewImport).mockRejectedValueOnce(new NotFoundError('No such vehicle'))
 		const wrapper = await sheet()
 
 		await previewed(wrapper)
 
 		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text')))
-			.toContain('Only a file of your own can be imported, not one shared with you.')
+			.toContain('Only a file of your own can be imported, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
 	})
 })

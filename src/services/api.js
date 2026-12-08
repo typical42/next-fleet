@@ -6,7 +6,9 @@
 import { getRequestToken } from '@nextcloud/auth'
 import { generateOcsUrl, generateUrl, imagePath } from '@nextcloud/router'
 
+import { failureKind } from '../utils/failures.js'
 import { t } from '../utils/l10n.js'
+import { newUuid } from '../utils/uuid.js'
 
 // The shapes are in api.types.js; callers import them from there.
 /** @typedef {import('./api.types.js').Booking} Booking */
@@ -40,6 +42,7 @@ import { t } from '../utils/l10n.js'
 /** @typedef {import('./api.types.js').TimelinePage} TimelinePage */
 /** @typedef {import('./api.types.js').Trip} Trip */
 /** @typedef {import('./api.types.js').TripPrefill} TripPrefill */
+/** @typedef {import('./api.types.js').UnitChange} UnitChange */
 /** @typedef {import('./api.types.js').UnitPreview} UnitPreview */
 /** @typedef {import('./api.types.js').UnitsAsked} UnitsAsked */
 /** @typedef {import('./api.types.js').Vehicle} Vehicle */
@@ -65,6 +68,25 @@ export class UnitsChangedError extends Error {}
  * else by it (src/components/VehicleDocuments.vue).
  */
 export class NotFoundError extends Error {}
+
+/**
+ * The server says this is not the person's to do: a role or a grant changed since the screen read
+ * the vehicle, or the screen offered what the role never held.
+ */
+export class ForbiddenError extends Error {}
+
+/**
+ * The session ended (401), or the request token it was sent with went stale: Nextcloud answers
+ * its own failed CSRF check with a 412 that claims no conflict. Only a reload helps; a retry would
+ * be refused the same way.
+ */
+export class SessionError extends Error {}
+
+/**
+ * Nextcloud's rate limit (docs/api.md#rate-limits): the request was not taken, and the same one
+ * goes through a moment later.
+ */
+export class TooManyError extends Error {}
 
 /**
  * Another live booking holds part of the span, or the booking a trip is logged from is not back or
@@ -98,8 +120,9 @@ export class ChangedError extends Error {}
 export class LockedError extends Error {}
 
 /**
- * The request never reached the server: no signal, or no network at all. Its message is already the
- * person's words, since every screen shows it as a refusal's.
+ * No answer came over the network: no signal, no network at all, or a connection that dropped
+ * after the request went out, which may have landed (failureKind(), src/utils/failures.js). Its
+ * message is already the person's words, since every screen shows it as a refusal's.
  */
 export class OfflineError extends Error {}
 
@@ -112,7 +135,8 @@ export class UnansweredError extends Error {}
 /**
  * A request the server refused for a reason it names (`currency_in_use`, `end_below_start`,
  * `ends_in_future`, `not_in_question`, `no_energy`), which the screen puts into words; the message is the
- * server's, English, for a log.
+ * server's, English, for a log. Any other refusal too, with the empty reason: a field the screen
+ * should have caught, which only the message names.
  */
 export class RefusedError extends Error {
 
@@ -448,12 +472,15 @@ export async function createReminder(uuid, fields) {
  *
  * @param {string} uuid - the vehicle it hangs off
  * @param {{uuid: string, updated_at: number}} reminder - as it was read
- * @param {string} until - a plain day still to come, `YYYY-MM-DD`
+ * @param {string} until - a plain day still to come here, `YYYY-MM-DD`
  * @return {Promise<Reminder>} the reminder as it now stands
  * @throws {ConflictError} when it moved on since it was read
  */
 export async function snoozeReminder(uuid, reminder, until) {
-	return request('POST', `/api/vehicles/${uuid}/reminders/${reminder.uuid}/snooze`, { until, updated_at: reminder.updated_at })
+	// The snooze ends where `until` starts here. The offset comes from that instant, not from its
+	// clock reading: where summer time starts at midnight, the day starts at 01:00.
+	const off = (Date.parse(`${until}T00:00Z`) - new Date(`${until}T00:00`).getTime()) / 60000
+	return request('POST', `/api/vehicles/${uuid}/reminders/${reminder.uuid}/snooze`, { until, off, updated_at: reminder.updated_at })
 }
 
 /**
@@ -589,10 +616,11 @@ export async function listGrants(uuid) {
  * @param {string} uuid - the vehicle
  * @param {{ grantee: string, grantee_type: 'user'|'group' }} whom - the user or the group
  * @param {string} role - viewer, driver or manager
+ * @param {string} [clientUuid] - the uuid a new grant gets; a retry under it writes nothing (docs/api.md#retried-creates)
  * @return {Promise<Grant[]>} the list as it now stands
  */
-export async function addGrant(uuid, whom, role) {
-	return request('POST', `/api/vehicles/${uuid}/grants`, { grantee: whom.grantee, grantee_type: whom.grantee_type, role })
+export async function addGrant(uuid, whom, role, clientUuid) {
+	return request('POST', `/api/vehicles/${uuid}/grants`, { grantee: whom.grantee, grantee_type: whom.grantee_type, role, client_uuid: clientUuid })
 }
 
 /**
@@ -640,18 +668,18 @@ async function autocomplete(term, types) {
 	for (const type of types) {
 		query.append('shareTypes[]', type)
 	}
-	const response = await fetch(`${generateOcsUrl('core/autocomplete/get')}?${query}`, {
+	const response = await reach(`${generateOcsUrl('core/autocomplete/get')}?${query}`, {
 		headers: {
 			Accept: 'application/json',
 			'OCS-APIRequest': 'true',
 			requesttoken: getRequestToken() ?? '',
 		},
 	})
+	const answer = await parse(response)
 	if (!response.ok) {
-		throw new Error(`The server answered ${response.status}`)
+		throw refusal(response, answer?.ocs?.meta ?? answer)
 	}
 
-	const answer = await response.json()
 	return answer?.ocs?.data ?? []
 }
 
@@ -859,7 +887,7 @@ export async function listCostCentres() {
 /**
  * Add a record to the caller's own list.
  *
- * @param {{code: string|null, name: string}} fields - the record
+ * @param {{code: string|null, name: string, client_uuid?: string}} fields - the record, and the uuid it gets (docs/api.md#retried-creates)
  * @return {Promise<CostCentre>} the record as stored
  * @throws {RefusedError} `code_taken` or `name_taken` when another record has it
  */
@@ -904,7 +932,7 @@ export async function listBudgets(uuid) {
  * Set the budget of a year the vehicle has none for. The owner's alone.
  *
  * @param {string} uuid - the vehicle
- * @param {{year: number, amount: number, net: boolean}} fields - the budget
+ * @param {{year: number, amount: number, net: boolean, client_uuid?: string}} fields - the budget, and the uuid it gets (docs/api.md#retried-creates)
  * @return {Promise<Budget>} the budget as stored
  * @throws {RefusedError} `no_currency` for a vehicle without one, `year_taken` for a year with a budget
  */
@@ -946,7 +974,20 @@ export async function listDocuments(uuid) {
 }
 
 /**
+ * The uuid of each paper whose attach got no answer, by what it attached. Kept here, not in a
+ * sheet: three screens attach, and the inbox sends again from another than the one that lost the
+ * answer.
+ *
+ * @type {Map<string, string>}
+ */
+const unanswered = new Map()
+
+/**
  * Attach a file the person picked in Files. No token: nothing edits a document.
+ *
+ * Sent again after a lost answer, the same file, kind and entry on the same vehicle go under the
+ * same `client_uuid`, so a paper is attached once (docs/api.md#retried-creates). Nothing edits a
+ * document, so one that says another thing is a paper of its own; the list answered shows both.
  *
  * @param {string} uuid - the vehicle
  * @param {{file_id: number, kind: string, linked_type?: string, linked_uuid?: string}} fields - the
@@ -954,7 +995,23 @@ export async function listDocuments(uuid) {
  * @return {Promise<Document[]>} the list as it now stands
  */
 export async function attachDocument(uuid, fields) {
-	return request('POST', `/api/vehicles/${uuid}/documents`, fields)
+	const key = JSON.stringify([uuid, fields.file_id, fields.kind, fields.linked_type ?? null, fields.linked_uuid ?? null])
+	const clientUuid = unanswered.get(key) ?? newUuid()
+	try {
+		const answered = await request('POST', `/api/vehicles/${uuid}/documents`, { ...fields, client_uuid: clientUuid })
+		unanswered.delete(key)
+		return answered
+	} catch (error) {
+		// A refusal wrote nothing; only a lost answer may have. The rate limit took nothing, so an
+		// earlier lost try is still the one to answer.
+		const kind = failureKind(error)
+		if (kind === 'unsure') {
+			unanswered.set(key, clientUuid)
+		} else if (kind === 'refused') {
+			unanswered.delete(key)
+		}
+		throw error
+	}
 }
 
 /**
@@ -965,7 +1022,15 @@ export async function attachDocument(uuid, fields) {
  * @return {Promise<Document[]>} the list as it now stands
  */
 export async function detachDocument(uuid, document) {
-	return request('DELETE', `/api/vehicles/${uuid}/documents/${document}`)
+	const detached = await request('DELETE', `/api/vehicles/${uuid}/documents/${document}`)
+	// A lost attach that wrote this paper: sent again under its uuid, it would answer the list
+	// without the paper (docs/api.md#retried-creates).
+	for (const [key, clientUuid] of unanswered) {
+		if (clientUuid === document) {
+			unanswered.delete(key)
+		}
+	}
+	return detached
 }
 
 /**
@@ -982,8 +1047,7 @@ export async function restoreDocument(uuid, document) {
 
 /**
  * Where one paper is saved from; an address rather than a request: the browser saves it by
- * navigating to it. Served by us, so a
- * driver reaches the owner's file without a share.
+ * navigating to it. Served by us, so a driver reaches the owner's file without a share.
  *
  * @param {string} uuid - the vehicle
  * @param {string} document - the paper's uuid
@@ -1004,7 +1068,7 @@ export function documentUrl(uuid, document) {
  * @throws {LockedError} when somebody is writing the file
  */
 export async function fetchDocument(uuid, document) {
-	const response = await fetch(documentUrl(uuid, document))
+	const response = await reach(documentUrl(uuid, document))
 	if (!response.ok) {
 		throw refusal(response, await parse(response))
 	}
@@ -1021,6 +1085,7 @@ export async function fetchDocument(uuid, document) {
  * @return {Promise<ImportPreview>} the columns, the open questions, the counts and a sample
  * @throws {ImportRefusedError} when the file is not one an import reads
  * @throws {NotFoundError} when the file is not the person's own
+ * @throws {LockedError} when somebody is writing the file
  */
 export async function previewImport(uuid, asked) {
 	return request('POST', `/api/vehicles/${uuid}/import/preview`, asked)
@@ -1033,6 +1098,9 @@ export async function previewImport(uuid, asked) {
  * @param {ImportAsked & {etag: string}} asked - the preview's request and the etag it answered
  * @return {Promise<ImportResult>} the counts, and what was created
  * @throws {ChangedError} when the file changed since the preview
+ * @throws {UnitsChangedError} when the vehicle's units changed since the preview
+ * @throws {ConflictError} when another write to the vehicle raced it; nothing was written
+ * @throws {LockedError} when somebody is writing the file
  */
 export async function runImport(uuid, asked) {
 	return request('POST', `/api/vehicles/${uuid}/import`, asked)
@@ -1045,6 +1113,7 @@ export async function runImport(uuid, asked) {
  * @param {{type: string, uuid: string}[]} created - the import's answer's list, as it came
  * @return {Promise<{undone: number}>} how many went
  * @throws {ChangedError} when one of them is no longer as the import left it
+ * @throws {ConflictError} when another write to one of them raced it; nothing was deleted
  */
 export async function undoImport(uuid, created) {
 	return request('POST', `/api/vehicles/${uuid}/import/undo`, { created })
@@ -1076,7 +1145,7 @@ export async function previewUnits(uuid, asked) {
  *
  * @param {Vehicle} vehicle - the vehicle as read, carrying its token
  * @param {UnitsAsked} asked - the units and what converts
- * @return {Promise<Vehicle>} the vehicle in its new units
+ * @return {Promise<UnitChange>} the vehicle in its new units, and the change's id
  * @throws {ConflictError} when the vehicle or one of its rows moved on since it was read
  */
 export async function changeUnits(vehicle, asked) {
@@ -1084,14 +1153,17 @@ export async function changeUnits(vehicle, asked) {
 }
 
 /**
- * Take back the vehicle's newest unit change, until a value in one of its units changes.
+ * Take back a unit change, until a value in one of the vehicle's units changes.
  *
  * @param {Vehicle} vehicle - the vehicle as read, carrying its token
+ * @param {number} change - the change's id, as changeUnits() answered it
  * @return {Promise<Vehicle>} the vehicle in its former units
- * @throws {RefusedError} `not_undoable` once such a value changed, `ended` naming how
+ * @throws {RefusedError} `not_undoable` once such a value changed or another unit change came
+ *   after this one, `ended` naming how
+ * @throws {ConflictError} when the vehicle moved on since it was read
  */
-export async function undoUnits(vehicle) {
-	return request('POST', `/api/vehicles/${vehicle.uuid}/units/undo`, { updated_at: vehicle.updated_at })
+export async function undoUnits(vehicle, change) {
+	return request('POST', `/api/vehicles/${vehicle.uuid}/units/undo`, { updated_at: vehicle.updated_at, change })
 }
 
 /**
@@ -1171,30 +1243,33 @@ export async function answerBooking(uuid, booking, answer, comment) {
 }
 
 /**
- * Take the car under a booking. No token: a booking already out refuses a second check-out. The
- * server stamps the moment; the client says only its offset.
+ * Take the car under a booking, under the token it was read with, so the retry of a check-out
+ * whose answer was lost hears 412 (docs/api.md#writes-and-tokens). The server stamps the moment;
+ * the client says only its offset.
  *
  * @param {string} uuid - the vehicle
- * @param {{uuid: string}} booking - the booking it is taken under
+ * @param {{uuid: string, updated_at: number}} booking - the booking it is taken under, as it was read
  * @param {Handover} handover - what the driver read off the car
  * @return {Promise<Booking>} the booking, now `out`
+ * @throws {ConflictError} when it moved on since it was read
  * @throws {BookingConflictError} when the car is still out with someone, or booked until then
  */
 export async function checkOut(uuid, booking, handover) {
-	return request('POST', `/api/vehicles/${uuid}/bookings/${booking.uuid}/check-out`, handover)
+	return request('POST', `/api/vehicles/${uuid}/bookings/${booking.uuid}/check-out`, { ...handover, updated_at: booking.updated_at })
 }
 
 /**
- * Give the car back. Writes no Reading: the trip it answers a draft of is the evidence
- * (docs/architecture.md, "A booking is a plan").
+ * Give the car back, under the token as checkOut() is. Writes no Reading: the trip it answers a
+ * draft of is the evidence (docs/architecture.md, "A booking is a plan").
  *
  * @param {string} uuid - the vehicle
- * @param {{uuid: string}} booking - the booking it was taken under
+ * @param {{uuid: string, updated_at: number}} booking - the booking it was taken under, as it was read
  * @param {Handover} handover - what the driver read off the car
  * @return {Promise<Booking>} the booking, now `returned`, its trip as a draft
+ * @throws {ConflictError} when it moved on since it was read
  */
 export async function checkIn(uuid, booking, handover) {
-	return request('POST', `/api/vehicles/${uuid}/bookings/${booking.uuid}/check-in`, handover)
+	return request('POST', `/api/vehicles/${uuid}/bookings/${booking.uuid}/check-in`, { ...handover, updated_at: booking.updated_at })
 }
 
 /**
@@ -1282,24 +1357,15 @@ function queryOf(fields) {
  * @return {Promise<any>} the parsed answer
  */
 async function request(method, path, body) {
-	let response
-	try {
-		response = await fetch(generateUrl(`/apps/nextfleet${path}`), {
-			method,
-			headers: {
-				'Content-Type': 'application/json',
-				requesttoken: getRequestToken() ?? '',
-			},
-			// A read sends no body at all.
-			body: body === undefined ? undefined : JSON.stringify(body),
-		})
-	} catch (error) {
-		// fetch's one way of saying the network is gone, worded differently by every browser.
-		if (error instanceof TypeError) {
-			throw new OfflineError(t('nextfleet', 'No connection to the server. Everything you typed is still here — try again when you have signal.'))
-		}
-		throw error
-	}
+	const response = await reach(generateUrl(`/apps/nextfleet${path}`), {
+		method,
+		headers: {
+			'Content-Type': 'application/json',
+			requesttoken: getRequestToken() ?? '',
+		},
+		// A read sends no body at all.
+		body: body === undefined ? undefined : JSON.stringify(body),
+	})
 
 	const answer = await parse(response)
 	if (response.ok) {
@@ -1307,6 +1373,25 @@ async function request(method, path, body) {
 	}
 
 	throw refusal(response, answer)
+}
+
+/**
+ * fetch(), with a network that is gone thrown as an OfflineError.
+ *
+ * @param {string} url - where to
+ * @param {Parameters<typeof fetch>[1]} [init] - fetch's options
+ * @return {Promise<Response>} the answer, whatever its status
+ */
+async function reach(url, init) {
+	try {
+		return await fetch(url, init)
+	} catch (error) {
+		// fetch's one way of saying the network is gone, worded differently by every browser.
+		if (error instanceof TypeError) {
+			throw new OfflineError(t('nextfleet', 'No connection to the server. Everything you typed is still here — try again when you have signal.'))
+		}
+		throw error
+	}
 }
 
 /**
@@ -1321,6 +1406,12 @@ function refusal(response, answer) {
 	// the body claims, not the one the status suggests.
 	if (response.status === 412 && answer?.conflict === true) {
 		return answer.reason === 'units_changed' ? new UnitsChangedError(answer.message) : new ConflictError(answer.message)
+	}
+	if (response.status === 401 || response.status === 412) {
+		return new SessionError(answer?.message ?? `The server answered ${response.status}`)
+	}
+	if (response.status === 403) {
+		return new ForbiddenError(answer?.message ?? 'Forbidden')
 	}
 	if (response.status === 404) {
 		return new NotFoundError(answer?.message ?? 'Not found')
@@ -1337,14 +1428,14 @@ function refusal(response, answer) {
 	if (response.status === 423) {
 		return new LockedError(answer?.message ?? 'Locked')
 	}
-	if (response.status === 400 && typeof answer?.reason === 'string') {
-		return new RefusedError(answer.message, answer.reason, answer.ended ?? null)
+	if (response.status === 429) {
+		return new TooManyError(answer?.message ?? `The server answered ${response.status}`)
 	}
 	if (response.status >= 500 || answer === null) {
 		return new UnansweredError(answer?.message ?? `The server answered ${response.status}`)
 	}
 
-	return new Error(answer?.message ?? `The server answered ${response.status}`)
+	return new RefusedError(answer.message ?? `The server answered ${response.status}`, typeof answer.reason === 'string' ? answer.reason : '', answer.ended ?? null)
 }
 
 /**

@@ -9,7 +9,7 @@ import { listReminders, maintenancePrefill } from '../../services/api.js'
 import { t } from '../../utils/l10n.js'
 import { closedByDefault, openByUrgency, reminderTitle, workOf } from '../../utils/reminders.js'
 import { MAINTENANCE_TYPES, maintenanceWord } from '../../utils/words.js'
-import { decimalText, money, offset, omitted, requireMoment, seconds, text } from './fields.js'
+import { decimalText, money, omitted, text } from './fields.js'
 
 /**
  * A Maintenance Record. The title is the one field it requires
@@ -104,11 +104,12 @@ export function useMaintenanceFields({ props, kind, editing, costs }) {
 		if (title.value.trim() === '') {
 			throw new Error(complaint)
 		}
-		const moment = requireMoment(costs.costAt.value, t('nextfleet', 'A maintenance record needs a date.'))
+		const moment = costs.stated(t('nextfleet', 'A maintenance record needs a date.'))
 
 		return {
-			done_at: seconds(moment),
-			done_at_off: offset(moment),
+			done_at: moment.at,
+			done_at_off: moment.off,
+			done_at_tz: moment.tz,
 			title: title.value.trim(),
 			...omitted({
 				type: workType.value?.id ?? null,
@@ -121,12 +122,13 @@ export function useMaintenanceFields({ props, kind, editing, costs }) {
 				cost: money(props, cost, t('nextfleet', 'That is not a price.'), 'cost'),
 				...costs.sharedFields(),
 			}),
+			...costs.hours(),
 		}
 	}
 
 	/**
 	 * @param {any} row - the record the sheet was opened on
-	 * @param {Date} at - when the work was done
+	 * @param {{at: number, off: number, tz: string|null}} at - when the work was done, its offset and zone
 	 */
 	function seed(row, at) {
 		costs.seed(row, at)

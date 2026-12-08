@@ -33,6 +33,11 @@ class ClosedDueTest extends TestCase {
 				new ClosedDue('2028-02-10', 73500, '2031-05-01', 2, nextDay: '2029-02-01', nextOdo: 88000),
 				new ClosedDue('2027-03-01', 60000, '2031-05-01', 2, 1, '2029-02-01', 88000),
 			],
+			'of two snoozes until one day, the one from further west' => [
+				new ClosedDue('2027-03-01', 60000, '2032-06-01', 1, nextDay: '2028-02-10', nextOdo: 73500, snoozedOff: -300),
+				new ClosedDue('2028-02-10', 73500, '2032-06-01', 2, nextDay: '2029-02-01', nextOdo: 88000, snoozedOff: 60),
+				new ClosedDue('2027-03-01', 60000, '2032-06-01', 2, 1, '2029-02-01', 88000, -300),
+			],
 			'a due the lower record took over itself' => [
 				new ClosedDue('2027-03-01', 60000, null, 2, 1, '2029-02-01', 88000),
 				new ClosedDue('2029-02-01', 88000, null, 3, nextDay: '2030-01-15', nextOdo: 102000),

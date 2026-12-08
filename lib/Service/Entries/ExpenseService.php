@@ -151,10 +151,10 @@ class ExpenseService {
 
 		return $this->atomicRetry(function () use ($userId, $vehicle, $expenseUuid, $expectedUpdatedAt): array {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$expense = $this->costs->expense($userId, $vehicle, $this->expenses->findOnVehicle((int)$vehicle->getId(), $expenseUuid));
+			$expense = $this->costs->expense($userId, $vehicle, $this->expenses->findAnyOnVehicle((int)$vehicle->getId(), $expenseUuid));
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $expense->getCreatedBy());
 
-			return $this->remove($expense, $expectedUpdatedAt);
+			return $expense->getDeletedAt() !== null ? $expense->jsonSerialize() : $this->remove($expense, $expectedUpdatedAt);
 		}, $this->db);
 	}
 
@@ -201,6 +201,7 @@ class ExpenseService {
 			}
 			$expense->$setter($value);
 		}
+		$expense->setSpentAtTz(Field::momentZone('spent_at_tz', $fields, $expense->getSpentAtTz(), $expense->getSpentAt(), $expense->getSpentAtOff()));
 	}
 
 	/**

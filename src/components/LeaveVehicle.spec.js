@@ -9,7 +9,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NotFoundError, leaveVehicle, readHeld } from '../services/api.js'
+import { ForbiddenError, NotFoundError, leaveVehicle, readHeld } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import LeaveVehicle from './LeaveVehicle.vue'
 
@@ -163,8 +163,8 @@ describe('leaving a vehicle', () => {
 
 	/** Revoked meanwhile: 403 without another way in, 404 with a group or with the vehicle gone. */
 	it.each([
-		['Not yours', new Error('Not yours')],
-		['No such vehicle', new NotFoundError('No such vehicle')],
+		['Not yours', new ForbiddenError('Not yours')],
+		['No such vehicle or grant', new NotFoundError('No such vehicle or grant')],
 	])('says so when there is no grant left to give back (%s)', async (message, error) => {
 		vi.mocked(leaveVehicle).mockRejectedValue(error)
 		const wrapper = await section()

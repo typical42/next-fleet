@@ -12,13 +12,14 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, deletePartner, mergePartner, NotFoundError, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
+import { ConflictError, deletePartner, listPartners, mergePartner, NotFoundError, OfflineError, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
 import PartnerDetail from './PartnerDetail.vue'
 
 // The CSV's address stays real: which file the button saves is the point.
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	deletePartner: vi.fn(),
+	listPartners: vi.fn(),
 	mergePartner: vi.fn(),
 	readPartnerTrips: vi.fn(),
 	updatePartner: vi.fn(),
@@ -186,6 +187,28 @@ describe('a partner, opened', () => {
 
 		expect(field(wrapper, 'Name').props('modelValue')).toBe('Mueller GmbH')
 		expect(field(wrapper, 'Address').props('modelValue')).toBe('')
+	})
+
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes a save whose answer was lost as made when the list read back holds it', 'Gate 3', 1],
+		['still says it changed when the list read back holds somebody else\'s', 'Gate 4', 0],
+	])('%s', async (title, stored, saved) => {
+		vi.mocked(updatePartner)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(listPartners).mockResolvedValue([{ ...MUELLER, note: stored, updated_at: 12 }, WEBER])
+		const wrapper = await opened()
+		await field(wrapper, 'Note').vm.$emit('update:modelValue', 'Gate 3')
+
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+
+		expect(updatePartner).toHaveBeenCalledTimes(2)
+		expect(wrapper.emitted('saved') ?? []).toHaveLength(saved)
+		expect(wrapper.findComponent(NcNoteCard).exists()).toBe(saved === 0)
 	})
 
 	/** The same token would be refused again; a new read brings the next one. */

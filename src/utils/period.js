@@ -38,11 +38,14 @@ export function periodWord(period) {
  */
 export function periodOf(period, now, month = null) {
 	const year = now.getFullYear()
+	// Counted as a date, not as day 30 of February, which a step back would carry into March.
+	const next = new Date(year, now.getMonth(), now.getDate() + 1)
 	/** @type {Day} */
-	const tomorrow = [year, now.getMonth(), now.getDate() + 1]
+	const tomorrow = [next.getFullYear(), next.getMonth(), next.getDate()]
 	/** @type {Record<string, [Day, Day, number]>} start, end and step in months */
 	const yearly = {
-		'last-12': [[year - 1, now.getMonth(), now.getDate() + 1], tomorrow, 12],
+		// Twelve months back from tomorrow, by the same step `before` takes, so the two meet.
+		'last-12': [[tomorrow[0] - 1, tomorrow[1], tomorrow[2]], tomorrow, 12],
 		'this-year': [[year, 0, 1], tomorrow, 12],
 		'last-year': [[year - 1, 0, 1], [year, 0, 1], 12],
 	}

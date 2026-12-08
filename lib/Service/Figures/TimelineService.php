@@ -94,7 +94,7 @@ class TimelineService {
 	 * next page, null when there is none.
 	 *
 	 * A row names its kind and the moment it happened, and carries the Entry under that kind's
-	 * key, dressed().
+	 * key, with what its kind carries beside it (dressed()).
 	 *
 	 * @param ?string $type one of TYPES, or null for all of them
 	 * @param ?string $cursor what a previous page answered with, or null for the newest rows
@@ -194,12 +194,13 @@ class TimelineService {
 	 * @return array{key: array{int, int, int}, row: array<string, mixed>}
 	 */
 	private function row(string $type, Trip|OdoReading|Energy|Maintenance|Expense $entry): array {
-		[$occurredAt, $offset] = match (true) {
-			$entry instanceof Trip => [$entry->getStartedAt(), $entry->getStartedAtOff()],
-			$entry instanceof OdoReading => [$entry->getReadAt(), $entry->getReadAtOff()],
-			$entry instanceof Energy => [$entry->getFilledAt(), $entry->getFilledAtOff()],
-			$entry instanceof Maintenance => [$entry->getDoneAt(), $entry->getDoneAtOff()],
-			$entry instanceof Expense => [$entry->getSpentAt(), $entry->getSpentAtOff()],
+		// A Reading is never moved by a sheet, so it names no zone (docs/architecture.md#time).
+		[$occurredAt, $offset, $zone] = match (true) {
+			$entry instanceof Trip => [$entry->getStartedAt(), $entry->getStartedAtOff(), $entry->getStartedAtTz()],
+			$entry instanceof OdoReading => [$entry->getReadAt(), $entry->getReadAtOff(), null],
+			$entry instanceof Energy => [$entry->getFilledAt(), $entry->getFilledAtOff(), $entry->getFilledAtTz()],
+			$entry instanceof Maintenance => [$entry->getDoneAt(), $entry->getDoneAtOff(), $entry->getDoneAtTz()],
+			$entry instanceof Expense => [$entry->getSpentAt(), $entry->getSpentAtOff(), $entry->getSpentAtTz()],
 		};
 
 		return [
@@ -208,6 +209,7 @@ class TimelineService {
 				'type' => $type,
 				'occurred_at' => $occurredAt,
 				'occurred_at_off' => $offset,
+				'occurred_at_tz' => $zone,
 				$type => $entry,
 			],
 		];
@@ -452,9 +454,10 @@ class TimelineService {
 	 * @return list<array<string, mixed>>
 	 */
 	private function withMissing(Vehicle $vehicle, array $rows): array {
+		$missing = $this->completeness->missing($vehicle);
 		foreach ($rows as $index => $row) {
 			if ($row['type'] === self::TRIP) {
-				$rows[$index]['missing'] = $this->completeness->missing($vehicle, $row[self::TRIP]);
+				$rows[$index]['missing'] = $missing($row[self::TRIP]);
 			}
 		}
 

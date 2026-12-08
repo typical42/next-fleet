@@ -81,7 +81,7 @@ class FigureUnitsTest extends TestCase {
 		$this->assertEqualsWithDelta(30 / 1.609344, $shown['value'], 1e-9);
 	}
 
-	/** 10 GGE are 25.67 kg; over 200 mi (321.8688 km) that is 7.975 kg per 100 km. */
+	/** 10 GGE are 25.673328 kg; over 200 mi (321.8688 km) that is 7.976 kg per 100 km. */
 	public function testCngIsShownInTheReadersGasUnit(): void {
 		$units = FigureUnits::of(self::METRIC);
 		$vehicle = self::vehicle('mi', 'l', 'gge', 'l_100km');
@@ -89,8 +89,8 @@ class FigureUnitsTest extends TestCase {
 		$shown = $units->consumption(['energy' => 'cng', 'amount' => 10000, 'distance' => 200, 'per' => 'mi', 'value' => 5.0, 'unit' => null], $vehicle);
 
 		$this->assertNotNull($shown);
-		$this->assertSame([25670, 322, 'km', null], [$shown['amount'], $shown['distance'], $shown['per'], $shown['unit']]);
-		$this->assertEqualsWithDelta(25.67 / 321.8688 * 100, $shown['value'], 1e-9);
+		$this->assertSame([25673, 322, 'km', null], [$shown['amount'], $shown['distance'], $shown['per'], $shown['unit']]);
+		$this->assertEqualsWithDelta(25.673328142 / 321.8688 * 100, $shown['value'], 1e-9);
 		$this->assertSame('kg', $units->amountUnit('cng', $vehicle));
 	}
 

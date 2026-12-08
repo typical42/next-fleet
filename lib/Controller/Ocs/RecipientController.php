@@ -22,9 +22,9 @@ use OCP\IUserSession;
 
 /**
  * Who one vehicle's reminders go to, through the OCS door: the twin of the internal
- * RecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries
- * a token, for the reason the twin gives. A write still maps every refusal the twin maps, a 412
- * included, so the two doors cannot answer one failure differently.
+ * RecipientController (docs/api.md). Each answer is the list as it now stands, and no write
+ * carries a token: adding and removing one person commute. A write still maps every refusal the
+ * twin maps, a 412 included, so the two doors cannot answer one failure differently.
  *
  * @psalm-import-type NextFleetRecipient from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions

@@ -55,6 +55,13 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		'distance' => 'Meilen',
 	];
 
+	/** WORDS for a counter of engine hours, as a tractor or a boat counts: none of it is kilometres. */
+	private const HOURS = [
+		'start_odo' => 'Betriebsstundenstand Beginn',
+		'end_odo' => 'Betriebsstundenstand Ende',
+		'distance' => 'Betriebsstunden',
+	];
+
 	/** The header's terms for the vehicle (`PrintedPage::vehicle()`), here and on the mileage claim. */
 	public const VEHICLE = ['plate' => self::WORDS['plate'], 'display' => 'Anzeigename', 'vehicle' => 'Fahrzeug'];
 
@@ -74,7 +81,11 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	 * @return array<string, string>
 	 */
 	public static function words(string $unit): array {
-		return $unit === 'mi' ? self::MILES + self::WORDS : self::WORDS;
+		return match ($unit) {
+			'mi' => self::MILES + self::WORDS,
+			'h' => self::HOURS + self::WORDS,
+			default => self::WORDS,
+		};
 	}
 
 	/** A counter unit after "von", and after "in", in "von Kilometern in Meilen umgerechnet". */
@@ -85,8 +96,9 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	 * What both papers say about the counter below the table, or null where there is nothing to say.
 	 * The tax office reads kilometres, and a counter in miles cannot be read in them, so the page
 	 * keeps what was read and names the factor each trip's kilometres come from: an officer can
-	 * check any line by hand. A conversion that stands made numbers nobody read, so they are not
-	 * called read, and the day it made them is named.
+	 * check any line by hand. A counter of hours has no kilometres at all, and the page says so
+	 * rather than leave its numbers to be read as distance. A conversion that stands made numbers
+	 * nobody read, so they are not called read, and the day it made them is named.
 	 *
 	 * @param list<CounterUnitChange> $changes the page's (LogbookReport)
 	 */
@@ -95,6 +107,10 @@ class FahrtenbuchRenderer implements IReportRenderer {
 		$notes = [];
 		if ($unit === 'mi') {
 			$notes[] = 'Der Zähler dieses Fahrzeugs zählt Meilen. Zählerstände und Strecken stehen in Meilen'
+				. ($conversions === [] ? ', wie abgelesen.' : '.');
+		}
+		if ($unit === 'h') {
+			$notes[] = 'Der Zähler dieses Fahrzeugs zählt Betriebsstunden, keine Kilometer. Zählerstände und Betriebsstunden je Fahrt stehen in Stunden'
 				. ($conversions === [] ? ', wie abgelesen.' : '.');
 		}
 		// By when a trip was entered, not when it set off: that is what a conversion reached
@@ -190,7 +206,8 @@ class FahrtenbuchRenderer implements IReportRenderer {
 	}
 
 	/**
-	 * The plates a period was kept under; the header's is today's, and the receipts carry the old one.
+	 * The plates a period was kept under, each from when it took over: the header names the year's
+	 * plates, and only a period says which trips ran under which.
 	 *
 	 * @param list<array{plate: ?string, from: int}> $plates
 	 */

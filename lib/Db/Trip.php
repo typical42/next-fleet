@@ -29,6 +29,10 @@ use OCP\DB\Types;
  * @method void setEndedAt(int $endedAt)
  * @method int getEndedAtOff()
  * @method void setEndedAtOff(int $endedAtOff)
+ * @method string|null getStartedAtTz()
+ * @method void setStartedAtTz(?string $startedAtTz)
+ * @method string|null getEndedAtTz()
+ * @method void setEndedAtTz(?string $endedAtTz)
  * @method int|null getStartOdo()
  * @method void setStartOdo(?int $startOdo)
  * @method int|null getEndOdo()
@@ -63,11 +67,20 @@ class Trip extends BaseEntity implements \JsonSerializable, CostCentred {
 	 */
 	public const LINKS = ['partner_uuid', 'cost_centre_uuid'];
 
+	/**
+	 * The answer's fields no logbook prints: the links, and the zone each moment names, which only
+	 * says how a later move reads its offset. The line prints the offset itself.
+	 */
+	public const UNPRINTED = [...self::LINKS, 'started_at_tz', 'ended_at_tz'];
+
 	protected int $vehicleId = 0;
 	protected int $startedAt = 0;
 	protected int $startedAtOff = 0;
 	protected int $endedAt = 0;
 	protected int $endedAtOff = 0;
+	/** The zone each end was stated in, where the client named one (Field::momentZone()). */
+	protected ?string $startedAtTz = null;
+	protected ?string $endedAtTz = null;
 	protected ?int $startOdo = null;
 	protected ?int $endOdo = null;
 	protected ?int $distance = null;
@@ -92,6 +105,8 @@ class Trip extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('startedAtOff', Types::INTEGER);
 		$this->addType('endedAt', Types::BIGINT);
 		$this->addType('endedAtOff', Types::INTEGER);
+		$this->addType('startedAtTz', Types::STRING);
+		$this->addType('endedAtTz', Types::STRING);
 		$this->addType('startOdo', Types::BIGINT);
 		$this->addType('endOdo', Types::BIGINT);
 		$this->addType('distance', Types::BIGINT);
@@ -164,6 +179,8 @@ class Trip extends BaseEntity implements \JsonSerializable, CostCentred {
 			'started_at_off' => $this->startedAtOff,
 			'ended_at' => $this->endedAt,
 			'ended_at_off' => $this->endedAtOff,
+			'started_at_tz' => $this->startedAtTz,
+			'ended_at_tz' => $this->endedAtTz,
 			'start_odo' => $this->startOdo,
 			'end_odo' => $this->endOdo,
 			'distance' => $this->distance,

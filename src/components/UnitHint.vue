@@ -12,6 +12,7 @@ import { may } from '../utils/access.js'
 import { unitInSentence } from '../utils/unitWords.js'
 import { t } from '../utils/l10n.js'
 import { unitsInQuestion } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -52,7 +53,7 @@ async function keep() {
 		await preferences.dismissUnits(props.vehicle.uuid)
 	} catch (error) {
 		// The hint stays: a dismissal the server never took would be back on the next load.
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 }
 </script>

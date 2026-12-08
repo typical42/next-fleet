@@ -160,13 +160,15 @@ class DocumentService {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::LOG, $vehicleUuid);
 		$this->atomicRetry(function () use ($userId, $vehicle, $documentUuid): void {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$document = $this->documents->findOnVehicle((int)$vehicle->getId(), $documentUuid);
+			$document = $this->documents->findAnyOnVehicle((int)$vehicle->getId(), $documentUuid);
 			$owner = $this->owners($vehicle, [$document])[(int)$document->getId()];
 			$this->found($userId, $vehicle, $document, $owner);
 			$this->permit($userId, $vehicle, $owner);
 			// Nothing edits a document, so the row's own token is the one read: the hold orders
-			// two detaches, and the second finds nothing.
-			$this->documents->softDelete($document, $document->getUpdatedAt());
+			// two detaches, and the second finds it detached.
+			if ($document->getDeletedAt() === null) {
+				$this->documents->softDelete($document, $document->getUpdatedAt());
+			}
 		}, $this->db);
 
 		return $this->of($userId, $vehicle);

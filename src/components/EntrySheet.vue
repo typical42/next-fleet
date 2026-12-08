@@ -23,13 +23,14 @@ import { useExpenseFields } from './entry/useExpenseFields.js'
 import { useMaintenanceFields } from './entry/useMaintenanceFields.js'
 import { useOdometerFields } from './entry/useOdometerFields.js'
 import { useTripFields } from './entry/useTripFields.js'
-import { BookingConflictError, ConflictError, RefusedError, UnitsChangedError, listBookings, listCostCentres, readEntry } from '../services/api.js'
+import { BookingConflictError, ConflictError, NotFoundError, RefusedError, UnitsChangedError, listBookings, listCostCentres, readEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
 import { centreOptions } from '../utils/costCentres.js'
+import { failureWords } from '../utils/failures.js'
 import { t } from '../utils/l10n.js'
-import { newUuid } from '../utils/uuid.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { retriedCreate, retriedEdit } from '../utils/retried.js'
 import { shownUnits } from '../utils/units.js'
 
 const props = defineProps({
@@ -82,8 +83,9 @@ const editing = props.entry !== null
 const refused = ref(/** @type {'save'|'delete'|null} */ (null))
 
 /**
- * The vehicle as the sheet opened on it, whose units go with the write: the store may swap the
- * prop meanwhile. Replaced only by the read after the server said the units changed.
+ * The vehicle as the sheet opened on it, whose units go with the write and name the fields: the
+ * store may swap the prop meanwhile. Replaced only by the read after the server said the units
+ * changed.
  */
 const shown = shallowRef(props.vehicle)
 /** The server refused the numbers because the vehicle's units changed since they were shown. */
@@ -91,20 +93,29 @@ const unitsMoved = ref(false)
 
 /**
  * What each kind's fields that count in a unit held as the sheet filled them in, by name; taken
- * when the sheet has opened (see the start-up below), and kept by refill().
+ * when the sheet has opened (see the start-up below), and kept by refill(). The kinds write it
+ * too, where the sheet fills a field in later: useTripFields' startWhereLastEnded() and
+ * useOdometerFields' readOther().
  *
  * @type {import('./entry/fields.js').Filled}
  */
 const filled = {}
+
+// Named before it is sent, so a retry after a lost answer is that Entry again, not a second one
+// (docs/api.md#retried-creates). Each kind is its own table: after a lost answer the kind stays,
+// or a retry would write a second Entry beside the one the lost try may have written.
+const creation = retriedCreate()
+// And an edit retried after a lost answer is refused by the token its own lost try moved.
+const edition = retriedEdit()
 
 // Each kind keeps its own fields. The costs share theirs, so a switch between two costs keeps
 // what they have in common. Every kind is built at once: what was typed survives a switch of kind.
 const twoCounters = computed(() => Boolean(props.vehicle.second_unit))
 const costs = useCostFields({ props, editing, twoCounters })
 const maintenance = useMaintenanceFields({ props, kind, editing, costs })
-const trip = useTripFields({ props, kind, editing, filled })
-const odometer = useOdometerFields({ props, editing, held, filled, twoCounters })
-const energy = useEnergyFields({ props, editing, costs })
+const trip = useTripFields({ props, shown, kind, editing, filled })
+const odometer = useOdometerFields({ props, editing, held, filled, twoCounters, unsure: creation.unsure })
+const energy = useEnergyFields({ props, shown, editing, held, costs })
 const expense = useExpenseFields({ props, costs })
 const KINDS = { trip, odometer, energy, maintenance, expense }
 const COSTS = { energy, maintenance, expense }
@@ -174,7 +185,7 @@ const action = computed(() => {
 
 // The server's words are English and name a column; this says what the click about to be
 // repeated now does, which is not the same sentence for a save as for a delete.
-const note = computed(() => {
+const refusal = computed(() => {
 	if (failure.value) {
 		return { type: 'error', text: failure.value }
 	}
@@ -191,31 +202,69 @@ const note = computed(() => {
 	return null
 })
 
+// A refusal of the edit that carries a correction leaves the row the retry answered standing:
+// closing the sheet now leaves that Entry, not nothing.
+const note = computed(() => {
+	const said = refusal.value
+	if (said === null || editing || !creation.behind.value) {
+		return said
+	}
+
+	return { ...said, text: `${said.text} ${t('nextfleet', 'This entry is saved already, without your last changes.')}` }
+})
+
 /** What each kind's create is in the store; an edit is one write for every kind. */
 const CREATES = { trip: store.createTrip, energy: store.createEnergy, maintenance: store.createMaintenance, odometer: store.createReading, expense: store.createExpense }
 
-// Named before it is sent, so a retry after a lost answer is that Entry again, not a second one
-// (docs/api.md#retried-creates). Each kind is its own table, so a switch of kind keeps it.
-const clientUuid = newUuid()
+/**
+ * The kind, as the chooser sets it. Refused while the lost try's kind is the one its row has.
+ *
+ * @param {string} chosen - the kind picked
+ */
+function choose(chosen) {
+	if (!creation.unsure.value) {
+		kind.value = chosen
+	}
+}
+
+const kindHeld = computed(() => saving.value || creation.unsure.value)
+const kindNote = computed(() => {
+	if (creation.unsure.value) {
+		return t('nextfleet', 'The last save may have gone through, so the entry type stays until a save succeeds.')
+	}
+
+	return energy.energies.value.length > 0 ? undefined : t('nextfleet', 'Choose the energy this vehicle takes under Edit vehicle first.')
+})
 
 /**
  * Records what the sheet is on, or rewrites the Entry it was opened on.
  */
 function save() {
 	return attempt(async () => {
+		// First, as a trip's hidden start and a fill-up's price are weighed against the row it is
+		// written over.
+		const against = await current()
 		const typed = fieldsOfKind()
 		const measured = measuredIn(typed)
 		const fields = { ...typed, ...shownUnits(shown.value, measured) }
-		if (editing) {
-			const written = await store.revise(props.vehicle.uuid, kind.value, await current(), fields)
+		// Closing a reminder moves its due, though no counter was typed. An edit that drops a value in
+		// a unit, a fill-up turned electric, changes it as much as one that types it. So may a try
+		// whose answer was lost, which may have written one; the cost is one undo.
+		const inUnits = measured.length > 0 || typed.closes !== undefined || creation.unsure.value
+			|| (editing && measuredIn(stated(held.value)).length > 0)
+		if (against !== null) {
+			const written = await store.revise(props.vehicle.uuid, kind.value, against, fields, edition)
 			// The way back counts in the units it was read in, so a unit change since refuses it.
-			store.wrote(props.vehicle.uuid, kind.value, written, before && { ...before, ...shownUnits(shown.value, measuredIn(before)) })
+			store.wrote(props.vehicle.uuid, kind.value, written, before && { ...before, ...shownUnits(shown.value, measuredIn(before)) }, inUnits)
 			return undefined
 		}
 
-		const created = await CREATES[kind.value](props.vehicle.uuid, { ...fields, client_uuid: clientUuid })
-		// Closing a reminder moves its due, though no counter was typed.
-		store.wrote(props.vehicle.uuid, kind.value, created, null, measured.length > 0 || typed.closes !== undefined)
+		const created = await creation.send(
+			fields,
+			(sent) => CREATES[kind.value](props.vehicle.uuid, sent),
+			(row, corrected) => store.revise(props.vehicle.uuid, kind.value, row, corrected),
+		)
+		store.wrote(props.vehicle.uuid, kind.value, created, null, inUnits)
 		return created
 	}, 'save')
 }
@@ -224,11 +273,13 @@ function save() {
  * What the sheet holds, as the write of its kind takes it. An Odometer Entry counts to no cost
  * centre.
  *
+ * @param {boolean} whole - also what an edit leaves to the server where nobody changed it: the
+ *   way back names it (useEnergyFields())
  * @return {Record<string, unknown>} the fields
  * @throws {Error} when a field cannot be read
  */
-function fieldsOfKind() {
-	const typed = KINDS[kind.value].fields()
+function fieldsOfKind(whole = false) {
+	const typed = KINDS[kind.value].fields(whole)
 
 	return kind.value === 'odometer' ? typed : { ...typed, ...centred() }
 }
@@ -251,6 +302,17 @@ function measuredIn(fields) {
 	}
 
 	return columns
+}
+
+/**
+ * A stored row as measuredIn() reads a write: a column it holds nothing in is left out, as a
+ * write leaves out a field nobody filled.
+ *
+ * @param {Record<string, unknown>} row - the Entry as read
+ * @return {Record<string, unknown>} its columns that hold a value
+ */
+function stated(row) {
+	return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
 }
 
 /**
@@ -291,13 +353,18 @@ async function attempt(work, which) {
 		} else if (error instanceof UnitsChangedError) {
 			unitsMoved.value = true
 			await reread()
-		} else if (error instanceof BookingConflictError && error.booking.state === 'returned') {
-			// The row offered the trip, so it was logged meanwhile, in another tab or by a manager.
-			failure.value = t('nextfleet', 'This booking was logged as a trip already.')
+		} else if (error instanceof BookingConflictError) {
+			// The row offered the trip, so the booking moved on meanwhile, in another tab or by a manager.
+			failure.value = error.booking.state === 'returned'
+				? t('nextfleet', 'This booking was logged as a trip already.')
+				: t('nextfleet', 'The car is not back under this booking, so its trip cannot be logged yet.')
 		} else if (error instanceof RefusedError && REFUSALS[error.reason]) {
 			failure.value = REFUSALS[error.reason]
+		} else if (error instanceof NotFoundError && editing) {
+			// Or its vehicle, which the route names too: rarer, and the timeline shows it on its next read.
+			failure.value = t('nextfleet', 'This entry was deleted somewhere else.')
 		} else {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	} finally {
 		saving.value = false
@@ -309,25 +376,36 @@ async function attempt(work, which) {
  * stay for the driver to check; a number the sheet filled in and nobody changed is taken from the
  * server again (refill()). The labels follow the vehicle read. A conversion moved the Entry's
  * token too. What the edit opened on is in the old units, so it is no way back any more.
- * A read that fails leaves the old copy, and the next save is refused for it again.
+ * A read that fails leaves the old units with the old numbers, so the next save is refused for
+ * them again.
  */
 async function reread() {
 	before = null
-	await store.refresh(props.vehicle.uuid)
-	shown.value = store.byUuid.get(props.vehicle.uuid) ?? shown.value
-	await prefill()
+	const vehicle = await store.refresh(props.vehicle.uuid)
+	if (vehicle === null) {
+		return
+	}
 	try {
 		if (editing) {
 			held.value = (await readEntry(props.vehicle.uuid, kind.value, held.value.uuid))[kind.value]
 			refill(KINDS[kind.value].measuresOf(held.value))
 		} else if (draft) {
-			const booking = (await listBookings(props.vehicle.uuid, { from: draft.started_at }))
-				.find((one) => one.uuid === props.booking.uuid)
-			refill({ startOdo: text(booking?.trip_draft?.start_odo), endOdo: text(booking?.trip_draft?.end_odo) })
+			const again = (await listBookings(props.vehicle.uuid, { from: draft.started_at }))
+				.find((one) => one.uuid === props.booking.uuid)?.trip_draft
+			if (!again) {
+				// A returned booking loses its draft only to the trip that logs it.
+				failure.value = t('nextfleet', 'This booking was logged as a trip already.')
+				return
+			}
+			refill({ startOdo: text(again.start_odo), endOdo: text(again.end_odo) })
 		} else {
-			refill(odometer.measuresOn(shown.value))
-			refill(await trip.lastAgain())
+			const last = await trip.lastAgain()
+			refill(odometer.measuresOn(vehicle))
+			refill(last)
 		}
+		shown.value = vehicle
+		// It answers in the units read again, and refuses nothing.
+		await prefill()
 	} catch {
 		// See above.
 	}
@@ -337,13 +415,20 @@ async function reread() {
  * The Entry the next write is checked against. After a refused one it is read back first, so what
  * is on screen goes out under the current token (docs/ui.md#the-entry-sheet-in-detail).
  *
- * @return {Promise<{uuid: string, updated_at: number}>} the Entry as the server now holds it
+ * A new Entry has nothing to read back (docs/ui.md#the-entry-sheet-in-detail).
+ *
+ * @return {Promise<{uuid: string, updated_at: number}|null>} the Entry as the server now holds it, or null for a new one
  */
 async function current() {
-	if (refused.value !== null) {
+	if (refused.value !== null && held.value !== null) {
 		held.value = (await readEntry(props.vehicle.uuid, kind.value, held.value.uuid))[kind.value]
-		refused.value = null
+		// What is on screen goes out as shown; a number the sheet hides is nobody's choice here, so
+		// it goes out as read back unless typed before it was hidden. Only a trip hides one it sends.
+		if (kind.value === 'trip') {
+			refill(trip.hiddenOf(held.value))
+		}
 	}
+	refused.value = null
 
 	return held.value
 }
@@ -353,8 +438,8 @@ function prefill() {
 	return costs.prefill(COSTS[kind.value]?.prefill)
 }
 
-// An expense's category is asked about too: some carry no VAT. At once as well, for a sheet that
-// opens on a cost: from a receipt, or closing a reminder.
+// The expense's category too, which its prefill asks about (useExpenseFields()). At once as
+// well, for a sheet that opens on a cost: from a receipt, or closing a reminder.
 watch([kind, costs.costAt, expense.spentOn], prefill, { immediate: true })
 
 /**
@@ -365,7 +450,7 @@ watch([kind, costs.costAt, expense.spentOn], prefill, { immediate: true })
  */
 function seed(entry) {
 	const row = /** @type {any} */ (entry)[entry.type]
-	KINDS[entry.type].seed(row, new Date(entry.occurred_at * 1000))
+	KINDS[entry.type].seed(row, { at: entry.occurred_at, off: entry.occurred_at_off, tz: entry.occurred_at_tz ?? null })
 	if (entry.type !== 'odometer') {
 		costCentre.value = row.cost_centre_uuid ?? null
 	}
@@ -373,16 +458,14 @@ function seed(entry) {
 
 /**
  * The Entry as the sheet opened on it, as its update takes it: what the toast's undo writes back
- * (store.wrote()). A fill-up's price goes too, which an edit leaves the server to derive. None for
- * an Entry stored in a shape the sheet would refuse to send - a trip with neither counter nor
- * distance - so its save offers no way back rather than one that fails.
+ * (store.wrote()). None for an Entry stored in a shape the sheet would refuse to send - a trip
+ * with neither counter nor distance - so its save offers no way back rather than one that fails.
  *
  * @return {Record<string, unknown>|null} the fields, or none
  */
 function asOpened() {
 	try {
-		const fields = fieldsOfKind()
-		return kind.value === 'energy' && held.value.unit_price !== null ? { ...fields, unit_price: held.value.unit_price } : fields
+		return fieldsOfKind(true)
 	} catch {
 		return null
 	}
@@ -454,26 +537,27 @@ function requestClose() {
 			<!-- A fill-up does not become an expense. A booking's is a trip, a receipt's the
 			     cost it was logged as. -->
 			<NcRadioGroup v-if="entry === null && booking === null && receipt === null"
-				v-model="kind"
+				:model-value="kind"
 				class="sheet__wide"
 				:label="t('nextfleet', 'Entry type')"
-				:description="energy.energies.value.length > 0 ? undefined : t('nextfleet', 'Choose the energy this vehicle takes under Edit vehicle first.')">
+				:description="kindNote"
+				@update:model-value="choose">
 				<NcRadioGroupButton value="trip"
 					:label="t('nextfleet', 'Trip')"
-					:disabled="saving" />
+					:disabled="kindHeld" />
 				<!-- Shown though it cannot be taken, so the way to a first fill-up is on screen. -->
 				<NcRadioGroupButton value="energy"
 					:label="t('nextfleet', 'Energy')"
-					:disabled="saving || energy.energies.value.length === 0" />
+					:disabled="kindHeld || energy.energies.value.length === 0" />
 				<NcRadioGroupButton value="maintenance"
 					:label="t('nextfleet', 'Maintenance')"
-					:disabled="saving" />
+					:disabled="kindHeld" />
 				<NcRadioGroupButton value="odometer"
 					:label="t('nextfleet', 'Odometer')"
-					:disabled="saving" />
+					:disabled="kindHeld" />
 				<NcRadioGroupButton value="expense"
 					:label="t('nextfleet', 'Expense')"
-					:disabled="saving" />
+					:disabled="kindHeld" />
 			</NcRadioGroup>
 
 			<TripFields v-if="kind === 'trip'"
@@ -496,7 +580,7 @@ function requestClose() {
 				:saving="saving" />
 			<OdometerFields v-else
 				:fields="odometer"
-				:vehicle="vehicle"
+				:vehicle="shown"
 				:saving="saving" />
 
 			<!-- Last of a trip's or a cost's fields: most entries keep the vehicle's default. -->

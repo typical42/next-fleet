@@ -22,7 +22,7 @@ use OCP\IUserSession;
 
 /**
  * The caller's own settings through the OCS door: the twin of the internal PreferencesController
- * (docs/api.md). No token, for the reason the twin gives.
+ * (docs/api.md). No token: a user's own setting has no second writer to lose a race against.
  *
  * @psalm-import-type NextFleetPreferences from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions
@@ -64,9 +64,9 @@ class PreferencesController extends OCSController {
 	 * @param string|null $volume_unit the volume unit new vehicles take: l, us_gal or uk_gal
 	 * @param string|null $gas_unit the gas unit new vehicles take: kg, m3 or gge
 	 * @param string|null $consumption_unit the consumption unit new vehicles take: l_100km, km_l, mpg_us or mpg_uk
-	 * @param list<string>|null $dismissed_hints the vehicles whose completeness hint is dismissed, by uuid
-	 * @param list<string>|null $dismissed_logbook_hints the vehicles whose Logbook Mode question is answered, by uuid
-	 * @param list<string>|null $dismissed_unit_hints the vehicles whose question about their units is answered, by uuid
+	 * @param list<string>|null $dismissed_hints vehicles whose completeness hint is dismissed, by uuid, added to those stored
+	 * @param list<string>|null $dismissed_logbook_hints vehicles whose Logbook Mode question is answered, by uuid, added to those stored
+	 * @param list<string>|null $dismissed_unit_hints vehicles whose question about their units is answered, by uuid, added to those stored
 	 * @param bool|null $reclaim_vat the caller reclaims VAT, so figures are net
 	 * @param string|null $kpi_period last-12, this-year, last-year or month
 	 * @param string|null $figure_units what Statistics and Partners show figures in: mine or vehicle

@@ -141,6 +141,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => self::noon('2026-03-14'),
 			'filled_at_off' => -300,
+			'filled_at_tz' => 'America/Chicago',
 			'energy' => 'petrol',
 			'odo' => 83686,
 			'amount' => 39747,
@@ -162,6 +163,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => (new \DateTimeImmutable('2026-03-14T12:00:00+01:00'))->getTimestamp(),
 			'filled_at_off' => 60,
+			'filled_at_tz' => 'Europe/Berlin',
 			'energy' => 'diesel',
 			'odo' => 52000,
 			'amount' => 40500,
@@ -267,7 +269,7 @@ class LubeLoggerImporterTest extends TestCase {
 			'tz' => 'UTC',
 		])->all[0];
 
-		// 12.34 kg ÷ 2.567 kg = 4.807168 GGE.
+		// 12.34 kg ÷ 2.5673328142 kg = 4.806545 GGE.
 		$this->assertSame(4807, $proposal->fields['amount']);
 	}
 
@@ -287,7 +289,8 @@ class LubeLoggerImporterTest extends TestCase {
 
 		$this->assertSame(12340, $amount($cng('gge')));
 		$this->assertSame(12340, $amount($cng('m3')));
-		$this->assertSame(31677, $amount(['units' => ['distance' => 'km', 'gas' => 'gge'], 'vehicle_units' => ['gas' => 'kg']] + $cng('kg')));
+		// 12.34 GGE × 2.5673328142 kg = 31.680887 kg.
+		$this->assertSame(31681, $amount(['units' => ['distance' => 'km', 'gas' => 'gge'], 'vehicle_units' => ['gas' => 'kg']] + $cng('kg')));
 	}
 
 	public function testAGasUnitOfAnotherKindIsRefused(): void {
@@ -348,6 +351,7 @@ class LubeLoggerImporterTest extends TestCase {
 			$this->assertSame([
 				'done_at' => self::noon('2026-03-14'),
 				'done_at_off' => -300,
+				'done_at_tz' => 'America/Chicago',
 				'type' => $type,
 				'title' => 'Oil change',
 				'odo' => 83686,
@@ -378,6 +382,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'done_at' => (new \DateTimeImmutable('2026-03-14T12:00:00+01:00'))->getTimestamp(),
 			'done_at_off' => 60,
+			'done_at_tz' => 'Europe/Berlin',
 			'type' => 'service',
 			'title' => 'Ölwechsel',
 			'odo' => 52000,
@@ -395,6 +400,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-01-15'),
 			'spent_at_off' => -360,
+			'spent_at_tz' => 'America/Chicago',
 			'category' => 'tax',
 			'amount' => 12000,
 			'notes' => "Registration\nTwo years",
@@ -407,6 +413,7 @@ class LubeLoggerImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-03-14'),
 			'spent_at_off' => -300,
+			'spent_at_tz' => 'America/Chicago',
 			'category' => 'other',
 			'amount' => 3299,
 			'notes' => "Engine oil\nPart number: 0W20-5QT\nSupplier: Parts Shop\nQuantity: 1\nFor the spring service",

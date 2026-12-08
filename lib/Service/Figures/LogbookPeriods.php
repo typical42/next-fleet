@@ -13,13 +13,15 @@ use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Jurisdiction\LogbookReport;
+use OCA\NextFleet\Service\Support\LocalYear;
 use OCA\NextFleet\Service\Units\UnitChange;
 
 /**
  * When a vehicle's Logbook Mode was on, read off the flips on its trail
  * (docs/architecture.md#logbook-mode). One reading for the export that states the periods and the trip
  * trail that is kept for every trip set off inside one: two readings could disagree about which
- * trips the logbook vouches for.
+ * trips the logbook vouches for. The plates, the counter units and what else a year's papers read
+ * off the same trail are here too.
  *
  * @psalm-import-type CounterUnitChange from LogbookReport
  */
@@ -41,7 +43,7 @@ class LogbookPeriods {
 	public function of(Vehicle $vehicle): array {
 		$flips = array_map(
 			static fn (array $change): array => [$change[0] === true, $change[1] === true, $change[2]],
-			$this->changes($vehicle, 'logbook_mode'),
+			$this->changes($vehicle, 'logbook_mode')['logbook_mode'],
 		);
 
 		$on = $flips === [] ? $vehicle->getLogbookMode() === true : $flips[0][0];
@@ -67,11 +69,74 @@ class LogbookPeriods {
 	 * off the same trail: the first row that changed it says what it was before, and a vehicle never
 	 * renamed has carried today's since it was created.
 	 *
+	 * The first plate ever stated counts from the start. No car drives on business without one, so
+	 * a vehicle saved without its plate and given it later had a gap in its record, not a time
+	 * without a plate. A plate cleared later is a fact: the car was deregistered.
+	 *
 	 * @return non-empty-list<array{plate: ?string, from: int}>
 	 */
 	public function plates(Vehicle $vehicle): array {
+		return self::platesOf($vehicle, $this->changes($vehicle, 'plate')['plate']);
+	}
+
+	/**
+	 * The vehicle as the papers of the local `$year` name and judge it
+	 * (docs/architecture.md#the-fahrtenbuch-export): every plate it carried in the year, oldest
+	 * first and joined, as its plate; its type and jurisdiction as they stood when the year ended.
+	 * The year is every instant a row of it can fall at (`LocalYear::window()`), so no plate a line
+	 * names is missing from the header. A change counts from its instant on, and before the first
+	 * one the vehicle had the value it replaced, as for the plate. A copy to print from, never saved.
+	 */
+	public function ofYear(Vehicle $vehicle, int $year): Vehicle {
+		$changes = $this->changes($vehicle, 'plate', 'vehicle_type', 'jurisdiction');
+		[$start, $end] = LocalYear::window($year);
+
+		// Read as plateAt() reads them, so the first plate also names a year before it was typed.
+		$plates = self::platesOf($vehicle, $changes['plate']);
+		$carried = [self::plateAt($plates, $start)];
+		foreach ($plates as $plate) {
+			if ($plate['from'] > $start && $plate['from'] < $end) {
+				$carried[] = $plate['plate'];
+			}
+		}
+		// A plate given back after another is named again, so the last one named is the last carried.
+		$named = [];
+		foreach ($carried as $plate) {
+			if (($plate ?? '') !== '' && $plate !== end($named)) {
+				$named[] = $plate;
+			}
+		}
+
+		$then = clone $vehicle;
+		$then->setPlate($named === [] ? null : implode(', ', $named));
+		$then->setVehicleType((string)self::valueAt($changes['vehicle_type'], $vehicle->getVehicleType(), $end - 1));
+		$then->setJurisdiction((string)self::valueAt($changes['jurisdiction'], $vehicle->getJurisdiction(), $end - 1));
+
+		return $then;
+	}
+
+	/**
+	 * The value a column held at `$at`: the one the first change after it replaced, or today's.
+	 *
+	 * @param list<array{mixed, mixed, int}> $changes changes(), oldest first
+	 */
+	private static function valueAt(array $changes, mixed $today, int $at): mixed {
+		foreach ($changes as [$before, , $changedAt]) {
+			if ($changedAt > $at) {
+				return $before;
+			}
+		}
+
+		return $today;
+	}
+
+	/**
+	 * @param list<array{mixed, mixed, int}> $changes the plate's, oldest first
+	 * @return non-empty-list<array{plate: ?string, from: int}>
+	 */
+	private static function platesOf(Vehicle $vehicle, array $changes): array {
 		$plates = [];
-		foreach ($this->changes($vehicle, 'plate') as [$before, $after, $at]) {
+		foreach ($changes as [$before, $after, $at]) {
 			if ($plates === []) {
 				// The plate before every change, so it starts no later than the first one, whatever
 				// `created_at` says.
@@ -79,8 +144,17 @@ class LogbookPeriods {
 			}
 			$plates[] = ['plate' => self::plate($after), 'from' => $at];
 		}
+		if ($plates === []) {
+			return [['plate' => $vehicle->getPlate(), 'from' => $vehicle->getCreatedAt()]];
+		}
 
-		return $plates === [] ? [['plate' => $vehicle->getPlate(), 'from' => $vehicle->getCreatedAt()]] : $plates;
+		$start = $plates[0]['from'];
+		while (count($plates) > 1 && ($plates[0]['plate'] ?? '') === '') {
+			array_shift($plates);
+		}
+		$plates[0]['from'] = $start;
+
+		return $plates;
 	}
 
 	/**
@@ -148,16 +222,19 @@ class LogbookPeriods {
 	}
 
 	/**
-	 * Each change of one column on the vehicle's trail, oldest first, as `[before, after, instant]`.
+	 * Each change of each column on the vehicle's trail, oldest first, as `[before, after, instant]`,
+	 * from one reading of it.
 	 *
-	 * @return list<array{mixed, mixed, int}>
+	 * @return array<string, list<array{mixed, mixed, int}>>
 	 */
-	private function changes(Vehicle $vehicle, string $column): array {
-		$changes = [];
+	private function changes(Vehicle $vehicle, string ...$columns): array {
+		$changes = array_fill_keys($columns, []);
 		foreach ($this->audit->findForEntity(Audit::VEHICLE, (int)$vehicle->getId()) as $row) {
-			$pair = $row->getDiffJson()['fields'][$column] ?? null;
-			if (is_array($pair) && count($pair) === 2) {
-				$changes[] = [$pair[0], $pair[1], $row->getCreatedAt()];
+			foreach ($columns as $column) {
+				$pair = $row->getDiffJson()['fields'][$column] ?? null;
+				if (is_array($pair) && count($pair) === 2) {
+					$changes[$column][] = [$pair[0], $pair[1], $row->getCreatedAt()];
+				}
 			}
 		}
 
@@ -183,6 +260,24 @@ class LogbookPeriods {
 		}
 
 		return $within;
+	}
+
+	/**
+	 * The plate `plates()` gives as on the vehicle at `$at`: a change counts from its instant on,
+	 * and before the first one the vehicle carried the plate it replaced.
+	 *
+	 * @param non-empty-list<array{plate: ?string, from: int}> $plates
+	 */
+	public static function plateAt(array $plates, int $at): ?string {
+		$plate = $plates[0]['plate'];
+		foreach ($plates as $one) {
+			if ($one['from'] > $at) {
+				break;
+			}
+			$plate = $one['plate'];
+		}
+
+		return $plate;
 	}
 
 	/**

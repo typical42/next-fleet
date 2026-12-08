@@ -23,8 +23,8 @@ use OCP\IUserSession;
 /**
  * One vehicle's papers through the OCS door: the twin of the internal DocumentController, all but
  * the download, which stays a link (docs/api.md#downloads). Each answer is the list as it now
- * stands, and no write carries a token, for the reason the twin gives; a 412 is still answered as
- * the twin answers it (RecipientController).
+ * stands, and no write carries a token: nothing edits a paper. A write still maps every refusal
+ * the twin maps, a 412 included, so the two doors cannot answer one failure differently.
  *
  * @psalm-import-type NextFleetDocument from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions
@@ -40,6 +40,11 @@ class DocumentController extends OCSController {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** DocumentService does not say whether the vehicle or its paper is gone. */
+	private function missing(): string {
+		return 'No such vehicle or document';
 	}
 
 	/**
@@ -113,8 +118,8 @@ class DocumentController extends OCSController {
 	/**
 	 * Undo a paper's detach
 	 *
-	 * No token, for the reason detaching takes none. A paper already back, or whose file is on the
-	 * same row again, stays as it is.
+	 * No token: nothing edits a paper, so there is no change to lose. A paper already back, or
+	 * whose file is on the same row again, stays as it is.
 	 *
 	 * @param string $uuid the vehicle's uuid
 	 * @param string $document the document's uuid

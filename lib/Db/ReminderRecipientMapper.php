@@ -61,8 +61,8 @@ class ReminderRecipientMapper extends BaseMapper {
 	}
 
 	/**
-	 * Takes one account off every vehicle's list, for good. A deleted
-	 * account receives nothing, so an erasure removes these rather than renaming them.
+	 * Takes one account off every vehicle's list, for good. A deleted account receives nothing,
+	 * so an erasure removes these rather than renaming them.
 	 */
 	public function deleteAccount(string $userId): void {
 		$qb = $this->db->getQueryBuilder();

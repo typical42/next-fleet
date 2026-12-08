@@ -47,37 +47,83 @@ Its HTTP status is the envelope's `statuscode`.
 | 400 | The request is wrong | `data.message`; `data.reason` where a client may word it: `code_taken`, `currency_in_use`, `end_below_start`, `ends_in_future`, `in_use`, `logbook_kept`, `name_taken`, `not_in_question`, `not_undoable`, `no_currency`, `no_energy`, `target_gone`, `unit_in_use`, `year_taken` |
 | 401 | No login, or a bad app password. Nextcloud answers it, before the app runs. | `meta.message` |
 | 403 | The role does not cover this | `meta.message` |
-| 404 | No such vehicle or row, or not on this vehicle | `meta.message`: `No such partner`, `No such cost centre` or `No such vehicle or budget` on their routes, else `No such vehicle` |
+| 404 | No such vehicle or row, or not on this vehicle; an edit of a row deleted since it was read too | `meta.message`: `No such vehicle or <row>` on every route of a kind of row the vehicle has, its list and create included, since its service does not say which it missed: `fill-up`, `maintenance record`, `expense`, `reading`, `reminder` (and on `reminder-templates`), `booking` (and on `bookers`), `grant` (and on `access`), `budget`, `document`, and `entry` on the timeline's; `No such vehicle, trip or booking` on a trip's, which ties to its booking; `No such partner` or `No such cost centre` on theirs; else `No such vehicle` |
 | 409 | A booking in the way, an import file changed since its preview, or an undo that names a foreign entry | `data.message`, `data.booking` |
 | 412 | Changed since the client read it | `data.conflict` is `true`; `data.reason` is `units_changed` when the vehicle's units moved ([units the sheet showed](#units-the-sheet-showed)) |
 | 422 | An import file that will not be read | `data.reason`, such as `too_large`; `data.row` |
 | 423 | Somebody is writing the import file; send again | `data.message` |
-| 429 | Too many calls ([rate limits](#rate-limits)) | — |
+| 429 | Too many calls ([rate limits](#rate-limits)); the same call goes through a moment later | — |
 
 A 412 without `conflict` is Nextcloud's failed CSRF check, not ours.
+Every message is English, for a log; a client words a refusal by its status and `reason`.
 
 ## Writes and tokens
 
 An edit, a delete and a restore carry the `updated_at` the client last read: in the body of a `PUT` or `POST`, in the query of a `DELETE`.
 Each answers with the new `updated_at`, which the next write carries ([concurrency](architecture.md#concurrency)).
 
-Recipients, grants, documents and a booking's handover take no token.
-They answer the whole list, or depend on the state at the moment the car changes hands.
+An edit of a trip, a fill-up, a maintenance record or an expense sends the whole Entry: a field it leaves out is emptied.
+An edit never rewrites a value it did not name, so these are kept instead, because a sheet may hide them or leave them to the server:
+
+- `second_odo`: left out, it keeps the entry's own, also when the vehicle counts hours again since the sheet hid them; `null` empties it.
+  On a vehicle that no longer counts engine hours, `null` keeps them too, and another number is a 400 ([rule 4](architecture.md#odometer-rules)).
+- A fill-up's `location_kind`: left out, it keeps its own unless the edit changes the `energy`; `is_dc`, unless it changes the `energy` or the place. `null` empties the place.
+- A fill-up's `unit_price`: left out, it keeps its own, unless the edit changes the `total` or the `amount` of a price derived from them, which is derived again.
+  A price is derived when it is the total over the amount, within what a unit change rounds; one stored without a total was typed. `null` derives it from the total.
+- An Odometer Entry's `counter`: left out, it keeps its own; `second` stays allowed on a Reading already on that chain.
+- `cost_centre_uuid`: left out, it keeps the entry's own ([cost centres](#cost-centres)).
+- A moment's `<name>_tz`: left out, it keeps the entry's own while that still gives the moment's offset; `null` empties it. A booking's change keeps its ends' zones the same way.
+
+Recipients, grants and documents take no token: they answer the whole list.
+A booking's check-out and check-in take it optionally.
+Without it, the state at the moment the car changes hands decides.
+With it, a retry after a lost answer hears 412, and reads the booking back: `out_by` and `in_by` name who handed the car over and who took it back, so a client knows its own handover.
+A handover from before 1.1.0 names nobody.
 A handover still takes the [units its form showed](#units-the-sheet-showed).
 
 ## Retried creates
 
 A phone that loses the answer to a create cannot tell whether the row landed.
-So each create takes an optional `client_uuid`, a uuid the client picks.
+So each create of a row takes an optional `client_uuid`, a uuid the client picks: a vehicle, an Entry, a reminder, a booking, a document, a grant, a budget and a cost centre.
 The row gets it as its `uuid`.
 
-- The same `client_uuid` again on the same vehicle writes nothing and answers the row as it now stands.
+- The same `client_uuid` again on the same vehicle, or for a cost centre in the same list, writes nothing and answers the row as it now stands.
+  The answer has the form a fresh create's has, worked out the same way for the same reader.
   A row deleted since answers with its `deleted_at`: a retry does not undo a delete.
+  A cost centre carries `deleted_at` only then; a paper or a grant taken off is left out of the list answered.
+- Granting to somebody who holds a grant changes that grant's role and does not take the `client_uuid`, so a retry changes the role again.
+- A retry that says something differently writes none of it either.
+  Once the first try has landed, the retry's fields are not even checked.
+  A client that let its user correct a field between the tries compares what it sends with what each unanswered try sent.
+  If they differ, it follows the answer with an edit of that row under the answered `updated_at`.
+  The edit is like any other: under Logbook Mode it is a revision of the trip.
 - The field is `client_uuid`, not `uuid`, because a body field would replace the route's `{uuid}`.
 - A `client_uuid` that another vehicle's row holds is a 400.
   Pick a fresh version 4 uuid from a secure random source for each row.
-- An import sent again within an hour, same request and same file, answers the first import's answer.
-  This needs a memory cache on the server; without one the retry imports again.
+- Some writes are safe to send again without one.
+  Adding a reminder or booking recipient answers the list, and one already on it stays as it is; these take no `client_uuid`.
+  Closing a gap a retry closed already is a 412: the gap is gone.
+- An import sent again within an hour, same request and same file, writes nothing and answers with the entries the first import created.
+  Its counts give those entries as created; with duplicates left out, the file's other readable rows count as duplicates.
+  Once one of those entries is deleted, by undo or by hand, the request is a new import; so is one sent after the hour.
+
+## Retried deletes
+
+A delete whose answer was lost is sent again with the token the client read.
+
+- A delete of a row already deleted answers 200, with what a fresh delete answers: the row as it stands, or for a grant or a paper the list.
+  Its `updated_at` is the one the delete set, which the restore takes.
+  The token sent is not compared: the delete spent it.
+- Only a caller the delete's gate lets through gets this answer; anybody else is refused as before.
+- It answers so when somebody else did the delete as well.
+  The client cannot tell the two apart, and the row is deleted either way.
+- The undo of an import is a delete of what it created.
+  Sent again, it finds every entry deleted, each one the caller's, and answers `{undone}` as it did, writing nothing.
+  An entry still live means the undo did not land: it is refused as before when any other entry is deleted.
+- A booking is cancelled, not deleted.
+  Cancelling it again is a 412 on the old token: read it back.
+- Leaving a vehicle again is a 403 once nothing else reaches it, and a 404 while a group does.
+- Taking off a recipient who is off the list already answers the list.
 
 ## Units the sheet showed
 
@@ -97,6 +143,7 @@ So each write that carries a counter, volume or gas value takes an optional `uni
 - A `units` that is not such an object is a 400.
 - An import takes no `units`: it converts the file into the units the vehicle has when the import reads it, not those of its preview.
   A unit change that commits while it runs gets the same 412; a retry whose first try landed gets that answer.
+  A currency change that commits while it runs gets a 412 without `reason`: import again, and the file is read against the new currency.
 
 ## Time and units
 
@@ -104,7 +151,12 @@ The wire carries what the database stores ([data model](architecture.md#data-mod
 
 - **An instant** is a unix second with `<name>_off` beside it, the offset in minutes where it happened ([ADR 0007](adr/0007-time-is-an-instant-plus-an-offset.md)).
   Show the local time the offset gives, not your own.
+  The server stores the offset it is sent, and the local day follows it, so an edit sends the stored offset back, whether the time changed or not ([time](architecture.md#time) says when the web client sends another).
+  The moments of a trip, a fill-up, a maintenance record, an expense and a booking, and a handover's `at_tz`, also take `<name>_tz`, the IANA zone the moment was stated in; a time moved later takes that zone's offset at its new instant.
+  The server keeps a zone only where it gives the offset sent at that instant, and stores any other as `null`.
 - **A calendar day**, such as `first_reg`, is a `YYYY-MM-DD` string.
+  A snooze lasts until midnight at the start of `until` where the caller is: in their Nextcloud time zone, or at `off`, the offset in minutes they send with it; with both, the later of the two midnights; with neither, midnight UTC ([time](architecture.md#time)).
+  A snooze that would end by now is refused.
 - **Amounts are integers in the vehicle's units** ([ADR 0014](adr/0014-a-measured-value-keeps-its-unit.md)): cents with its `currency`, whole kilometres, miles or hours by `odo_unit`, thousandths of a litre, US gallon or imperial gallon by `volume_unit` for a liquid, thousandths of a kilogram, cubic metre or gasoline gallon equivalent by `gas_unit` for `cng`, watt-hours.
   `tank_ml` and a liquid's `unit_price`, in tenths of a cent per one, count in `volume_unit` too, and a CNG fill-up's `unit_price` in `gas_unit`.
   A vehicle names its units, and no amount is converted between them.
@@ -230,12 +282,19 @@ A new vehicle is `default`, and the owner's default starts false.
 - The owner's and the managers' own bookings are `approved` at once, and so are those they move.
   A booking that starts within five minutes and ends by the next midnight after the server's now is *Take it now*: its `approval` is null while the vehicle's `may` holds `take_now`, and `requested` without it.
   Midnight is in the booker's Nextcloud time zone, or in `starts_at_off` when they set none.
+  The booker's change to such a span keeps `approval` as it was while the vehicle's `may` holds `take_now`, unless the booking is `requested` or `asked`.
 - A vehicle's `may` holds `take_now` always for the owner and the managers, and for a driver while one of their grants' `take_now` is true.
   A new grant's is true unless the request says otherwise; a request that does not send it keeps the grant's as it is.
 - `POST …/bookings/{booking}/approve`, `…/ask` and `…/decline` answer a `requested` or `asked` booking before its end.
   Each takes `updated_at` and an optional `comment`, and is offered in the booking's `may` as `approve`, `ask` and `decline`.
   A decline cancels the booking.
   One still `requested` or `asked` at its end is declined within the hour, with `approval_by` null.
+  An approve of a booking whose booker no longer holds `log` is a 400, `the booker may no longer book this vehicle`; a decline still goes.
+- A booking stands on its booker's `log`: a write that takes it cancels their `booked` bookings, requests too ([architecture](architecture.md#bookings)).
+  A client hears it as a `cancelled` booking it did not cancel.
+  An ask back, a change or a check-out of a booking whose booker no longer holds `log` is a 400, `the booker may no longer book this vehicle, so the booking is only cancelled`.
+  Its `may` offers none of these, and of the answers only `decline`.
+  Turning approval off cancels such a request.
 - A request holds its span.
   The 409 of a booking in the way carries its `approval`, and so does a vehicle's `my_next_booking`.
   `check_out` is not offered, and refused, until it is approved.
@@ -257,7 +316,8 @@ The owner or a manager may book for somebody else ([architecture](architecture.m
 - The booking is the named account's: `user_id` and `user_name` are theirs, `created_by` and `created_by_name` the caller's.
   `user_id` is the uid as the instance spells it, in whatever case the request sent it.
   It is `approved` at once where the vehicle asks for approval, *Take it now* included, and has null `approval` where it does not.
-- A retry under the same `client_uuid` answers the row it wrote, whatever became of the booker's access since.
+- A retry under the same `client_uuid` answers the row it wrote, whatever became of the booker's access since, and of the car: laid up or disposed of, it still answers the booking.
+  A new booking on a car laid up or disposed of is a 400, `the vehicle is not in service, so it takes no booking`, before any field error but the `client_uuid`'s and before the 403 or 400 about whom it is for.
 - `seen_at` is when the booker confirmed it, null until then and on every booking they made themselves.
   Anyone but the booker and the approvers reads it as null.
 - `POST …/bookings/{booking}/seen` confirms it, as its booker only, with no token; the first moment stays.
@@ -348,7 +408,7 @@ The owner alone changes `odo_unit`, `volume_unit` or `gas_unit` once values are 
 | --- | --- |
 | `GET /api/v1/vehicles/{uuid}/units/preview?odo_unit=&volume_unit=&gas_unit=&convert=` | What the change would do, written nowhere |
 | `POST /api/v1/vehicles/{uuid}/units` | The change, with the vehicle's `updated_at` |
-| `POST /api/v1/vehicles/{uuid}/units/undo` | Takes back the newest change, with the vehicle's `updated_at` |
+| `POST /api/v1/vehicles/{uuid}/units/undo` | Takes back the change `change` names, with the vehicle's `updated_at` |
 
 - A unit left out or unchanged stays.
   `convert` names the unit columns whose values convert, a list or comma-separated; every other changed unit is relabelled and keeps its numbers.
@@ -357,15 +417,26 @@ The owner alone changes `odo_unit`, `volume_unit` or `gas_unit` once values are 
   A trip with both counters takes its distance from them.
   Each changed row gets a new `updated_at`, so [sync](#sync) hands it on.
 - The preview answers `units`, the newest `reading`, `fill_up` and `tank_ml` before and after, `values`, how many change, and `unfit`: each trip with a distance and not both counters whose converted distance no longer matches its converted Reading.
+- The change answers `vehicle`, in its new units, and `change`, its id, which the undo sends back.
+  A token read again after a 412 says nothing of a unit change made since; the id does, so the undo never takes that one back in its place.
+  A `change` already undone, as a retry after a lost answer finds it, answers 200 with the vehicle as it stands and writes nothing.
+  Without `change` the undo takes the newest change, as `occ nextfleet:units --undo` does.
+- `unit_change` on the vehicle, read-only, is the id of its newest change; null where there is none or the newest is an undo. Only the owner is told it.
+  A change whose answer was lost, or whose retry got a 412, is found so: read the vehicle again, and if `unit_change` is new and the units are the ones it had with those sent put in, the change landed and `unit_change` is the id its undo sends.
 - 400 `logbook_kept`: a conversion on a vehicle under Logbook Mode, or of the counter of a trip in a logbook period. A relabel passes.
   The undo of a conversion is a conversion, so it is refused the same way.
 - 400 `not_undoable`: no change to undo, or a value in one of the vehicle's units changed after it.
-  `ended` says which: `entry`, a new row holds one; `edit`, one changed on a row that was there; `vehicle`, the units or the tank were edited.
+  `ended` says which: `entry`, a new row holds one; `edit`, one changed on a row that was there; `vehicle`, the units or the tank were edited, or another unit change came after the one named.
   A write that changes no such value, such as a trip's purpose, a reminder's state or a delete, leaves the undo open.
   The undo writes back only the values the change converted.
 - 412: the vehicle, or one of the rows a conversion writes, changed since it was read.
+  A vehicle whose `updated_at` no longer matches is refused before either 400 is checked.
 - `dismissed_unit_hints` in `/api/v1/preferences` lists the vehicles whose unit question the caller answered, like `dismissed_hints`.
   It is a list of its own because an entry of `dismissed_hints` is a bare vehicle uuid: in that list, **Keep** on the unit question would also hide the hint to complete the vehicle.
+- **The three dismissal lists only grow.** A write adds the uuids it sends to the stored list and answers the whole.
+  So a list read in another tab before a dismissal does not bring that hint back, and no write takes a dismissal back.
+  Two writes at the same moment each keep the other's uuids.
+  Past 1000 uuids the oldest go.
   `units_since`, read-only, is when vehicles began to name their units: one created earlier took kilometres and litres.
 
 ## Sync

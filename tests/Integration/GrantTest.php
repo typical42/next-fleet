@@ -23,6 +23,7 @@ use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\Pending;
 use OCA\NextFleet\Service\Account\Sharable;
 use OCA\NextFleet\Service\Account\SyncEpoch;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -42,6 +43,7 @@ use OCP\IGroupManager;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\Security\ISecureRandom;
+use OCP\UserInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -183,6 +185,29 @@ class GrantTest extends TestCase {
 			$this->assertSame([], $e->answer);
 		}
 		$this->assertSame([], $this->grants->list(self::OWNER, $vehicle->getUuid()));
+	}
+
+	/**
+	 * A retry with another role answers the grant as the lost try left it, and the app follows with an
+	 * edit. A uuid sent for somebody who holds a grant recasts that grant and is not taken, so its
+	 * retry recasts again.
+	 */
+	public function testARetryWithAnotherRoleChangesNothingAndAGranteeWhoHoldsOneKeepsTheirs(): void {
+		$vehicle = $this->vehicle();
+		$grant = ['client_uuid' => '0195e2f1-2222-4000-8000-000000000002', 'grantee' => self::ANNA, 'grantee_type' => 'user', 'role' => 'driver'];
+		$this->grants->grant(self::OWNER, $vehicle->getUuid(), $grant);
+
+		try {
+			$this->grants->grant(self::OWNER, $vehicle->getUuid(), ['role' => 'manager'] + $grant);
+			$this->fail('granted again');
+		} catch (AlreadyCreatedException $e) {
+			$this->assertSame([[$grant['client_uuid'], 'driver']], array_map(static fn (array $one): array => [$one['uuid'], $one['role']], $e->answer));
+		}
+
+		$again = ['client_uuid' => '0195e2f1-2222-4000-8000-000000000003', 'role' => 'viewer'] + $grant;
+		$this->grants->grant(self::OWNER, $vehicle->getUuid(), $again);
+		$list = $this->grants->grant(self::OWNER, $vehicle->getUuid(), ['role' => 'manager'] + $again);
+		$this->assertSame([[$grant['client_uuid'], 'manager']], array_map(static fn (array $one): array => [$one['uuid'], $one['role']], $list));
 	}
 
 	/** A group's members reach the vehicle through it; the list names the group, not them. */
@@ -416,6 +441,18 @@ class GrantTest extends TestCase {
 
 		$again = $this->grants->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::ANNA, 'grantee_type' => 'user', 'role' => 'viewer']);
 		$this->assertSame([[self::ANNA, 'viewer']], array_map(static fn (array $one): array => [$one['grantee'], $one['role']], $again));
+	}
+
+	/** A revoke sent again after its answer was lost is answered with the list as it stands (docs/api.md#retried-deletes). */
+	public function testARevokeSentAgainAnswersTheList(): void {
+		$vehicle = $this->vehicle();
+		[$anna] = $this->grants->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::ANNA, 'grantee_type' => 'user', 'role' => 'viewer']);
+		$this->grants->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::BEN, 'grantee_type' => 'user', 'role' => 'driver']);
+
+		$first = $this->grants->revoke(self::OWNER, $vehicle->getUuid(), $anna['uuid']);
+
+		$this->assertSame([self::BEN], array_column($first, 'grantee'));
+		$this->assertSame($first, $this->grants->revoke(self::OWNER, $vehicle->getUuid(), $anna['uuid']));
 	}
 
 	/** Granting tells nobody by mail or by reminder: who gets reminders stays the managers' call. */
@@ -770,7 +807,8 @@ class GrantTest extends TestCase {
 			$this->assertSame('the database broke', $failed[0]['error']->getMessage());
 			$this->assertContains(self::VANISHED, array_column(\OCP\Server::get(Pending::class)->of(Pending::GROUP), 'id'));
 		} finally {
-			\OCP\Server::get(Pending::class)->end(Pending::GROUP, self::VANISHED);
+			$pending = \OCP\Server::get(Pending::class);
+			$pending->end($pending->begin(Pending::GROUP, self::VANISHED));
 		}
 	}
 
@@ -872,6 +910,7 @@ class GrantTest extends TestCase {
 			return $user;
 		});
 		$users->method('userExists')->willReturnCallback(static fn (string $uid): bool => $real->userExists($uid));
+		$users->method('getBackends')->willReturnCallback(static fn (): array => $real->getBackends());
 		$users->method('getDisplayName')->willReturnCallback(static fn (string $uid): ?string => $real->getDisplayName($uid));
 
 		$this->assertRefused(self::OWNER, $vehicle, ['grantee' => self::RACED, 'grantee_type' => 'user', 'role' => 'driver'], $this->racing($users, \OCP\Server::get(IGroupManager::class)));
@@ -897,6 +936,7 @@ class GrantTest extends TestCase {
 			return $group;
 		});
 		$groups->method('groupExists')->willReturnCallback(static fn (string $gid): bool => $real->groupExists($gid));
+		$groups->method('getBackends')->willReturnCallback(static fn (): array => $real->getBackends());
 
 		$this->assertRefused(self::OWNER, $vehicle, ['grantee' => self::RACED, 'grantee_type' => 'group', 'role' => 'driver'], $this->racing(\OCP\Server::get(IUserManager::class), $groups));
 
@@ -926,10 +966,13 @@ class GrantTest extends TestCase {
 		$real = \OCP\Server::get(IUserManager::class);
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturnCallback(static fn (string $uid): ?IUser => $real->get($uid));
+		$users->method('userExists')->willReturnCallback(static fn (string $uid): bool => $real->userExists($uid));
 		$blips = 1;
-		$users->method('userExists')->willReturnCallback(static function (string $uid) use ($real, &$blips): bool {
+		$backend = $this->createMock(UserInterface::class);
+		$backend->method('userExists')->willReturnCallback(static function (string $uid) use ($real, &$blips): bool {
 			return $blips-- > 0 ? false : $real->userExists($uid);
 		});
+		$users->method('getBackends')->willReturn([$backend]);
 		$users->method('getDisplayName')->willReturnCallback(static fn (string $uid): ?string => $real->getDisplayName($uid));
 
 		$this->assertRefused(self::OWNER, $vehicle, ['grantee' => self::ANNA, 'grantee_type' => 'user', 'role' => 'driver'], $this->racing($users, \OCP\Server::get(IGroupManager::class)));
@@ -975,7 +1018,7 @@ class GrantTest extends TestCase {
 			\OCP\Server::get(BookingRecipientMapper::class),
 			$users,
 			$groups,
-			new Names($users, $groups),
+			new Names($users, $groups, \OCP\Server::get(IDBConnection::class)),
 			\OCP\Server::get(Sharable::class),
 			\OCP\Server::get(GrantNotices::class),
 			\OCP\Server::get(NotificationService::class),
@@ -984,6 +1027,7 @@ class GrantTest extends TestCase {
 			\OCP\Server::get(Pending::class),
 			\OCP\Server::get(LoggerInterface::class),
 			\OCP\Server::get(SyncEpoch::class),
+			\OCP\Server::get(BookingService::class),
 		);
 	}
 

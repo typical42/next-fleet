@@ -16,6 +16,7 @@ import { attachDocument, thumbnailUrl } from '../services/api.js'
 import { useInboxStore } from '../store/inbox.js'
 import { shortDate } from '../utils/dates.js'
 import { t } from '../utils/l10n.js'
+import { failureReason, failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** The fleet the navigation lists; the sheet offers those the session may file papers on. */
@@ -58,7 +59,7 @@ async function load() {
 		await inbox.load()
 		loaded.value = true
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 }
 
@@ -121,7 +122,7 @@ async function logged(entry) {
 	try {
 		await attachDocument(vehicle, { file_id: file.file_id, kind, linked_type: type, linked_uuid: entry.uuid })
 	} catch (error) {
-		unfiled.value = t('nextfleet', 'The entry is saved, but {file} could not be attached to it: {reason}. Tap the file to attach it again.', { file: file.name, reason: error.message })
+		unfiled.value = t('nextfleet', 'The entry is saved. Tap {file} to attach it again. It could not be attached: {reason}', { file: file.name, reason: failureReason(error) })
 		return
 	}
 	await gone(file.file_id, vehicle)

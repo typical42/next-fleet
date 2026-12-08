@@ -17,13 +17,13 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Reminders\MailService;
 use OCA\NextFleet\Service\Reminders\UserZone;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
-use OCP\L10N\IFactory;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
 use PHPUnit\Framework\TestCase;
@@ -139,13 +139,14 @@ class MailTestCommandTest extends TestCase {
 			\OCP\Server::get(VehicleAccess::class),
 			$mailer,
 			\OCP\Server::get(IUserManager::class),
-			\OCP\Server::get(IFactory::class),
+			\OCP\Server::get(Catalogues::class),
 			\OCP\Server::get(IConfig::class),
 			\OCP\Server::get(UserZone::class),
 			\OCP\Server::get(IURLGenerator::class),
 			\OCP\Server::get(ITimeFactory::class),
 			\OCP\Server::get(IDBConnection::class),
 			\OCP\Server::get(LoggerInterface::class),
+			\OCP\Server::get(\OCA\NextFleet\Db\HeldPreferences::class),
 		), \OCP\Server::get(IUserManager::class)));
 	}
 

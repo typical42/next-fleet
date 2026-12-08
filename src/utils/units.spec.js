@@ -14,10 +14,15 @@ describe('convert', () => {
 		[1.609344, DISTANCE, 'km', 'mi', 1],
 		[1, VOLUME, 'us_gal', 'l', 3.785411784],
 		[1, VOLUME, 'uk_gal', 'l', 4.54609],
-		[1, GAS, 'gge', 'kg', 2.567],
+		[1, GAS, 'gge', 'kg', 2.5673328142],
 		[42.5, DISTANCE, 'km', 'km', 42.5],
 	])('converts %d %s from %s to %s by the definition', (value, kind, from, to, expected) => {
 		expect(convert(value, kind, from, to)).toBeCloseTo(expected, 9)
+	})
+
+	it('weighs a thousand GGE to the gram, as the server does', () => {
+		// 1000 × 5.660 lb × 0.45359237 kg/lb = 2567.3328142 kg.
+		expect(Math.round(convert(1000, GAS, 'gge', 'kg') * 1000)).toBe(2567333)
 	})
 
 	it('gives back the figure it converted, for every pair of units', () => {

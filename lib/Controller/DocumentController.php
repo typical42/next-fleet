@@ -43,6 +43,11 @@ class DocumentController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** DocumentService does not say whether the vehicle or its paper is gone. */
+	private function missing(): string {
+		return 'No such vehicle or document';
+	}
+
 	#[NoAdminRequired]
 	public function index(string $uuid): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse($this->service->list($this->userId(), $uuid)));

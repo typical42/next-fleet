@@ -8,32 +8,41 @@ import { computed, ref, useId, watch } from 'vue'
 import { tripPrefill } from '../../services/api.js'
 import { t } from '../../utils/l10n.js'
 import { CATEGORIES, categoryWord, tripCounterWords } from '../../utils/words.js'
-import { offset, omitted, requireMoment, seconds, text, whole } from './fields.js'
+import { fromPicker, toPicker } from '../../utils/dates.js'
+import { omitted, requireMoment, text, whole } from './fields.js'
 
 /**
  * A trip: what a driver enters daily (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @param {object} sheet - the entry sheet this kind is part of
  * @param {import('./fields.js').SheetProps} sheet.props - what it was opened with
+ * @param {import('vue').ShallowRef<import('../../services/api.types.js').Vehicle>} sheet.shown - the vehicle
+ *   whose units the save sends, which the labels name
  * @param {import('vue').Ref<string>} sheet.kind - the kind it is on
  * @param {boolean} sheet.editing - whether it edits an Entry
  * @param {import('./fields.js').Filled} sheet.filled - what its measures held as it filled them in
  */
-export function useTripFields({ props, kind, editing, filled }) {
+export function useTripFields({ props, shown, kind, editing, filled }) {
 	// The end counter or the distance, whichever the driver knows; never both, as either states
 	// the end of the journey (docs/architecture.md#odometer-rules).
 	const knows = ref('counter')
-	const tripCounters = computed(() => tripCounterWords(props.vehicle.odo_unit))
+	const tripCounters = computed(() => tripCounterWords(shown.value.odo_unit))
 
 	// Not prefilled: `start_odo` is the driver's claim, and the vehicle's counter would answer the
 	// question gap detection exists to ask (docs/ui.md#the-entry-sheet-in-detail).
 	const startOdo = ref('')
+	// A trip stored by distance keeps the start counter its distance hides; see coveredFields().
+	let startHidden = false
 	const endOdo = ref('')
 	const distance = ref('')
 	// Now, because a trip is logged when it is over; the offset travels with the moment
 	// (docs/architecture.md#time).
 	const departure = ref(/** @type {Date|null} */ (new Date()))
 	const arrival = ref(/** @type {Date|null} */ (new Date()))
+	/** @type {{at: number, off: number, tz: string|null}|null} The stored departure the sheet opened on: an edit's or a handover's. */
+	let heldDeparture = null
+	/** @type {{at: number, off: number, tz: string|null}|null} The stored arrival, likewise. */
+	let heldArrival = null
 	const fromLabel = ref('')
 	const toLabel = ref('')
 	const purpose = ref('')
@@ -116,9 +125,9 @@ export function useTripFields({ props, kind, editing, filled }) {
 	 */
 	function fields() {
 		const lost = t('nextfleet', 'A trip needs a departure and an arrival.')
-		const setOff = requireMoment(departure.value, lost)
-		const arrived = requireMoment(arrival.value, lost)
-		if (arrived < setOff) {
+		const setOff = fromPicker(requireMoment(departure.value, lost), heldDeparture)
+		const arrived = fromPicker(requireMoment(arrival.value, lost), heldArrival)
+		if (arrived.at < setOff.at) {
 			throw new Error(t('nextfleet', 'The arrival comes after the departure.'))
 		}
 		if (category.value === null) {
@@ -126,10 +135,12 @@ export function useTripFields({ props, kind, editing, filled }) {
 		}
 
 		return {
-			started_at: seconds(setOff),
-			started_at_off: offset(setOff),
-			ended_at: seconds(arrived),
-			ended_at_off: offset(arrived),
+			started_at: setOff.at,
+			started_at_off: setOff.off,
+			started_at_tz: setOff.tz,
+			ended_at: arrived.at,
+			ended_at_off: arrived.off,
+			ended_at_tz: arrived.tz,
 			category: category.value.id,
 			from_label: fromLabel.value,
 			to_label: toLabel.value,
@@ -142,23 +153,26 @@ export function useTripFields({ props, kind, editing, filled }) {
 
 	/**
 	 * The kilometres, as the toggle asks for them. A distance leaves the start counter unsaid: that
-	 * is a claim, not a distance (docs/architecture.md#odometer-rules). One of the two is required,
-	 * since no sum can use a trip without a stated distance.
+	 * is a claim, not a distance (docs/architecture.md#odometer-rules). A trip that was stored by
+	 * distance sends the start counter it holds, which the sheet hid: the server empties what an
+	 * edit leaves out. One that the driver switches to a distance drops the claim they saw. One of
+	 * the two is required, since no sum can use a trip without a stated distance.
 	 *
 	 * @return {Record<string, number>} the fields that state what the journey covered
 	 */
 	function coveredFields() {
 		const unsaid = t('nextfleet', 'Enter the counter at the end, or the distance.')
+		const notACounter = t('nextfleet', 'That is not a counter reading.')
 		if (knows.value === 'distance') {
 			const covered = whole(distance, t('nextfleet', 'That is not a distance.'))
 			if (covered === null) {
 				throw new Error(unsaid)
 			}
-			return { distance: covered }
+			return omitted({ distance: covered, start_odo: startHidden ? keptStart() : null })
 		}
 
-		const start = whole(startOdo, t('nextfleet', 'That is not a counter reading.'))
-		const end = whole(endOdo, t('nextfleet', 'That is not a counter reading.'))
+		const start = whole(startOdo, notACounter)
+		const end = whole(endOdo, notACounter)
 		if (end === null) {
 			throw new Error(unsaid)
 		}
@@ -170,13 +184,25 @@ export function useTripFields({ props, kind, editing, filled }) {
 	}
 
 	/**
+	 * @return {number|null} the hidden start counter; text the driver typed into it while it showed
+	 *   and that reads as no number is no claim, and no reason to refuse a field they cannot see
+	 */
+	function keptStart() {
+		try {
+			return whole(startOdo, '')
+		} catch {
+			return null
+		}
+	}
+
+	/**
 	 * @param {any} row - the trip the sheet was opened on
-	 * @param {Date} at - when it set off
+	 * @param {{at: number, off: number, tz: string|null}} at - when it set off, its offset and zone
 	 */
 	function seed(row, at) {
-		departure.value = at
-		arrival.value = new Date(row.ended_at * 1000)
+		hold(at, { at: row.ended_at, off: row.ended_at_off, tz: row.ended_at_tz ?? null })
 		knows.value = row.distance === null ? 'counter' : 'distance'
+		startHidden = row.distance !== null
 		startOdo.value = text(row.start_odo)
 		endOdo.value = text(row.end_odo)
 		distance.value = text(row.distance)
@@ -188,14 +214,30 @@ export function useTripFields({ props, kind, editing, filled }) {
 	}
 
 	/**
+	 * Puts stored moments in the pickers, each shown and sent back at its own offset (fromPicker()).
+	 *
+	 * @param {{at: number, off: number, tz: string|null}} setOff - the departure
+	 * @param {{at: number, off: number, tz: string|null}} arrived - the arrival
+	 */
+	function hold(setOff, arrived) {
+		heldDeparture = setOff
+		heldArrival = arrived
+		departure.value = toPicker(setOff.at, setOff.off)
+		arrival.value = toPicker(arrived.at, arrived.off)
+	}
+
+	/**
 	 * The handover's counters are the claim gap detection measures, made by the driver at the car,
 	 * so a booking's trip is the one new trip that opens with them filled in.
 	 *
 	 * @param {import('../../services/api.types.js').TripDraft} draft - the returned booking's
 	 */
 	function openOn(draft) {
-		departure.value = new Date(draft.started_at * 1000)
-		arrival.value = new Date(draft.ended_at * 1000)
+		// Stated at the car, so they keep their offsets as an edit's moments do.
+		hold(
+			{ at: draft.started_at, off: draft.started_at_off, tz: draft.started_at_tz ?? null },
+			{ at: draft.ended_at, off: draft.ended_at_off, tz: draft.ended_at_tz ?? null },
+		)
 		startOdo.value = text(draft.start_odo)
 		endOdo.value = text(draft.end_odo)
 		purpose.value = text(draft.purpose)
@@ -247,5 +289,10 @@ export function useTripFields({ props, kind, editing, filled }) {
 		 * @return {Record<string, string>} its numbers in a unit, as seed() puts them in the fields
 		 */
 		measuresOf: (row) => ({ startOdo: text(row.start_odo), endOdo: text(row.end_odo), distance: text(row.distance) }),
+		/**
+		 * @param {any} row - the trip, as the server now holds it
+		 * @return {Record<string, string>} the numbers coveredFields() sends while the sheet hides them
+		 */
+		hiddenOf: (row) => (startHidden && knows.value === 'distance' ? { startOdo: text(row.start_odo) } : {}),
 	}
 }

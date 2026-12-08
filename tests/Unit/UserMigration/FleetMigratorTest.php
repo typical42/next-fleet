@@ -9,15 +9,18 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\UserMigration;
 
 use OCA\NextFleet\Db\AccountTables;
+use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
-use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCA\NextFleet\UserMigration\FleetMigrator;
+use OCP\IConfig;
 use OCP\IL10N;
 use OCP\IUser;
+use OCP\L10N\IFactory;
 use OCP\UserMigration\IExportDestination;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -28,6 +31,8 @@ use Symfony\Component\Console\Output\NullOutput;
  * may see must not decide another's export (Art. 15(4) GDPR).
  */
 class FleetMigratorTest extends TestCase {
+	private const LANGUAGES = ['bea' => 'de_DE'];
+
 	public function testEachAccountGetsItsOwnAnswerToWhetherItSeesTheVehicle(): void {
 		$migrator = $this->migrator(sees: ['ann']);
 
@@ -40,6 +45,13 @@ class FleetMigratorTest extends TestCase {
 
 		$this->assertArrayHasKey('withheld', $this->export($migrator, 'bea'));
 		$this->assertSame('Oil', $this->export($migrator, 'ann')['title'] ?? null);
+	}
+
+	public function testEachAccountReadsWhyInItsOwnLanguage(): void {
+		$migrator = $this->migrator(sees: []);
+
+		$this->assertStringStartsWith('nextfleet de_DE: ', $this->export($migrator, 'bea')['withheld'] ?? '');
+		$this->assertStringStartsWith('nextfleet en: ', $this->export($migrator, 'cem')['withheld'] ?? '');
 	}
 
 	/**
@@ -60,7 +72,18 @@ class FleetMigratorTest extends TestCase {
 		$access = $this->createMock(VehicleAccess::class);
 		$access->method('operations')->willReturnCallback(static fn (string $uid): array => in_array($uid, $sees, true) ? [VehicleAccess::VIEW] : []);
 
-		return new FleetMigrator($tables, $vehicles, $this->createMock(TripMapper::class), $access, $this->createMock(IL10N::class), $this->createMock(LoggerInterface::class));
+		$l10n = $this->createMock(IFactory::class);
+		$l10n->method('getUserLanguage')->willReturnCallback(static fn (IUser $user): string => self::LANGUAGES[$user->getUID()] ?? 'en');
+		$l10n->method('languageExists')->willReturn(true);
+		$l10n->method('get')->willReturnCallback(function (string $app, ?string $language = null): IL10N {
+			$l = $this->createMock(IL10N::class);
+			$l->method('t')->willReturnCallback(static fn (string $text): string => $app . ' ' . $language . ': ' . $text);
+			$l->method('getLanguageCode')->willReturn((string)$language);
+
+			return $l;
+		});
+
+		return new FleetMigrator($tables, $vehicles, $this->createMock(AuditMapper::class), $access, $l10n, new Catalogues($l10n, $this->createMock(IConfig::class)), $this->createMock(LoggerInterface::class));
 	}
 
 	/** @return array<string, mixed> the one reminder row in the account's export */

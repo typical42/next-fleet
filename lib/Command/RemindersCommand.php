@@ -44,7 +44,7 @@ class RemindersCommand extends Command {
 			// Optional: --send covers every user, so it needs no uid.
 			->addArgument('uid', InputArgument::OPTIONAL, 'the user whose reminders to list')
 			->addOption('send', null, InputOption::VALUE_NONE, 'run the hourly reminder job now, for every user: notify and send the mail digests. '
-				. 'The digest keeps its once-a-day mark, so this mails nobody a second time that day, unless the hourly job runs at the same moment. '
+				. 'The digest mails each account once a day, and claims the account while it checks it, so this mails nobody a second time that day, also when the hourly job runs at the same moment. '
 				. 'A recipient it fails for is logged, not printed');
 		Format::configure($this);
 	}

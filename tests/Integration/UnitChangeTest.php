@@ -20,6 +20,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\RefusedException;
+use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UndoEndedException;
 use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\EnergyService;
@@ -33,6 +34,7 @@ use OCA\NextFleet\Service\Figures\MileageClaimExport;
 use OCA\NextFleet\Service\Reminders\ReminderEngine;
 use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCA\NextFleet\Service\Units\UnitChange;
+use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IDateTimeZone;
 use OCP\IDBConnection;
@@ -188,7 +190,7 @@ class UnitChangeTest extends TestCase {
 		$values = $this->values($uuid);
 		$tokens = $this->tokens($uuid);
 
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi']);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi']);
 
 		$this->assertSame('mi', $vehicle->getOdoUnit());
 		$this->assertSame(47000, $vehicle->getOdoValue());
@@ -218,7 +220,7 @@ class UnitChangeTest extends TestCase {
 		$before = $this->values($uuid);
 
 		$preview = $this->units->preview(self::OWNER, $uuid, ['odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'convert' => 'odo_unit,volume_unit']);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'convert' => ['odo_unit', 'volume_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'volume_unit' => 'us_gal', 'convert' => ['odo_unit', 'volume_unit']]);
 		$after = $this->values($uuid);
 
 		$this->assertSame(['before' => 1300, 'after' => 808], $preview['reading']);
@@ -265,7 +267,7 @@ class UnitChangeTest extends TestCase {
 		$this->assertSame(['odo' => 52300, 'closed_due_odo' => 60000, 'next_due_odo' => 67300], array_values($before['fleet_maintenance'])[0]);
 
 		$preview = $this->units->preview(self::OWNER, $uuid, ['odo_unit' => 'mi', 'convert' => 'odo_unit']);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$after = $this->values($uuid);
 
 		$this->assertSame(['out_odo' => 32398, 'in_odo' => 32445], array_values($after['fleet_bookings'])[0]);
@@ -313,7 +315,7 @@ class UnitChangeTest extends TestCase {
 		$this->assertNotNull($sent(ReminderReceipt::MAIL), 'the first mail sends');
 		$this->assertNotNull($sent(ReminderReceipt::APP), 'the first notice sends');
 
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$this->assertNull($sent(ReminderReceipt::MAIL), 'converted');
 		$this->assertNotNull($sent(ReminderReceipt::APP), 'converted');
 
@@ -379,7 +381,7 @@ class UnitChangeTest extends TestCase {
 		$uuid = $this->vehicle();
 		$reminders = \OCP\Server::get(ReminderService::class);
 		$created = $reminders->create(self::OWNER, $uuid, ['title' => 'Insurance', 'mode' => 'date', 'due_date' => '2031-05-31']);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$reminders->update(self::OWNER, $uuid, $created['uuid'], $created['updated_at'], ['title' => 'Insurance', 'mode' => 'either', 'due_date' => '2031-05-31', 'due_odo' => 9000]);
 
 		$this->assertEnded(UndoEndedException::EDIT, fn () => $this->units->undo(self::OWNER, $uuid, $vehicle->getUpdatedAt()));
@@ -388,7 +390,7 @@ class UnitChangeTest extends TestCase {
 	public function testAConvertedCounterEditedSinceEndsTheUndo(): void {
 		$uuid = $this->vehicle();
 		$trip = $this->trip($uuid, 0, ['start_odo' => 1000, 'end_odo' => 1161]);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$this->trips->update(self::OWNER, $uuid, $trip->getUuid(), $this->tokens($uuid)['fleet_trips'][$trip->getUuid()], $this->journey(0, ['start_odo' => 621, 'end_odo' => 730]));
 
 		$this->assertEnded(UndoEndedException::EDIT, fn () => $this->units->undo(self::OWNER, $uuid, $vehicle->getUpdatedAt()));
@@ -403,7 +405,7 @@ class UnitChangeTest extends TestCase {
 		$uuid = $this->vehicle();
 		$trip = $this->trip($uuid, 0, ['start_odo' => 1000, 'end_odo' => 1161, 'purpose' => 'Visit']);
 		$created = \OCP\Server::get(ReminderService::class)->create(self::OWNER, $uuid, ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 16000]);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$reminders = \OCP\Server::get(ReminderMapper::class);
 		$reminder = $reminders->findAnyByUuid($created['uuid']);
 		// As NotificationService::sweepVehicle() writes it.
@@ -426,11 +428,71 @@ class UnitChangeTest extends TestCase {
 		$energy = \OCP\Server::get(EnergyService::class);
 		$fill = ['filled_at' => $this->now - 2 * 86400, 'filled_at_off' => 60, 'energy' => 'petrol', 'amount' => 40000, 'total' => 7000];
 		$energy->record(self::OWNER, $uuid, $fill);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['volume_unit' => 'us_gal', 'convert' => ['volume_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['volume_unit' => 'us_gal', 'convert' => ['volume_unit']]);
 		$energy->record(self::OWNER, $uuid, ['filled_at' => $this->now - 86400, 'amount' => 10000] + $fill);
 
 		$this->assertEnded(UndoEndedException::ENTRY, fn () => $this->units->undo(self::OWNER, $uuid, $vehicle->getUpdatedAt()));
 		$this->assertSame('us_gal', $this->vehicles->find(self::OWNER, $uuid)->getVolumeUnit());
+	}
+
+	/**
+	 * The undo names the change it takes back. A change made since, on a phone or by an admin, is
+	 * not taken back in its place, though the vehicle's token was read again.
+	 */
+	public function testAnUndoNamingItsChangeLeavesANewerChangeAlone(): void {
+		$uuid = $this->vehicle();
+		$this->trip($uuid, 0, ['start_odo' => 1000, 'end_odo' => 1161]);
+		['change' => $counter] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['change' => $volume] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['volume_unit' => 'us_gal']);
+
+		$this->assertEnded(UndoEndedException::VEHICLE, fn () => $this->units->undo(self::OWNER, $uuid, $this->token($uuid), $counter));
+		$this->assertSame(['mi', 'us_gal'], [$this->vehicles->find(self::OWNER, $uuid)->getOdoUnit(), $this->vehicles->find(self::OWNER, $uuid)->getVolumeUnit()]);
+
+		$undone = $this->units->undo(self::OWNER, $uuid, $this->token($uuid), $volume);
+
+		$this->assertSame(['mi', 'l'], [$undone->getOdoUnit(), $undone->getVolumeUnit()]);
+	}
+
+	/**
+	 * An undo whose answer was lost is retried. Its change is undone already, so the retry answers
+	 * the vehicle as it stands and writes nothing, rather than saying the undo ended.
+	 */
+	public function testARetriedUndoOfAnUndoneChangeAnswersTheVehicleAsItStands(): void {
+		$uuid = $this->vehicle();
+		$this->trip($uuid, 0, ['start_odo' => 1000, 'end_odo' => 1161]);
+		['change' => $change] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		$this->units->undo(self::OWNER, $uuid, $this->token($uuid), $change);
+		$values = $this->values($uuid);
+		$trail = count($this->trail($uuid));
+
+		$again = $this->units->undo(self::OWNER, $uuid, $this->token($uuid), $change);
+
+		$this->assertSame('km', $again->getOdoUnit());
+		$this->assertSame([$values, $trail], [$this->values($uuid), count($this->trail($uuid))]);
+		$this->assertRefused('not_undoable', fn () => $this->units->undo(self::OWNER, $uuid, $this->token($uuid)));
+	}
+
+	/**
+	 * The read and the list name the newest unit change, so a client whose change lost its answer
+	 * finds the id its undo names. An edit of the vehicle is no unit change; after an undo there is
+	 * none to name, since the newest is no change the client sent.
+	 */
+	public function testTheVehicleReadNamesItsNewestUnitChange(): void {
+		$uuid = $this->vehicle();
+		$other = $this->vehicle(['plate' => 'B-UC 2']);
+		$this->assertNull($this->vehicles->find(self::OWNER, $uuid)->jsonSerialize()['unit_change']);
+
+		['vehicle' => $changed, 'change' => $change] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi']);
+		$this->vehicles->update(self::OWNER, $uuid, $this->token($uuid), ['plate' => 'B-UC 3']);
+
+		$this->assertSame($change, $changed->jsonSerialize()['unit_change']);
+		$this->assertSame($change, $this->vehicles->find(self::OWNER, $uuid)->jsonSerialize()['unit_change']);
+		$listed = array_column(array_map(static fn ($one): array => $one->jsonSerialize(), $this->vehicles->list(self::OWNER)), 'unit_change', 'uuid');
+		$this->assertSame([$uuid => $change, $other => null], $listed);
+
+		$undone = $this->units->undo(self::OWNER, $uuid, $this->token($uuid), $change);
+
+		$this->assertNull($undone->jsonSerialize()['unit_change']);
 	}
 
 	/**
@@ -440,7 +502,7 @@ class UnitChangeTest extends TestCase {
 	public function testATripDeletedSinceComesBackAfterTheUndo(): void {
 		$uuid = $this->vehicle();
 		$trip = $this->trip($uuid, 0, ['start_odo' => 1000, 'end_odo' => 1161]);
-		$vehicle = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $vehicle] = $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$deleted = $this->trips->delete(self::OWNER, $uuid, $trip->getUuid(), $this->tokens($uuid)['fleet_trips'][$trip->getUuid()]);
 
 		$this->units->undo(self::OWNER, $uuid, $vehicle->getUpdatedAt());
@@ -564,6 +626,62 @@ class UnitChangeTest extends TestCase {
 		$this->assertSame('mi', $this->vehicles->find(self::STRANGER, $uuid)->getOdoUnit());
 	}
 
+	/**
+	 * A unit change can commit between the access check and the hold. The change or the undo then
+	 * holds a vehicle that changed since the client read it: a 412 to read again. The undo must
+	 * not answer "not undoable", which would name a change the client never saw.
+	 *
+	 * @dataProvider sides
+	 */
+	public function testAUnitChangeBeforeTheHoldIsA412(string $side): void {
+		$uuid = $this->vehicle();
+		$this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi']);
+		$read = $this->vehicles->find(self::OWNER, $uuid);
+		$this->units->change(self::OWNER, $uuid, $this->token($uuid), ['volume_unit' => 'us_gal']);
+
+		try {
+			$side === 'change'
+				? $this->units->changeOf($read, self::OWNER, $read->getUpdatedAt(), ['volume_unit' => 'uk_gal'], self::OWNER)
+				: $this->units->undoOf($read, self::OWNER, $read->getUpdatedAt(), self::OWNER);
+			$this->fail('wrote on a vehicle read before another unit change');
+		} catch (StaleUpdateException) {
+		}
+		$vehicle = $this->vehicles->find(self::OWNER, $uuid);
+		$this->assertSame(['mi', 'us_gal'], [$vehicle->getOdoUnit(), $vehicle->getVolumeUnit()]);
+	}
+
+	/**
+	 * A vehicle moved to the trash between the access check and the hold is gone, as on every
+	 * route: a 412 would tell the owner that somebody wrote to it, and the re-read finds nothing.
+	 *
+	 * @dataProvider sides
+	 */
+	public function testAVehicleTrashedBeforeTheHoldIsGone(string $side): void {
+		$uuid = $this->vehicle();
+		$this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi']);
+		$read = $this->vehicles->find(self::OWNER, $uuid);
+		$this->vehicles->delete(self::OWNER, $uuid, $read->getUpdatedAt());
+
+		$this->expectException(DoesNotExistException::class);
+		$side === 'change'
+			? $this->units->changeOf($read, self::OWNER, $read->getUpdatedAt(), ['volume_unit' => 'us_gal'], self::OWNER)
+			: $this->units->undoOf($read, self::OWNER, $read->getUpdatedAt(), self::OWNER);
+	}
+
+	/**
+	 * A conversion read Logbook Mode on, and the owner switched it off before the hold: the copy
+	 * read before would refuse with `logbook_kept`, a state the vehicle no longer has.
+	 */
+	public function testLogbookModeSwitchedOffBeforeTheHoldIsA412(): void {
+		$uuid = $this->vehicle(['jurisdiction' => 'de']);
+		$this->vehicles->update(self::OWNER, $uuid, $this->token($uuid), ['logbook_mode' => true]);
+		$read = $this->vehicles->find(self::OWNER, $uuid);
+		$this->vehicles->update(self::OWNER, $uuid, $this->token($uuid), ['logbook_mode' => false]);
+
+		$this->expectException(StaleUpdateException::class);
+		$this->units->changeOf($read, self::OWNER, $read->getUpdatedAt(), ['volume_unit' => 'us_gal', 'convert' => ['volume_unit']], self::OWNER);
+	}
+
 	/** @return array<string, array{string}> */
 	public static function sides(): array {
 		return ['the change' => ['change'], 'the undo' => ['undo']];
@@ -615,7 +733,7 @@ class UnitChangeTest extends TestCase {
 		$this->assertRefused('logbook_kept', fn () => $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]));
 		$this->assertSame(['km', $values], [$this->vehicles->find(self::OWNER, $uuid)->getOdoUnit(), $this->values($uuid)]);
 
-		$this->assertSame('mi', $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi'])->getOdoUnit());
+		$this->assertSame('mi', $this->units->change(self::OWNER, $uuid, $this->token($uuid), ['odo_unit' => 'mi'])['vehicle']->getOdoUnit());
 		$this->assertSame($values, $this->values($uuid));
 	}
 

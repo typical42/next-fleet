@@ -208,6 +208,19 @@ class LogbookExportTest extends TestCase {
 		$this->assertStringNotContainsString('Meilen', (string)$kmPage->evaluate('string(//body)'));
 	}
 
+	/** A German vehicle counting engine hours prints its logbook in hours, with no kilometres. */
+	public function testACounterOfHoursPrintsItsLogbookInHours(): void {
+		$h = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-TR 136', 'jurisdiction' => 'de', 'odo_unit' => 'h'])->getUuid();
+		$this->trip($h, gmmktime(8, 0, 0, 1, 10, $this->year), ['start_odo' => 1200, 'end_odo' => 1206]);
+
+		[$lines, $page] = $this->printed($h, $this->year);
+		$headers = array_map(static fn (\DOMNode $th): string => trim($th->textContent), iterator_to_array($page->query('//table/thead/tr/th') ?: []));
+
+		$this->assertSame(['Betriebsstundenstand Beginn', 'Betriebsstundenstand Ende', 'Betriebsstunden', 'Abfahrtsort'], array_slice($headers, 2, 4));
+		$this->assertStringContainsString('1.2001.2066', $lines[0]);
+		$this->assertStringContainsString('zählt Betriebsstunden, keine Kilometer', (string)$page->evaluate('string(//body)'));
+	}
+
 	/**
 	 * A country nobody has written prints a plain listing (the generic profile), built by the app's
 	 * container with the reader's `IL10N`. Nextcloud's formatter has to read the trip's own offset:
@@ -284,8 +297,8 @@ class LogbookExportTest extends TestCase {
 	}
 
 	/**
-	 * Late is judged at export: a far-future `ended_at` stopped the clock the void stored its flag
-	 * by, and the trip's own `created_at` restarts it. The stored flag says no; the line says late.
+	 * A far-future `ended_at` does not stop the clock: it runs from when the trip was entered. The
+	 * flag the void stored and the line agree (LockDelay).
 	 */
 	public function testAVoidOfATripEndingFarAheadIsLateFromWhenTheTripWasEntered(): void {
 		$uuid = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 138', 'jurisdiction' => 'de'])->getUuid();
@@ -304,6 +317,8 @@ class LogbookExportTest extends TestCase {
 
 		$this->assertCount(1, $lines);
 		$this->assertStringContainsString('Nachträglich annulliert am', $lines[0]);
+		$rows = \OCP\Server::get(AuditMapper::class)->findForEntity(Audit::TRIP, (int)$trip->getId());
+		$this->assertSame(['voided' => true], array_column(array_map(static fn (Audit $row): array => $row->getDiffJson(), array_slice($rows, -1)), 'late', 'change'));
 	}
 
 	/**
@@ -435,7 +450,7 @@ class LogbookExportTest extends TestCase {
 
 	/**
 	 * Each period names the plate the vehicle carried in it, and when a new one took over inside it:
-	 * the header's plate is today's, and an auditor matches trips to the plate on the receipts.
+	 * an auditor matches trips to the plate on the receipts.
 	 */
 	public function testEachPeriodNamesThePlatesValidInIt(): void {
 		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 140', 'jurisdiction' => 'de']);
@@ -461,6 +476,36 @@ class LogbookExportTest extends TestCase {
 		// No session reads it, so the reader's zone is the server's default: UTC on a dev instance.
 		$this->assertStringEndsWith('Kennzeichen B-XY 140, ab dem 01.04.' . $year . ', 00:00 UTC+00:00 B-XY 141', $periods[0]);
 		$this->assertStringEndsWith('Kennzeichen B-XY 142', $periods[1]);
+	}
+
+	/**
+	 * A past year reads as the vehicle stood in it: a plate and a country changed this year leave
+	 * last year's page German, named by the plate it carried, and its trip still lacking what the
+	 * German rules ask for.
+	 */
+	public function testAPastYearIsPrintedAsTheVehicleStoodInIt(): void {
+		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 144', 'jurisdiction' => 'de', 'logbook_mode' => true]);
+		$uuid = $vehicle->getUuid();
+		$year = $this->year - 1;
+		$this->trip($uuid, gmmktime(8, 0, 0, 3, 10, $year), ['start_odo' => 120000, 'end_odo' => 120450, 'purpose' => null]);
+		// The mode holds from when the vehicle was created, so the trip set off under it.
+		$db = \OCP\Server::get(IDBConnection::class);
+		$qb = $db->getQueryBuilder();
+		$qb->update('fleet_vehicles')
+			->set('created_at', $qb->createNamedParameter(gmmktime(0, 0, 0, 1, 1, $year), $qb::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$vehicle->getId(), $qb::PARAM_INT)));
+		$qb->executeStatement();
+		$was = $this->vehicles->find(self::AUTHOR, $uuid);
+		$this->vehicles->update(self::AUTHOR, $uuid, $was->getUpdatedAt(), ['plate' => 'B-XY 145', 'jurisdiction' => 'generic']);
+
+		[$lines, $page] = $this->printed($uuid, $year);
+
+		$this->assertSame('Fahrtenbuch ' . $year, (string)$page->evaluate('string(//h1)'));
+		$this->assertSame('KennzeichenB-XY 144', trim((string)$page->evaluate('string(//header/dl/dt[1])') . (string)$page->evaluate('string(//header/dl/dd[1])')));
+		$this->assertStringContainsString('Unvollständig', $lines[0]);
+
+		[, $now] = $this->printed($uuid, $this->year);
+		$this->assertStringContainsString('B-XY 145', (string)$now->evaluate('string(//header/dl)'));
 	}
 
 	private function renamed(string $uuid, string $plate): void {

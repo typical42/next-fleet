@@ -32,8 +32,9 @@ import { CONSUMPTION, DISTANCE, GAS, VOLUME, unitsOf } from '../utils/units.js'
 import { OFF_ROAD, REGISTRATION_HELP, addOnOptions, bodyOptions, categoryOptions, filterOptions, joinBody, joinCategory, splitBody, splitCategory, takesAddOn, typeOfCategory } from '../utils/registration.js'
 import { INSPECTION, inspectionOf, rewrite } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
-import { newUuid } from '../utils/uuid.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { retriedCreate, retriedEdit } from '../utils/retried.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/**
@@ -99,8 +100,19 @@ const refused = ref(null)
 const created = ref(null)
 
 // The two rows a create writes, named before they are sent: an answer lost on the way leaves the
-// row written, and the retry is then that row again (docs/api.md#retried-creates).
-const clientUuids = { vehicle: newUuid(), reading: newUuid() }
+// row written, and the retry is then that row again, with what was corrected written over it
+// (docs/api.md#retried-creates).
+const creations = { vehicle: retriedCreate(), reading: retriedCreate() }
+// And the two an edit writes, each knowing its own try whose answer was lost (retriedEdit()).
+const editions = { vehicle: retriedEdit(), interval: retriedEdit() }
+
+/**
+ * When the first Reading was last sent: a retry after a lost answer is that Reading, and keeps
+ * the moment (src/components/entry/useOdometerFields.js).
+ *
+ * @type {{at: number, off: number}|null}
+ */
+let readingTaken = null
 
 /** The countries the server registers, read once the sheet is up. @type {import('vue').Ref<{ key: string, name: string }[]>} */
 const countries = ref([])
@@ -249,8 +261,51 @@ const approvalChoice = computed(() => chosen(approvalRules.value, approvalRule.v
 // offers Take it now per driver only then.
 const approves = computed(() => approvalRule.value === 'always' || (approvalRule.value === 'default' && ownerApproval.value))
 // The fleet settings wait for somebody else to have had access: a freelancer's own car shows none
-// (docs/adr/0012-nextfleet-also-serves-a-small-fleet.md). Hidden, they still save as they were.
-const everShared = computed(() => props.vehicle?.ever_granted === true)
+// (docs/adr/0012-nextfleet-also-serves-a-small-fleet.md). Either read can say so first: a re-read
+// after a refused save (current()), or the vehicle the screen reads again after the first grant.
+const everShared = computed(() => held.value?.ever_granted === true || props.vehicle?.ever_granted === true)
+
+/**
+ * The read the hidden fields last took. A unit that differs from it was picked while its field
+ * showed, and a read does not take it back.
+ *
+ * @type {any}
+ */
+let followed = props.vehicle
+
+/**
+ * A field the sheet hides is nobody's choice on this screen, so it takes each newer read: a save
+ * writes it as last read, never back over a change made elsewhere, and it shows as stored once it
+ * appears. A unit picked before its field hid stays, as on the entry sheet; the fleet settings
+ * never showed, so they hold no pick. Nothing is typed, so an untouched sheet stays untouched.
+ *
+ * @param {any} fresh - the vehicle just read
+ * @param {boolean} hours - whether an hour counter hides the consumption, before this read or after
+ */
+function followHidden(fresh, hours) {
+	if (!fresh || (fresh.updated_at ?? 0) < (followed?.updated_at ?? 0)) {
+		return
+	}
+	const untouched = pristine.value
+	if (followed?.ever_granted !== true) {
+		costsShared.value = fresh.costs_shared !== false
+		bookingNotices.value = fresh.booking_notices ?? []
+		approvalRule.value = fresh.booking_approval_rule ?? 'default'
+	}
+	if (!takesCng.value && gasUnit.value?.id === followed?.gas_unit) {
+		gasUnit.value = chosen(gases.value, fresh.gas_unit) ?? gasUnit.value
+	}
+	if (hours && consumptionUnit.value?.id === followed?.consumption_unit) {
+		consumptionUnit.value = chosen(consumptions.value, fresh.consumption_unit) ?? consumptionUnit.value
+	}
+	followed = fresh
+	if (untouched) {
+		untyped.value = typed()
+	}
+}
+// The screen's copy, read again after the first grant (granted()) or by a refresh. The re-read of a
+// refused save follows in the watch on `held` below.
+watch(() => props.vehicle, (fresh) => followHidden(fresh, odoUnit.value?.id === 'h'), { flush: 'sync' })
 // The default a new entry takes, of the owner's list (docs/api.md#cost-centres). Asked only where the
 // owner uses cost centres; hidden, it saves as it was read.
 const offersCentres = computed(() => props.vehicle?.uses_cost_centres === true)
@@ -290,13 +345,16 @@ const showsFrozen = computed(() => frozen.value.odo_unit || frozen.value.volume_
 const keptCounter = ref(false)
 
 // A frozen unit goes back as the vehicle now held has it: its field is read-only, and a value from
-// before a re-read would be refused again. Sync, so the save right after the re-read sends it.
+// before a re-read would be refused again. A hidden field follows too (followHidden()). Sync, so
+// the save right after the re-read sends both.
 watch(held, (fresh) => {
+	const hours = odoUnit.value?.id === 'h'
 	for (const [field, [select, options]] of Object.entries(UNIT_FIELDS)) {
 		if (fresh?.units_frozen?.[/** @type {'odo_unit'|'volume_unit'|'gas_unit'} */ (field)] === true) {
 			select.value = chosen(options.value, /** @type {any} */ (fresh)[field]) ?? select.value
 		}
 	}
+	followHidden(fresh, hours || odoUnit.value?.id === 'h')
 }, { flush: 'sync' })
 
 /**
@@ -358,8 +416,8 @@ function typed() {
 		approvalRule.value, costCentre.value,
 	])
 }
-const untyped = typed()
-const pristine = computed(() => typed() === untyped)
+const untyped = ref(typed())
+const pristine = computed(() => typed() === untyped.value)
 
 // The disposal day belongs to a disposed vehicle only; fields() clears it for any other.
 const disposing = computed(() => lifecycle.value?.id === 'disposed')
@@ -413,11 +471,12 @@ const action = computed(() => {
 	return editing.value ? t('nextfleet', 'Save') : t('nextfleet', 'Add vehicle')
 })
 
-// An error is something the user has to answer for; a warning cost them nothing.
-const note = computed(() => {
+// An error is something the user has to answer for; a warning cost them nothing. What a create
+// that landed adds comes after (note).
+const said = computed(() => {
 	// Only the second write of a create can be repeated: the vehicle is already there.
 	if (failure.value) {
-		return created.value
+		return created.value && !creations.reading.landed.value
 			? { type: 'warning', text: t('nextfleet', 'The vehicle was added, but its counter reading was not: {reason}', { reason: failure.value }) }
 			: { type: 'error', text: failure.value }
 	}
@@ -434,6 +493,12 @@ const note = computed(() => {
 
 	return { type: 'error', text: '' }
 })
+
+// A refused correction after the retry, whatever refused it, leaves the vehicle or the first Reading
+// the lost try wrote standing.
+const note = computed(() => (said.value.text !== '' && (creations.vehicle.behind.value || creations.reading.behind.value)
+	? { ...said.value, text: `${said.value.text} ${t('nextfleet', 'This was saved already, without your last changes.')}` }
+	: said.value))
 
 /**
  * The countries an edit picks from and the owner's default, read from the settings route. The
@@ -544,7 +609,7 @@ async function writeInterval() {
 	}
 
 	try {
-		inspected.value = await store.revise(props.vehicle.uuid, 'reminder', reminder, { ...rewrite(reminder), recur_months: interval.value.id })
+		inspected.value = await store.revise(props.vehicle.uuid, 'reminder', reminder, { ...rewrite(reminder), recur_months: interval.value.id }, editions.interval)
 	} catch (error) {
 		if (!(error instanceof ConflictError)) {
 			throw error
@@ -666,7 +731,7 @@ async function attempt(work, kind) {
 				props.vehicle && may(props.vehicle, 'own') ? t('nextfleet', 'Cancel, then use "Change units…" instead.') : '',
 			].filter(Boolean).join(' ')
 		} else {
-			failure.value = REFUSALS[error.message]?.() ?? error.message
+			failure.value = REFUSALS[error.message]?.() ?? failureWords(error)
 		}
 	} finally {
 		saving.value = false
@@ -722,7 +787,14 @@ async function write() {
 	}
 
 	await writeInterval()
-	const saved = await store.save({ ...vehicle, ...changed })
+	const saved = await editions.vehicle.send(
+		changed,
+		vehicle,
+		(row, sent) => store.save({ ...row, ...sent }),
+		() => getVehicle(vehicle.uuid),
+	)
+	// A lost try that landed is answered by the read back, which store.save() did not see.
+	store.upsert(saved)
 	if ((vehicle.logbook_mode === true) !== (saved.logbook_mode === true)) {
 		// A flip answers the overview's logbook question too (src/components/CompleteHint.vue).
 		// Silent: an unstored answer costs one more question.
@@ -741,6 +813,8 @@ async function erase() {
 
 /** The create: five fields, then the counter as a first Reading. */
 async function add() {
+	// Nothing to read back, unlike current() (docs/ui.md#the-entry-sheet-in-detail).
+	refused.value = null
 	// Judged before anything is written: an unreadable counter is a question for the driver, not a
 	// vehicle created without it.
 	const number = counter.value.trim() === '' ? null : parseWhole(counter.value)
@@ -749,25 +823,31 @@ async function add() {
 	}
 
 	if (created.value === null) {
-		created.value = await store.create({
-			plate: plate.value,
-			display_name: displayName.value,
-			manufacturer: manufacturer.value,
-			model: model.value,
-			engine: engine.value?.id ?? '',
-			vehicle_type: vehicleType.value?.id ?? '',
-			...unitsToSend(),
-			client_uuid: clientUuids.vehicle,
-		})
+		created.value = await creations.vehicle.send(
+			{
+				plate: plate.value,
+				display_name: displayName.value,
+				manufacturer: manufacturer.value,
+				model: model.value,
+				engine: engine.value?.id ?? '',
+				vehicle_type: vehicleType.value?.id ?? '',
+				...unitsToSend(),
+			},
+			(sent) => store.create(sent),
+			(row, corrected) => store.save({ ...row, ...corrected }),
+		)
 	}
 
 	if (number !== null) {
-		await store.createReading(created.value.uuid, {
-			value: number,
-			read_at: Math.floor(Date.now() / 1000),
-			read_at_off: -new Date().getTimezoneOffset(),
-			client_uuid: clientUuids.reading,
-		})
+		const vehicle = created.value.uuid
+		if (readingTaken === null || !creations.reading.unsure.value) {
+			readingTaken = { at: Math.floor(Date.now() / 1000), off: -new Date().getTimezoneOffset() }
+		}
+		await creations.reading.send(
+			{ value: number, read_at: readingTaken.at, read_at_off: readingTaken.off },
+			(sent) => store.createReading(vehicle, sent),
+			(row, corrected) => store.revise(vehicle, 'odometer', row, corrected),
+		)
 	}
 
 	emit('created', created.value)
@@ -923,10 +1003,15 @@ function chosen(options, id) {
 				<NcSelect v-model="engine"
 					:options="engines"
 					:input-label="t('nextfleet', 'Engine')"
-					:disabled="saving || !!created"
+					:disabled="saving || !!created || creations.vehicle.unsure.value"
 					:searchable="false"
 					:calculate-position="placeDropdown"
 					label="label" />
+				<!-- The retry's edit derives no energies from the engine (VehicleService::insert()),
+				     so an engine changed after a lost answer would leave the lost try's. -->
+				<p v-if="creations.vehicle.unsure.value" class="sheet__wide sheet__hint">
+					{{ t('nextfleet', 'The last save may have gone through, so the engine stays until a save succeeds.') }}
+				</p>
 				<!-- Type and unit sit with the counter on a create, because the number means
 				     nothing without them. Both come prefilled, so they cost no field
 				     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->

@@ -19,6 +19,12 @@ use OCP\Security\ISecureRandom;
  * @template-extends BaseMapper<OdoReading>
  */
 class OdoReadingMapper extends BaseMapper {
+	/**
+	 * The tables of the entries whose Readings an edit before 1.1.0 wrote under the editor
+	 * (OdometerService::followEntry()), by source type. A trip's never moved from its author.
+	 */
+	private const ENTRIES = [OdoReading::ENERGY => 'fleet_energy', OdoReading::MAINTENANCE => 'fleet_maintenance'];
+
 	public function __construct(IDBConnection $db, ITimeFactory $time, ISecureRandom $random) {
 		parent::__construct($db, $time, $random, 'fleet_odo_readings', OdoReading::class);
 	}
@@ -265,6 +271,78 @@ class OdoReadingMapper extends BaseMapper {
 		$reading->setFlagged($flagged);
 		$reading->setUpdatedAt($now);
 		$reading->resetUpdatedFields();
+	}
+
+	/**
+	 * Gives a Reading to the account it belongs to by rule 5: one left under an erased author, to
+	 * the account writing it again (OdometerService::answerable()), and one an edit before 1.1.0
+	 * wrote under the editor, to the entry's author (ReadingAuthors). The only write of `created_by`
+	 * after the insert besides an erasure's, so updateChecked() keeps refusing it. The token moves,
+	 * as `created_by` is on the wire; a checked write after it in the same transaction checks the
+	 * moved one.
+	 */
+	public function reown(OdoReading $reading, string $owner): void {
+		$reading->setCreatedBy($owner);
+		$reading->setUpdatedAt(max($this->time->getTime(), $reading->getUpdatedAt() + 1));
+		$this->writeOnly($reading, ['createdBy', 'updatedAt'])->executeStatement();
+		$reading->resetUpdatedFields();
+	}
+
+	/**
+	 * Every vehicle with a Reading findAnyOffAuthor() finds.
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsOffAuthor(): array {
+		$ids = [];
+		foreach (self::ENTRIES as $sourceType => $entries) {
+			$qb = $this->offAuthor($sourceType, $entries);
+			$qb->selectDistinct('r.vehicle_id');
+			$result = $qb->executeQuery();
+			$ids = [...$ids, ...array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN))];
+			$result->closeCursor();
+		}
+		$ids = array_values(array_unique($ids));
+		sort($ids);
+
+		return $ids;
+	}
+
+	/**
+	 * Every Reading of a fill-up or a maintenance record on the vehicle, live or deleted, whose
+	 * author is not the entry's (ReadingAuthors).
+	 *
+	 * @return list<array{OdoReading, string}> each Reading with its entry's author
+	 */
+	public function findAnyOffAuthor(int $vehicleId): array {
+		$found = [];
+		foreach (self::ENTRIES as $sourceType => $entries) {
+			$qb = $this->offAuthor($sourceType, $entries);
+			$qb->select('r.*')
+				->selectAlias('e.created_by', 'entry_author')
+				->andWhere($qb->expr()->eq('r.vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+				->orderBy('r.id');
+			$result = $qb->executeQuery();
+			while (($row = $result->fetch()) !== false) {
+				$author = (string)$row['entry_author'];
+				unset($row['entry_author']);
+				$found[] = [$this->mapRowToEntity($row), $author];
+			}
+			$result->closeCursor();
+		}
+
+		return $found;
+	}
+
+	/** The Readings of one kind of entry whose author is not the entry's; the caller selects. */
+	private function offAuthor(string $sourceType, string $entries): IQueryBuilder {
+		$qb = $this->db->getQueryBuilder();
+		$qb->from($this->tableName, 'r')
+			->innerJoin('r', $entries, 'e', $qb->expr()->eq('e.id', 'r.source_id'))
+			->where($qb->expr()->eq('r.source_type', $qb->createNamedParameter($sourceType)))
+			->andWhere($qb->expr()->neq('r.created_by', 'e.created_by'));
+
+		return $qb;
 	}
 
 	/**

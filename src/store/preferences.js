@@ -108,8 +108,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
-	 * The dismissal being written, if one is. The route replaces the whole list, so two at once
-	 * would each send it without the other's, and the second answer would undo the first.
+	 * The dismissal being written, if one is. Each answer carries the whole list and replaces this
+	 * store's copy, so two at once could land out of order, and the older answer would hide the
+	 * newer dismissal until the next read.
 	 *
 	 * @type {Promise<void>}
 	 */
@@ -154,9 +155,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
 	}
 
 	/**
-	 * What is stored is read first: the route replaces the whole list
-	 * (lib/Service/Account/PreferencesService.php), so a write off an unread list would drop every earlier
-	 * dismissal.
+	 * Sends only the vehicle it adds: the server adds it to the stored list and answers the whole
+	 * (lib/Service/Account/PreferencesService.php), so a dismissal another tab stored stays. The
+	 * list is read first only to skip a dismissal it already holds.
 	 *
 	 * @param {string} key - the preference holding the list
 	 * @param {import('vue').Ref<string[]>} list - this store's copy of it
@@ -172,7 +173,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
 			return
 		}
 
-		hold(await savePreferences({ [key]: [...list.value, uuid] }))
+		hold(await savePreferences({ [key]: [uuid] }))
 	}
 
 	/**

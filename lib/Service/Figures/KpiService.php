@@ -63,9 +63,9 @@ class KpiService {
 	/**
 	 * One year of a vehicle, as v1 serves it: the header's figures for all of it, and each month's
 	 * cost. The months are cut at midnight in the zone the client names: a month starts at midnight
-	 * where the person is. A month with no rows has the null cost `CostService` gives any empty
-	 * period. The year's CO₂ is read at the reader's own grid factor: whoever looks at a shared car
-	 * states the tariff they know.
+	 * where the person is, and only the client knows where that is. A month with no rows has the
+	 * null cost `CostService` gives any empty period. The year's CO₂ is read at the reader's own
+	 * grid factor: whoever looks at a shared car states the tariff they know.
 	 *
 	 * @param string $year four digits, as the route carries it
 	 * @param array<string, mixed> $fields `tz`, an IANA zone; `net` as for `of()`

@@ -293,6 +293,7 @@ class SeedCommandTest extends TestCase {
 			$this->createMock(GrantNotices::class),
 			$this->createMock(BookingNotices::class),
 			$this->createMock(BookingMapper::class),
+			$this->createMock(BookingService::class),
 			$time,
 			$this->users,
 			$this->createMock(MoneyRows::class),

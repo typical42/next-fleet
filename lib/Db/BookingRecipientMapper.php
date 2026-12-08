@@ -14,8 +14,8 @@ use OCP\IDBConnection;
 use OCP\Security\ISecureRandom;
 
 /**
- * Rows go for good rather than softly: nothing undoes a removal, and the unique index would
- * refuse adding a person again beside a hidden row.
+ * Rows go for good rather than softly: nothing undoes a removal. No unique index keeps out a
+ * double; RecipientService::addBooking() does, under the vehicle's hold.
  *
  * @template-extends BaseMapper<BookingRecipient>
  */

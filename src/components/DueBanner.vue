@@ -13,6 +13,7 @@ import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
 import { dayWords, dueWords, INSPECTION, inspectionOf, light, openByUrgency, reminderTitle, stateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -87,7 +88,7 @@ async function reload() {
 		}
 	} catch (error) {
 		if (mine === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	}
 }

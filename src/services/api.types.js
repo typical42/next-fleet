@@ -46,6 +46,8 @@
  * @property {'default'|'always'|'never'} [booking_approval_rule] - whether it does as the owner's
  *   default says, always or never; the owner's to change
  * @property {number} [created_at] - when it was created, seconds
+ * @property {number|null} [deleted_at] - when it went to the trash, seconds; a retry's answer can
+ *   carry one (docs/api.md#retried-creates)
  * @property {string[]} [may] - what the session may do on it: `view`, `log`, `edit`, `delete`,
  *   `own`, `costs`, `take_now` (CONTEXT.md, Vehicle Access), and `book` - `log` on a car in service; the
  *   server's answer, never a field a client sends
@@ -63,6 +65,8 @@
  *   for one; the server's answer
  * @property {{odo_unit: boolean, volume_unit: boolean, gas_unit: boolean}} [units_frozen] - the
  *   units the edit refuses, because values are recorded in them
+ * @property {number|null} [unit_change] - the id of the newest unit change, null where that is an
+ *   undo; told the owner only, else null
  */
 
 /**
@@ -91,6 +95,8 @@
  * @property {number} started_at_off - the UTC offset it set off at, minutes
  * @property {number} ended_at - when it arrived, seconds
  * @property {number} ended_at_off - the UTC offset it arrived at, minutes
+ * @property {string|null} [started_at_tz] - the IANA zone it set off in, where one was named
+ * @property {string|null} [ended_at_tz] - the IANA zone it arrived in, where one was named
  * @property {number|null} start_odo - the counter the driver claims it set off on
  * @property {number|null} end_odo - the counter it ended on
  * @property {number|null} distance - the kilometres it covered, when no counter was read
@@ -150,6 +156,7 @@
  * @property {'trip'|'odometer'|'energy'|'maintenance'|'expense'} type - which key the Entry is under
  * @property {number} occurred_at - when it happened, seconds; a trip is placed where it set off
  * @property {number} occurred_at_off - the UTC offset it happened at, minutes
+ * @property {string|null} [occurred_at_tz] - the IANA zone it happened in, where one was named
  * @property {Trip} [trip] - the journey, when that is what this row is
  * @property {Reading} [odometer] - the counter reading, when that is what this row is
  * @property {Energy} [energy] - the fill-up, when that is what this row is
@@ -482,18 +489,24 @@
  * @property {number} starts_at_off - the UTC offset it was planned at, minutes
  * @property {number} ends_at - the second after the last
  * @property {number} ends_at_off - the UTC offset it was planned at, minutes
+ * @property {string|null} [starts_at_tz] - the IANA zone its start was planned in, where one was named
+ * @property {string|null} [ends_at_tz] - the IANA zone its end was planned in, where one was named
  * @property {string|null} purpose - what it is for
  * @property {'booked'|'out'|'returned'|'cancelled'} state - where it stands
  * @property {number|null} out_at - when the car was taken, seconds
  * @property {number|null} out_at_off - the UTC offset it was taken at, minutes
+ * @property {string|null} [out_at_tz] - the IANA zone it was taken in, where one was named
  * @property {number|null} out_odo - the main counter as it was taken
  * @property {number|null} out_level - the tank or battery as it was taken, percent
  * @property {string|null} out_notes - what the driver noted on taking it
+ * @property {string|null} out_by - who handed it over: the booker, or the owner or a manager for them
  * @property {number|null} in_at - when it was given back, seconds
  * @property {number|null} in_at_off - the UTC offset it was given back at, minutes
+ * @property {string|null} [in_at_tz] - the IANA zone it was given back in, where one was named
  * @property {number|null} in_odo - the main counter as it was given back
  * @property {number|null} in_level - the tank or battery as it was given back, percent
  * @property {string|null} in_notes - what the driver noted on giving it back
+ * @property {string|null} in_by - who took it back
  * @property {string|null} trip_uuid - the trip logged from it
  * @property {boolean} trip_voided - whether that trip was voided since; it stays tied
  * @property {TripDraft|null} trip_draft - the trip the handover describes, while a returned booking has none
@@ -528,6 +541,7 @@
  * @property {number} [level] - the tank or battery, percent
  * @property {string} [notes] - anything worth telling the next driver or the owner
  * @property {number} at_off - the UTC offset now, minutes
+ * @property {string|null} [at_tz] - the browser's IANA zone
  * @property {ShownUnits} [units] - the counter unit the sheet showed
  */
 
@@ -545,8 +559,10 @@
  * @typedef {object} TripDraft
  * @property {number} started_at - when the car was taken, seconds
  * @property {number} started_at_off - minutes
+ * @property {string|null} [started_at_tz] - the IANA zone it was taken in, where one was named
  * @property {number} ended_at - when it was given back, seconds
  * @property {number} ended_at_off - minutes
+ * @property {string|null} [ended_at_tz] - the IANA zone it was given back in, where one was named
  * @property {number} start_odo - the counter as it was taken
  * @property {number} end_odo - the counter as it was given back
  * @property {string|null} purpose - the booking's
@@ -804,6 +820,14 @@
  * @property {{uuid: string, started_at: number, started_at_off: number, distance: number, counted: number}[]} unfit -
  *   the trips with a distance and no counter pair whose converted distance no longer matches the
  *   converted counter; `counted` is what the counter gives
+ */
+
+/**
+ * A unit change made.
+ *
+ * @typedef {object} UnitChange
+ * @property {Vehicle} vehicle - the vehicle in its new units
+ * @property {number} change - the change's id, which its undo names
  */
 
 // Without an export, the file is no module and import('./api.types.js') finds nothing.

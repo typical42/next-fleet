@@ -20,7 +20,8 @@ import { may } from '../utils/access.js'
 import { formatSpan } from '../utils/dates.js'
 import { t } from '../utils/l10n.js'
 import { savePaper } from '../utils/papers.js'
-import { refusalWords } from '../utils/pool.js'
+import { cameBackAt, refusalWords, storedText } from '../utils/pool.js'
+import { failureKind, failureReason, failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -131,14 +132,7 @@ const groups = computed(() => [
 	{ key: 'past', title: t('nextfleet', 'Earlier'), list: (bookings.value ?? []).filter(past) },
 ].filter((group) => group.list.length > 0))
 
-/**
- * The counter the car last came back at, for the handover sheet to prefill: the newest return's whose
- * trip is not logged yet, which no Reading holds - a logged trip is the record.
- */
-const lastIn = computed(() => (bookings.value ?? [])
-	.filter((one) => one.state === 'returned' && one.trip_uuid === null && one.in_odo !== null && one.in_at !== null)
-	.reduce((newest, one) => (newest === null || one.in_at > newest.in_at ? one : newest), null)
-	?.in_odo ?? null)
+const lastIn = computed(() => cameBackAt(bookings.value ?? []))
 
 /**
  * Whether *Take it now* is offered: nobody holds the car this minute, none out, none booked across
@@ -167,7 +161,7 @@ async function load() {
 		}
 	} catch (error) {
 		if (question === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	}
 }
@@ -182,7 +176,7 @@ async function load() {
 async function reload() {
 	refusal.value = ''
 	await load()
-	if (!bookings.value?.find((one) => one.uuid === answering.value)?.may.includes('approve')) {
+	if (!bookings.value?.find((one) => one.uuid === answering.value)?.may.includes('decline')) {
 		answering.value = ''
 	}
 }
@@ -238,7 +232,7 @@ async function showTrip(tripUuid) {
 		}
 	} catch (error) {
 		if (uuid === props.vehicle.uuid) {
-			refusal.value = error.message
+			refusal.value = failureWords(error)
 		}
 	}
 }
@@ -260,20 +254,43 @@ async function save(booking, paper) {
 async function cancel(booking) {
 	cancelling.value = true
 	refusal.value = ''
+	let failed = null
 	try {
 		await cancelBooking(props.vehicle.uuid, booking)
 	} catch (error) {
-		refusal.value = error instanceof ConflictError
-			? t('nextfleet', 'This booking was changed somewhere else. It is shown as it now stands.')
-			: refusalWords(error.message) ?? t('nextfleet', 'The booking was not cancelled: {reason}', { reason: error.message })
+		failed = error
 	} finally {
 		cancelling.value = false
 		asking.value = ''
 	}
 	emit('changed')
 	await load()
+	if (failed !== null && !stands(failed, booking, (row) => row.state === 'cancelled')) {
+		refusal.value = failed instanceof ConflictError
+			? t('nextfleet', 'This booking was changed somewhere else. It is shown as it now stands.')
+			: refusalWords(failed.message) ?? t('nextfleet', 'The booking was not cancelled: {reason}', { reason: failureReason(failed) })
+	}
 	// A refused cancel leaves the row and its button; a done one leaves neither.
 	await ask('', booking.uuid)
+}
+
+/**
+ * Whether a write whose answer was lost went through, as far as the list read after it tells: the
+ * booking changed since it was read, to what the write makes it. Somebody else's write of the same
+ * would read the same, and "not saved" would be as false then (docs/ui.md#the-bookings-section).
+ *
+ * @param {unknown} error - why the write failed
+ * @param {import('../services/api.types.js').Booking} booking - as read before the write
+ * @param {(row: import('../services/api.types.js').Booking) => boolean} done - whether a row stands as written
+ * @return {boolean} true when it went through
+ */
+function stands(error, booking, done) {
+	if (failureKind(error) !== 'unsure') {
+		return false
+	}
+	const row = bookings.value?.find((one) => one.uuid === booking.uuid)
+
+	return row !== undefined && row.updated_at !== booking.updated_at && done(row)
 }
 
 /**
@@ -364,20 +381,28 @@ async function openAnswer(uuid, back = '') {
 async function sendAnswer(booking, answer) {
 	sending.value = true
 	refusal.value = ''
+	const said = comment.value
 	let answered = false
+	let failed = null
 	try {
-		await answerBooking(props.vehicle.uuid, booking, answer, comment.value)
+		await answerBooking(props.vehicle.uuid, booking, answer, said)
 		answered = true
 	} catch (error) {
-		refusal.value = error instanceof ConflictError
-			? t('nextfleet', 'This booking was changed somewhere else. It is shown as it now stands.')
-			: refusalWords(error.message) ?? t('nextfleet', 'The answer was not saved: {reason}', { reason: error.message })
+		failed = error
 	} finally {
 		sending.value = false
 	}
 	// A decline frees the span the header may be counting on.
 	emit('changed')
 	await load()
+	const given = { approve: 'approved', ask: 'asked', decline: 'declined' }[answer]
+	if (stands(failed, booking, (row) => row.approval === given && row.approval_by === getCurrentUser()?.uid && row.approval_comment === storedText(said))) {
+		answered = true
+	} else if (failed !== null) {
+		refusal.value = failed instanceof ConflictError
+			? t('nextfleet', 'This booking was changed somewhere else. It is shown as it now stands.')
+			: refusalWords(failed.message) ?? t('nextfleet', 'The answer was not saved: {reason}', { reason: failureReason(failed) })
+	}
 	// A refused answer keeps the comment typed for it, to send again.
 	if (answered) {
 		await openAnswer('', booking.uuid)
@@ -437,7 +462,8 @@ async function sendAnswer(booking, answer) {
 						<!-- Each label names the booking, after the words the button shows: read out of its row,
 						     "Change" says not which. -->
 						<span v-if="asking !== booking.uuid && answering !== booking.uuid" class="bookings__actions">
-							<NcButton v-if="may(booking, 'approve')"
+							<!-- Decline is offered with every answer, and alone where the booker may no longer book. -->
+							<NcButton v-if="may(booking, 'decline')"
 								class="bookings__answer-open"
 								:aria-label="t('nextfleet', 'Answer the booking {span}', { span: spanOf(booking) })"
 								@click="openAnswer(booking.uuid)">

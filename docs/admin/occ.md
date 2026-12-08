@@ -65,7 +65,7 @@ Usage: `occ nextfleet:reminders [<uid>] [--send] [--output <format>]`
 |---|---|
 | `--send` | Run the hourly reminder job now, for all accounts: the reminders, the budget warnings, then the mail digests. |
 
-If the hourly job runs at the same time as `--send`, an account can get the news in two mails.
+An account gets one mail a day, also when the hourly job runs at the same time as `--send`.
 A failed mail goes to the Nextcloud log.
 With `--send --output=json` and no account, it prints `{"sent":true}` or `{"sent":false}`.
 
@@ -139,6 +139,7 @@ Usage: `occ nextfleet:restore <vehicle>`
 Gives a live vehicle to another owner.
 The grants stay.
 The old owner keeps **Viewer**, if the account still exists.
+The old owner's bookings that are not taken yet are cancelled, unless another grant lets them book.
 Bookings need approval stays as it was: the vehicle is set to **Always** or **Never**.
 The partners on the vehicle's trips go into the new owner's partner list.
 A partner of the same name there is used; any other is copied with its address and note.
@@ -173,7 +174,7 @@ Usage: `occ nextfleet:units <vehicle> [--odo-unit <unit>] [--volume-unit <unit>]
 | `--gas-unit` | The CNG unit: `kg`, `m3` or `gge`. |
 | `--convert` | The units to convert, for example `odo_unit,volume_unit`. |
 | `--dry-run` | Show what changes and write nothing. |
-| `--undo` | Take back the newest unit change of the vehicle. This works until a value in one of its units changes, for example a new reading. It has no `--dry-run`. |
+| `--undo` | Take back the newest unit change of the vehicle. This works until a value in one of its units changes, for example a new reading. It takes no unit, no `--convert` and no `--dry-run`. |
 
 ### nextfleet:import
 

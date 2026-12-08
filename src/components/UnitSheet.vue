@@ -20,6 +20,7 @@ import { counterUnitName, formatCounter, formatEnergyAmount, gasUnitName, unitIn
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { hasFactor, unitsOf, unitsUsed } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -114,6 +115,12 @@ const step = ref(/** @type {'question'|'preview'} */ ('question'))
 const preview = ref(null)
 const busy = ref(false)
 const failure = ref('')
+/**
+ * The vehicle moved on since the sheet read its units. Its rows were read off that copy, so neither
+ * the preview nor the change is asked again here; opened again, the sheet reads the vehicle the
+ * store read after the refusal.
+ */
+const stale = ref(false)
 
 /**
  * @param {unknown} error - what a request threw
@@ -127,7 +134,7 @@ function refusal(error) {
 		return t('nextfleet', 'Somebody wrote to this vehicle since the preview. Close this window and open it again.')
 	}
 
-	return error instanceof Error ? error.message : String(error)
+	return failureWords(error)
 }
 
 /** Written nowhere, so it may be asked as often as the answers change. */
@@ -145,10 +152,12 @@ async function next() {
 	}
 }
 
-/** Back to the question, whose answers are kept. */
+/** Back to the question, whose answers are kept. A stale sheet keeps saying why it offers nothing. */
 function back() {
 	step.value = 'question'
-	failure.value = ''
+	if (!stale.value) {
+		failure.value = ''
+	}
 }
 
 /** The change. Its undo is the toast's (src/components/UndoToast.vue), so the sheet goes. */
@@ -160,6 +169,7 @@ async function run() {
 		emit('changed')
 	} catch (error) {
 		failure.value = refusal(error)
+		stale.value = error instanceof ConflictError
 	} finally {
 		busy.value = false
 	}
@@ -324,7 +334,7 @@ const rows = computed(() => {
 				<NcButton @click="requestClose">
 					{{ t('nextfleet', 'Cancel') }}
 				</NcButton>
-				<NcButton variant="primary" :disabled="!answered" @click="next">
+				<NcButton variant="primary" :disabled="!answered || stale" @click="next">
 					{{ t('nextfleet', 'Preview') }}
 				</NcButton>
 			</template>
@@ -332,7 +342,7 @@ const rows = computed(() => {
 				<NcButton :disabled="busy" @click="back">
 					{{ t('nextfleet', 'Back') }}
 				</NcButton>
-				<NcButton variant="primary" :disabled="busy || preview === null" @click="run">
+				<NcButton variant="primary" :disabled="busy || preview === null || stale" @click="run">
 					{{ t('nextfleet', 'Change units') }}
 				</NcButton>
 			</template>

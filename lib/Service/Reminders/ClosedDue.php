@@ -30,6 +30,7 @@ final class ClosedDue {
 	 * @param ?int $keptOccurrence the occurrence of the kept due, where a record below handed it up; null means $occurrence
 	 * @param ?string $nextDay the due date the close set, YYYY-MM-DD
 	 * @param ?int $nextOdo the due km the close set
+	 * @param ?int $snoozedOff the offset the snooze ends at midnight in (Snooze)
 	 */
 	public function __construct(
 		public readonly ?string $day = null,
@@ -39,7 +40,18 @@ final class ClosedDue {
 		public readonly ?int $keptOccurrence = null,
 		public readonly ?string $nextDay = null,
 		public readonly ?int $nextOdo = null,
+		public readonly ?int $snoozedOff = null,
 	) {
+	}
+
+	/** The kept snooze, if there is one. */
+	public function snooze(): ?Snooze {
+		return Snooze::at($this->snoozedUntil, $this->snoozedOff);
+	}
+
+	/** The same values with another snooze. */
+	public function snoozed(?Snooze $snooze): self {
+		return new self($this->day, $this->odo, $snooze?->until, $this->occurrence, $this->keptOccurrence, $this->nextDay, $this->nextOdo, $snooze?->off);
 	}
 
 	/**
@@ -61,12 +73,11 @@ final class ClosedDue {
 	 * an axis the person removed.
 	 */
 	public function handedFrom(self $below): self {
-		return new self(
+		return (new self(
 			$this->day === null || $below->nextDay === null ? $this->day : $below->day ?? $this->day,
 			$this->odo === null || $below->nextOdo === null ? $this->odo : $below->odo ?? $this->odo,
-			// Plain days sort as strings; null sorts first.
-			max($below->snoozedUntil, $this->snoozedUntil), $this->occurrence, $below->returnsTo(), $this->nextDay, $this->nextOdo,
-		);
+			null, $this->occurrence, $below->returnsTo(), $this->nextDay, $this->nextOdo,
+		))->snoozed(Snooze::later($below->snooze(), $this->snooze()));
 	}
 
 	/** Whether this record holds the due the lower record kept, as handedFrom() leaves it. */

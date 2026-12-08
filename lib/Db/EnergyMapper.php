@@ -23,8 +23,7 @@ class EnergyMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's fill-ups that name a station, the latest first - the history the sheet's
-	 * station field completes from (docs/ui.md#the-entry-sheet-in-detail). Bounded: suggestions
-	 * come from the recent past.
+	 * station field completes from. Bounded: suggestions come from the recent past.
 	 *
 	 * @return list<Energy>
 	 */

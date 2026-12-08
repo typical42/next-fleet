@@ -17,17 +17,22 @@ use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\Names;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IDBConnection;
 use OCP\IGroup;
 use OCP\IGroupManager;
 use OCP\IUser;
 use OCP\IUserManager;
 use OCP\Notification\IManager;
 use OCP\Notification\INotification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
 /** Who of a vehicle's booking notice list hears of one event (docs/architecture.md#booking-notices). */
 class BookingNoticesTest extends TestCase {
+	/** An account Nextcloud no longer has, which an erasure has not renamed yet. */
+	private const GONE = 'gone';
+
 	/** @var list<array{user: string, subject: string, parameters: array<string, mixed>, object: string, id: string}> */
 	private array $sent = [];
 	/** @var list<array<string, string>> what each markProcessed() named */
@@ -198,6 +203,27 @@ class BookingNoticesTest extends TestCase {
 		$this->assertSame([['owner', BookingNotices::CANCELLED_BY_BOOKER], ['bea', Vehicle::NOTICE_CANCELLED]], $this->told());
 	}
 
+	/**
+	 * A maker with no account is nobody to tell, erased or deleted and not renamed yet: a notice
+	 * stored under the name would outlive the erasure, which does not reach the notification store.
+	 */
+	#[DataProvider('makersWithNoAccount')]
+	public function testAMakerWithNoAccountHearsNothingOfTheDriversCancel(string $maker): void {
+		$booking = $this->booking('ann');
+		$booking->setCreatedBy($maker);
+		$booking->setState(Booking::CANCELLED);
+
+		$told = $this->notices()->tellCancelledByBooker($this->vehicle(), $booking);
+
+		$this->assertSame([], $told);
+		$this->assertSame([], $this->sent);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function makersWithNoAccount(): array {
+		return ['erased' => ['erased:abcdefghij0123456789'], 'deleted, not renamed yet' => [self::GONE]];
+	}
+
 	/** Sent after the booking stands: one listener nobody can tell leaves the rest told. */
 	public function testAListenerThatCannotBeToldLeavesTheOthersTold(): void {
 		$this->listed = [$this->user('ann'), $this->user('bea'), $this->user('cem')];
@@ -328,7 +354,10 @@ class BookingNoticesTest extends TestCase {
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->expects($this->exactly($errors))->method('error');
 
-		return new BookingNotices($bookings, $recipients, new Names($this->createMock(IUserManager::class), $groups), $access, $notifications, $clock, $logger);
+		$users = $this->createMock(IUserManager::class);
+		$users->method('get')->willReturnCallback(fn (string $uid): ?IUser => $uid === self::GONE || str_starts_with($uid, 'erased:') ? null : $this->account($uid));
+
+		return new BookingNotices($bookings, $recipients, new Names($users, $groups, $this->createMock(IDBConnection::class)), $access, $notifications, $clock, $logger);
 	}
 
 	/** A notification that records itself in `sent` once it names its subject, and in `drafts` for markProcessed(). */

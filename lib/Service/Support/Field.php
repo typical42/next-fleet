@@ -219,10 +219,45 @@ final class Field {
 	 * @throws \InvalidArgumentException
 	 */
 	public static function zone(string $column, mixed $value): \DateTimeZone {
-		if (!is_string($value) || !in_array($value, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true)) {
+		if (!is_string($value) || !self::isZone($value)) {
 			throw new \InvalidArgumentException($column . ' is an IANA time zone');
 		}
 
 		return new \DateTimeZone($value);
+	}
+
+	/**
+	 * The zone a moment was stated in, which a later move of it reads its offset from
+	 * (docs/architecture.md#time): the one sent, or, left out, the one stored. Kept only where it
+	 * gives `$off` at `$at`, so it never contradicts the offset the day is judged by. A zone this
+	 * server does not know is no reason to refuse the entry: its moment just names none.
+	 *
+	 * @param array<string, mixed> $fields
+	 * @throws \InvalidArgumentException if what is sent is no name at all
+	 */
+	public static function momentZone(string $column, array $fields, ?string $stored, int $at, int $off): ?string {
+		$zone = array_key_exists($column, $fields) ? $fields[$column] : $stored;
+		if ($zone === null || $zone === '') {
+			return null;
+		}
+		if (!is_string($zone)) {
+			throw new \InvalidArgumentException($column . ' is an IANA time zone');
+		}
+		if (!self::isZone($zone)) {
+			return null;
+		}
+
+		// Within a minute: an old local mean time has seconds, which an offset in minutes rounds away.
+		$seconds = (new \DateTimeZone($zone))->getOffset(new \DateTimeImmutable('@' . $at));
+
+		return abs($seconds - $off * 60) < 60 ? $zone : null;
+	}
+
+	private static function isZone(string $name): bool {
+		/** @var array<string, true>|null $known */
+		static $known = null;
+		$known ??= array_fill_keys(\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true);
+
+		return isset($known[$name]);
 	}
 }

@@ -34,8 +34,9 @@ const { twoCounters, reads, readOther, counter } = props.fields
 			:label="t('nextfleet', 'Engine hours')"
 			:disabled="saving" />
 	</NcRadioGroup>
+	<!-- An hour Reading kept after hours were switched off is still hours, and no chooser says so. -->
 	<NcTextField v-model="counter"
-		:label="t('nextfleet', 'Counter reading')"
+		:label="!twoCounters && reads === 'second' ? t('nextfleet', 'Engine hours') : t('nextfleet', 'Counter reading')"
 		:disabled="saving"
 		inputmode="numeric"
 		autofocus />

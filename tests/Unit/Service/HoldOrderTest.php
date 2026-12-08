@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Service;
 
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
+use OCA\NextFleet\Db\AccountTables;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
@@ -37,9 +38,11 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
+use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Jurisdiction\IServiceTemplates;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
+use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\Pending;
 use OCA\NextFleet\Service\Account\Sharable;
@@ -58,6 +61,7 @@ use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\LogbookPeriods;
 use OCA\NextFleet\Service\Pool\BudgetService;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Pool\CostCentreService;
@@ -74,10 +78,12 @@ use OCA\NextFleet\Service\Reminders\UserZone;
 use OCA\NextFleet\Service\Units\UnitDefaults;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\BackgroundJob\IJobList;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\IUser;
 use OCP\IUserManager;
+use OCP\Security\ISecureRandom;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -209,7 +215,10 @@ class HoldOrderTest extends TestCase {
 	 */
 	private function rows(string $class, \OCA\NextFleet\Db\BaseEntity $found): MockObject {
 		$mapper = $this->createMock($class);
-		$mapper->method('findAnyByUuid')->willReturnCallback($this->noted('client uuid', static fn () => throw new DoesNotExistException('none')));
+		// The row's own uuid is a delete looking it up in any state; any other a create's client uuid.
+		$mapper->method('findAnyByUuid')->willReturnCallback(fn (string $uuid): \OCA\NextFleet\Db\BaseEntity => $uuid === self::ROW
+			? $this->noted('find', $found)()
+			: $this->noted('client uuid', static fn () => throw new DoesNotExistException('none'))());
 		$mapper->method('findOnVehicle')->willReturnCallback($this->noted('find', $found));
 		$mapper->method('findAnyOnVehicle')->willReturnCallback($this->noted('find', $found));
 		$mapper->method('insert')->willReturnCallback($this->noted('insert', self::inserted()));
@@ -231,8 +240,8 @@ class HoldOrderTest extends TestCase {
 	private function entry(string $kind, string $action, array $fields): void {
 		$this->calls = [];
 		$service = match ($kind) {
-			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->createMock(CostsShown::class), $this->createMock(CostCentreLinks::class)),
-			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shownExpenses(), $this->createMock(CostCentreLinks::class)),
+			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class)),
+			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class)),
 			'maintenance' => $this->workshop(),
 		};
 		match ($action) {
@@ -243,8 +252,8 @@ class HoldOrderTest extends TestCase {
 		};
 	}
 
-	/** The real rule, read off the owner's `may`: every expense is there for them. */
-	private function shownExpenses(): CostsShown {
+	/** The real rule, read off the owner's `may`: every amount is there for them. */
+	private function shown(): CostsShown {
 		return new CostsShown(new VehicleAccess($this->createMock(AccessMapper::class), $this->createMock(IUserManager::class), $this->createMock(IGroupManager::class)));
 	}
 
@@ -315,12 +324,29 @@ class HoldOrderTest extends TestCase {
 		}
 	}
 
-	private function pool(Booking $found): BookingService {
+	/**
+	 * A BookingService over one booking, whose booker bob, named by the owner, exists or not; and
+	 * whoever is asked may book or not.
+	 */
+	private function pool(Booking $found, bool $exists = true, bool $mayBook = true): BookingService {
 		$bookings = $this->rows(BookingMapper::class, $found);
 		$bookings->method('findLiveOverlapping')->willReturnCallback($this->noted('overlapping', []));
 		$bookings->method('findOut')->willReturnCallback($this->noted('out'));
 		$access = $this->createMock(VehicleAccess::class);
 		$access->method('mayBooking')->willReturn(true);
+		$access->method('mayApprove')->willReturn(true);
+		$access->method('may')->willReturnCallback(function (string $userId, string $operation) use ($mayBook): bool {
+			$this->calls[] = $operation === VehicleAccess::TAKE_NOW ? 'take now' : 'may';
+
+			return $mayBook;
+		});
+		$users = $this->createMock(IUserManager::class);
+		// Cached, as Nextcloud keeps it per process: the hold asks past it.
+		$users->method('userExists')->willReturn(true);
+		$names = $this->createMock(Names::class);
+		$names->method('spelled')->willReturn('bob');
+		$names->method('existsNow')->willReturnCallback($this->noted('exists', $exists));
+		$this->vehicles->method('findAnyById')->willReturn($this->vehicle);
 
 		return new BookingService(
 			$bookings,
@@ -328,8 +354,8 @@ class HoldOrderTest extends TestCase {
 			$this->gate,
 			$this->vehicles,
 			$access,
-			$this->createMock(IUserManager::class),
-			$this->createMock(Names::class),
+			$users,
+			$names,
 			$this->createMock(BookingNotices::class),
 			$this->clock(),
 			$this->createMock(UserZone::class),
@@ -357,7 +383,83 @@ class HoldOrderTest extends TestCase {
 
 		$this->pool($this->booking(Booking::BOOKED))->book(self::OWNER, self::VEHICLE, $span + ['client_uuid' => self::CLIENT_UUID]);
 
-		$this->assertSame(['begin', 'hold', 'client uuid', 'overlapping', 'insert', 'commit'], $this->transaction());
+		$this->assertSame(['begin', 'hold', 'client uuid', 'may', 'overlapping', 'insert', 'commit'], $this->transaction());
+	}
+
+	/**
+	 * Whom a booking is for is asked again under the hold (BookingService::mayStillBook()): a
+	 * revoke that committed after the gate's check cancelled the booker's bookings and would
+	 * leave this one standing, and an erasure would leave a raw uid a new account could take.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider bookers
+	 */
+	public function testABookingAsksAfterItsBookerUnderTheHold(bool $exists, bool $mayBook, array $expected): void {
+		$span = ['starts_at' => self::NOW + 3600, 'starts_at_off' => 120, 'ends_at' => self::NOW + 7200, 'ends_at_off' => 120];
+		$service = $this->pool($this->booking(Booking::BOOKED), $exists, $mayBook);
+
+		try {
+			$service->book(self::OWNER, self::VEHICLE, $span + ['user_id' => 'bob']);
+		} catch (\InvalidArgumentException) {
+			// A booker gone or no longer allowed, refused under the hold.
+		}
+
+		$begin = array_search('begin', $this->calls, true);
+		$this->assertIsInt($begin);
+		$this->assertSame($expected, array_slice($this->calls, $begin));
+	}
+
+	/** @return iterable<string, array{bool, bool, list<string>}> */
+	public static function bookers(): iterable {
+		// The last `may` is the answer's: whether the booker may still book decides what it offers.
+		yield 'still there' => [true, true, ['begin', 'hold', 'exists', 'may', 'overlapping', 'insert', 'commit', 'may']];
+		yield 'deleted meanwhile' => [false, true, ['begin', 'hold', 'exists', 'rollback']];
+	}
+
+	/**
+	 * A request is approved only while its booker may book, asked under the hold: lapse() cancels
+	 * one with its booker's `log`, and the two writes serialise on the vehicle.
+	 */
+	public function testAnApprovalAsksAfterTheBookerUnderTheHold(): void {
+		$request = $this->booking(Booking::BOOKED);
+		$request->setApproval(Booking::REQUESTED);
+		$request->setStartsAt(self::NOW + 600);
+
+		try {
+			$this->pool($request, true, false)->answer(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, Booking::APPROVED, []);
+			$this->fail('approved a request whose booker may not book');
+		} catch (\InvalidArgumentException $e) {
+			$this->assertSame('the booker may no longer book this vehicle', $e->getMessage());
+		}
+
+		$this->assertSame(['begin', 'hold', 'find', 'may', 'rollback'], $this->calls);
+	}
+
+	/**
+	 * Whether a take-now asks nobody is read under the hold (BookingService::takesNow()): the owner
+	 * blocks a driver's Take it now under the same hold (GrantService::change()), and a block that
+	 * committed first is the one that counts.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider takenNow
+	 */
+	public function testATakeNowAsksAfterTheDriversBlockUnderTheHold(string $action, array $expected): void {
+		$this->vehicle->setApprovalRule(Vehicle::APPROVAL_ALWAYS);
+		$service = $this->pool($this->booking(Booking::BOOKED));
+		$span = ['starts_at' => self::NOW, 'starts_at_off' => 120, 'ends_at' => self::NOW + 60, 'ends_at_off' => 120];
+
+		match ($action) {
+			'book' => $service->book(self::OWNER, self::VEHICLE, $span),
+			'change' => $service->change(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, $span),
+		};
+
+		$this->assertSame($expected, $this->transaction());
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function takenNow(): iterable {
+		yield 'book' => ['book', ['begin', 'hold', 'may', 'take now', 'overlapping', 'insert', 'commit']];
+		yield 'change' => ['change', ['begin', 'hold', 'find', 'may', 'take now', 'overlapping', 'update', 'commit']];
 	}
 
 	/**
@@ -384,10 +486,38 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, string, list<string>}> */
 	public static function bookingChanges(): iterable {
-		yield 'change' => ['change', Booking::BOOKED, ['begin', 'hold', 'find', 'overlapping', 'update', 'commit']];
+		yield 'change' => ['change', Booking::BOOKED, ['begin', 'hold', 'find', 'may', 'overlapping', 'update', 'commit']];
 		yield 'cancel' => ['cancel', Booking::BOOKED, ['begin', 'hold', 'find', 'update', 'commit']];
-		yield 'check out' => ['check out', Booking::BOOKED, ['begin', 'hold', 'find', 'out', 'update', 'commit']];
+		yield 'check out' => ['check out', Booking::BOOKED, ['begin', 'hold', 'find', 'may', 'out', 'update', 'commit']];
 		yield 'check in' => ['check in', Booking::OUT, ['begin', 'hold', 'find', 'update', 'commit']];
+	}
+
+	/**
+	 * A move or a check-out asks the booker's `log` under the hold, as an approval does: a lapse()
+	 * that committed before it would otherwise see its cancel undone by a booking that stands again.
+	 *
+	 * @dataProvider standingAgain
+	 */
+	public function testAMoveOrACheckOutAsksAfterTheBookerUnderTheHold(string $action): void {
+		$service = $this->pool($this->booking(Booking::BOOKED), true, false);
+
+		try {
+			match ($action) {
+				'change' => $service->change(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, ['starts_at' => self::NOW + 3600, 'starts_at_off' => 120, 'ends_at' => self::NOW + 7200, 'ends_at_off' => 120]),
+				'check out' => $service->checkOut(self::OWNER, self::VEHICLE, self::ROW, ['odo' => 52000, 'at_off' => 120]),
+			};
+			$this->fail($action . ' of a booking whose booker may not book');
+		} catch (\InvalidArgumentException $e) {
+			$this->assertSame('the booker may no longer book this vehicle, so the booking is only cancelled', $e->getMessage());
+		}
+
+		$this->assertSame(['begin', 'hold', 'find', 'may', 'rollback'], $this->calls);
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function standingAgain(): iterable {
+		yield 'change' => ['change'];
+		yield 'check out' => ['check out'];
 	}
 
 	/**
@@ -537,6 +667,7 @@ class HoldOrderTest extends TestCase {
 			$time,
 			$this->db,
 			$this->createMock(NotificationService::class),
+			$this->createMock(UserZone::class),
 		);
 		$fields = ['title' => 'Tyres', 'mode' => Reminder::DATE, 'due_date' => '2030-01-01'];
 
@@ -565,7 +696,9 @@ class HoldOrderTest extends TestCase {
 	/**
 	 * Both recipient lists are read and written under the hold, and an account is asked after
 	 * there: asked before, an erasure could finish in between and the row would wait for whoever
-	 * takes the name next.
+	 * takes the name next. Whether the caller may add the account is asked there too: asked before,
+	 * a revoke could commit in between, prune nobody, and leave on the list an account it shut
+	 * out.
 	 *
 	 * @param list<string> $expected
 	 * @dataProvider recipientWrites
@@ -586,11 +719,12 @@ class HoldOrderTest extends TestCase {
 		$bookingRecipients->method('insert')->willReturnCallback($this->noted('insert', self::inserted()));
 		$bookingRecipients->method('deleteOne')->willReturnCallback($this->noted('delete'));
 		$users = $this->createMock(IUserManager::class);
-		$users->method('userExists')->willReturnCallback($this->noted('exists', true));
+		$users->method('userExists')->willReturn(true);
 		$names = $this->createMock(Names::class);
 		$names->method('spelled')->willReturnArgument(1);
+		$names->method('existsNow')->willReturnCallback($this->noted('exists', true));
 		$sharable = $this->createMock(Sharable::class);
-		$sharable->method('reaches')->willReturn($action !== 'drop strangers');
+		$sharable->method('reaches')->willReturnCallback($this->noted('admits', $action !== 'drop strangers'));
 		$this->vehicles->method('findAnyById')->willReturnCallback($this->noted('vehicle', $this->vehicle));
 		$service = new RecipientService(
 			$recipients,
@@ -619,16 +753,17 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, list<string>}> */
 	public static function recipientWrites(): iterable {
-		yield 'add' => ['add', ['begin', 'hold', 'recipients', 'exists', 'insert', 'commit']];
+		yield 'add' => ['add', ['begin', 'hold', 'admits', 'recipients', 'exists', 'insert', 'commit']];
 		yield 'remove' => ['remove', ['begin', 'hold', 'recipients', 'delete', 'commit']];
-		yield 'add booking' => ['add booking', ['begin', 'hold', 'recipients', 'exists', 'vehicle', 'insert', 'commit']];
+		yield 'add booking' => ['add booking', ['begin', 'hold', 'recipients', 'admits', 'exists', 'vehicle', 'insert', 'commit']];
 		yield 'remove booking' => ['remove booking', ['begin', 'hold', 'recipients', 'delete', 'commit']];
-		yield 'drop strangers' => ['drop strangers', ['begin', 'hold', 'vehicle', 'recipients', 'delete', 'commit']];
+		yield 'drop strangers' => ['drop strangers', ['begin', 'hold', 'vehicle', 'recipients', 'admits', 'admits', 'delete', 'commit']];
 	}
 
 	/**
 	 * A budget is written under the hold, after the year it claims and the currency it is in are
-	 * read there: two creates of one year at once are one budget.
+	 * read there: two creates of one year at once are one budget. A retry's uuid is looked for
+	 * first, since its own budget holds the year.
 	 *
 	 * @param list<string> $expected
 	 * @dataProvider budgetWrites
@@ -647,7 +782,7 @@ class HoldOrderTest extends TestCase {
 		$fields = ['year' => 2026, 'amount' => 100000, 'net' => true];
 
 		match ($action) {
-			'create' => $service->create(self::OWNER, self::VEHICLE, $fields),
+			'create' => $service->create(self::OWNER, self::VEHICLE, $fields + ['client_uuid' => self::CLIENT_UUID]),
 			'update' => $service->update(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, $fields),
 			'delete' => $service->delete(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
 		};
@@ -657,15 +792,17 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, list<string>}> */
 	public static function budgetWrites(): iterable {
-		yield 'create' => ['create', ['begin', 'hold', 'vehicle', 'year', 'insert', 'commit']];
+		yield 'create' => ['create', ['begin', 'hold', 'client uuid', 'vehicle', 'year', 'insert', 'commit']];
 		yield 'update' => ['update', ['begin', 'hold', 'find', 'update', 'commit']];
 		yield 'delete' => ['delete', ['begin', 'hold', 'find', 'delete', 'commit']];
 	}
 
 	/**
 	 * A cost centre hangs off its owner, not a vehicle. A code or name is claimed under the owner's
-	 * hold, so two records of one name cannot both find it free; a delete holds the record itself
-	 * before it asks whether a row names it, as a row that names it holds it (CostCentreLinks). An
+	 * hold, so two records of one name cannot both find it free, and a retry's uuid is looked for
+	 * before its own record's name is; a delete holds the record itself
+	 * and reads it again before it asks whether a row names it, as a row that names it holds it
+	 * (CostCentreLinks), and a delete sent twice at once finds the first one's (docs/api.md#retried-deletes). An
 	 * edit reads the record first, to know whose list to hold; its token guards that read.
 	 *
 	 * @param list<string> $expected
@@ -685,7 +822,7 @@ class HoldOrderTest extends TestCase {
 		$fields = ['code' => '4711', 'name' => 'Vertrieb'];
 
 		match ($action) {
-			'create' => $service->create(self::OWNER, $fields),
+			'create' => $service->create(self::OWNER, $fields + ['client_uuid' => self::CLIENT_UUID]),
 			'update' => $service->update(self::OWNER, self::ROW, self::TOKEN, $fields),
 			'delete' => $service->delete(self::OWNER, self::ROW, self::TOKEN),
 		};
@@ -695,9 +832,9 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, list<string>}> */
 	public static function centreWrites(): iterable {
-		yield 'create' => ['create', ['begin', 'hold owner', 'taken', 'taken', 'insert', 'commit']];
+		yield 'create' => ['create', ['begin', 'hold owner', 'client uuid', 'taken', 'taken', 'insert', 'commit']];
 		yield 'update' => ['update', ['begin', 'find', 'hold owner', 'taken', 'taken', 'update', 'commit']];
-		yield 'delete' => ['delete', ['begin', 'find', 'hold centre', 'named', 'delete', 'commit']];
+		yield 'delete' => ['delete', ['begin', 'find', 'hold centre', 'find', 'named', 'delete', 'commit']];
 	}
 
 	/**
@@ -708,7 +845,60 @@ class HoldOrderTest extends TestCase {
 	 * @dataProvider grantees
 	 */
 	public function testANewGrantAsksAfterItsGranteeUnderTheHold(bool $exists, array $expected): void {
+		try {
+			$this->granting(self::OWNER, $exists)->grant(self::OWNER, self::VEHICLE, ['grantee' => 'bob', 'grantee_type' => Access::USER, 'role' => 'driver']);
+		} catch (\InvalidArgumentException) {
+			// The vanished grantee's refusal, once the row is gone again.
+		}
+
+		$this->assertSame(['begin', 'hold', 'owner', 'grants', 'insert', 'commit'], $this->transaction(1));
+		$this->assertSame($expected, $this->transaction(2));
+	}
+
+	/**
+	 * The access check read the owner before the hold. A transfer to the grantee that commits in
+	 * between would leave the new owner holding a grant, which becomes real access once the
+	 * vehicle moves on; a grant before the transfer would have been spent by it.
+	 */
+	public function testAGrantOnAVehicleTransferredBeforeTheHoldIsRefused(): void {
+		try {
+			$this->granting('bob', true)->grant(self::OWNER, self::VEHICLE, ['grantee' => 'bob', 'grantee_type' => Access::USER, 'role' => 'driver']);
+			$this->fail('granted on a vehicle the caller no longer owns');
+		} catch (AccessDeniedException) {
+		}
+
+		$this->assertSame(['begin', 'hold', 'owner', 'rollback'], $this->calls);
+	}
+
+	/**
+	 * A grant that takes `log` cancels its grantee's bookings in its own transaction, under the hold
+	 * (BookingService::lapse()), and tells them only after the commit: a notification out before a
+	 * rollback would go out again.
+	 */
+	public function testARevokeCancelsBookingsUnderTheHoldAndTellsAfterTheCommit(): void {
+		$pool = $this->createMock(BookingService::class);
+		$pool->method('lapse')->willReturnCallback($this->noted('lapse', []));
+		$pool->method('tellLapsed')->willReturnCallback($this->noted('tell'));
+
+		$this->granting(self::OWNER, true, $pool)->revoke(self::OWNER, self::VEHICLE, self::ROW);
+
+		$this->assertSame(['begin', 'hold', 'grant', 'recipients', 'delete', 'lapse', 'commit', 'tell', 'grants'], $this->calls);
+	}
+
+	/** A GrantService whose vehicle is owned by `$owner` under the hold, and whose grantee bob exists or not. */
+	private function granting(string $owner, bool $exists, ?BookingService $pool = null): GrantService {
+		$driver = new Access();
+		$driver->setId(13);
+		$driver->setUuid(self::ROW);
+		$driver->setVehicleId(7);
+		$driver->setGrantee('bob');
+		$driver->setGranteeType(Access::USER);
+		$driver->setRole('driver');
+		$driver->setUpdatedAt(self::TOKEN);
 		$grants = $this->createMock(AccessMapper::class);
+		$grants->method('findOnVehicle')->willReturnCallback($this->noted('grant', $driver));
+		$grants->method('findAnyOnVehicle')->willReturnCallback($this->noted('grant', $driver));
+		$grants->method('softDelete')->willReturnCallback($this->noted('delete', $driver));
 		$grants->method('findAnyByUuid')->willThrowException(new DoesNotExistException('none'));
 		$grants->method('findByVehicle')->willReturnCallback($this->noted('grants', []));
 		$grants->method('insert')->willReturnCallback($this->noted('insert', self::inserted()));
@@ -717,13 +907,18 @@ class HoldOrderTest extends TestCase {
 		$user->method('getUID')->willReturn('bob');
 		$users = $this->createMock(IUserManager::class);
 		$users->method('get')->willReturn($user);
-		$users->method('userExists')->willReturnCallback($this->noted('exists', $exists));
+		$users->method('userExists')->willReturn(true);
+		$names = $this->createMock(Names::class);
+		$names->method('spelled')->willReturnArgument(1);
+		$names->method('existsNow')->willReturnCallback($this->noted('exists', $exists));
 		$sharable = $this->createMock(Sharable::class);
 		$sharable->method('reaches')->willReturn(true);
 		$this->vehicles->method('findAnyById')->willReturnCallback($this->noted('vehicle', $this->vehicle));
+		$this->vehicles->method('ownerOf')->willReturnCallback($this->noted('owner', $owner));
 		$recipients = $this->createMock(ReminderRecipientMapper::class);
 		$recipients->method('findByVehicle')->willReturnCallback($this->noted('recipients', []));
-		$service = new GrantService(
+
+		return new GrantService(
 			$grants,
 			$this->gate,
 			$this->createMock(VehicleAccess::class),
@@ -732,7 +927,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(BookingRecipientMapper::class),
 			$users,
 			$this->createMock(IGroupManager::class),
-			new Names($users, $this->createMock(IGroupManager::class)),
+			$names,
 			$sharable,
 			$this->createMock(GrantNotices::class),
 			$this->createMock(NotificationService::class),
@@ -741,16 +936,8 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(Pending::class),
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(SyncEpoch::class),
+			$pool ?? $this->createMock(BookingService::class),
 		);
-
-		try {
-			$service->grant(self::OWNER, self::VEHICLE, ['grantee' => 'bob', 'grantee_type' => Access::USER, 'role' => 'driver']);
-		} catch (\InvalidArgumentException) {
-			// The vanished grantee's refusal, once the row is gone again.
-		}
-
-		$this->assertSame(['begin', 'hold', 'grants', 'insert', 'commit'], $this->transaction(1));
-		$this->assertSame($expected, $this->transaction(2));
 	}
 
 	/** @return iterable<string, array{bool, list<string>}> */
@@ -788,7 +975,7 @@ class HoldOrderTest extends TestCase {
 			return $came === 'linking' && $linking++ > 0 ? [$moved] : [];
 		});
 		$partners = $this->createMock(PartnerMapper::class);
-		$partners->method('findByUuid')->willReturnCallback(static function (string $uuid): Partner {
+		$stored = static function (string $uuid): Partner {
 			$partner = new Partner();
 			$partner->setId($uuid === self::ROW ? 11 : 12);
 			$partner->setUuid($uuid);
@@ -796,11 +983,13 @@ class HoldOrderTest extends TestCase {
 			$partner->setUpdatedAt(self::TOKEN);
 
 			return $partner;
-		});
+		};
+		$partners->method('findByUuid')->willReturnCallback($stored);
+		$partners->method('findAnyByUuid')->willReturnCallback($stored);
 		$partners->method('softDelete')->willReturnCallback($this->noted('erase', static fn (Partner $partner): Partner => $partner));
 		$tripService = $this->createMock(TripService::class);
 		$tripService->method('relink')->willReturnCallback($this->noted('relink'));
-		$service = new PartnerService($partners, $trips, $vehicles, $this->createMock(VehicleService::class), $tripService, $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class));
+		$service = new PartnerService($partners, $trips, $vehicles, $this->createMock(VehicleService::class), $tripService, $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class), $this->createMock(LogbookPeriods::class));
 
 		match ($action) {
 			'merge' => $service->merge(self::OWNER, self::ROW, self::TOKEN, self::CLIENT_UUID),
@@ -857,6 +1046,7 @@ class HoldOrderTest extends TestCase {
 		$tripService->method('relinkCostCentre')->willReturnCallback(function (string $by, Vehicle $vehicle, Trip $trip, CostCentre $to): void {
 			$this->calls[] = 'relink to ' . $to->getId();
 		});
+		$names->method('existsNow')->willReturn(true);
 		$service = new TransferService(
 			$this->vehicles,
 			$this->createMock(AccessMapper::class),
@@ -870,14 +1060,191 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(BookingNotices::class),
 			$this->createMock(VehicleAccess::class),
 			$this->createMock(SyncEpoch::class),
-			$this->createMock(IUserManager::class),
 			$names,
 			$this->db,
+			$this->createMock(BookingService::class),
 		);
 
 		$service->transfer(self::VEHICLE, 'bob');
 
 		$this->assertSame($expected, array_values(array_filter($this->calls, static fn (string $call): bool => str_contains($call, 'centre') || str_starts_with($call, 'relink'))));
+	}
+
+	/**
+	 * A transfer asks whether the new owner still exists under the hold: an erasure that committed
+	 * after Names::spelled() found the account would leave the vehicle to a raw uid that a new
+	 * account could take (docs/adr/0008-erasing-a-driver-pseudonymises.md).
+	 */
+	public function testATransferAsksAfterTheNewOwnerUnderTheHold(): void {
+		$names = $this->createMock(Names::class);
+		$names->method('spelled')->willReturn('bob');
+		$this->vehicles->method('findByUuid')->willReturn($this->vehicle);
+		$this->vehicles->method('holdBeside')->willReturnCallback($this->noted('hold'));
+		$names->method('existsNow')->willReturnCallback($this->noted('exists', false));
+		$service = new TransferService(
+			$this->vehicles,
+			$this->createMock(AccessMapper::class),
+			$this->createMock(ReminderRecipientMapper::class),
+			$this->createMock(AuditMapper::class),
+			$this->createMock(TripMapper::class),
+			$this->createMock(PartnerMapper::class),
+			$this->createMock(CostCentreMapper::class),
+			$this->createMock(TripService::class),
+			$this->createMock(GrantNotices::class),
+			$this->createMock(BookingNotices::class),
+			$this->createMock(VehicleAccess::class),
+			$this->createMock(SyncEpoch::class),
+			$names,
+			$this->db,
+			$this->createMock(BookingService::class),
+		);
+
+		try {
+			$service->transfer(self::VEHICLE, 'bob');
+			$this->fail('transferred to an account that is gone');
+		} catch (\InvalidArgumentException $e) {
+			$this->assertSame('No such user: bob', $e->getMessage());
+		}
+
+		$this->assertSame(['begin', 'hold', 'exists', 'rollback'], $this->calls);
+	}
+
+	/**
+	 * An erasure holds every vehicle the account has a grant or a booking on, in id order, beside
+	 * those it owns and whose lists it is on: a booking made for it that asked userExists() before
+	 * the account went then commits first, and is renamed and cancelled here, not left under the
+	 * raw uid.
+	 */
+	public function testAnErasureHoldsEveryVehicleItsAccountMayBookOrBooked(): void {
+		$vehicles = $this->createMock(VehicleMapper::class);
+		$vehicles->method('findAnyOwnedBy')->willReturn([]);
+		$vehicles->method('hold')->willReturnCallback(function (int $id): void {
+			$this->calls[] = 'hold ' . $id;
+		});
+		$recipients = $this->createMock(ReminderRecipientMapper::class);
+		$recipients->method('findVehicleIds')->willReturn([4]);
+		$grants = $this->createMock(AccessMapper::class);
+		$grants->method('findVehicleIdsOf')->willReturn([3, 4]);
+		$bookings = $this->createMock(BookingMapper::class);
+		$bookings->method('findVehicleIdsOf')->willReturn([5]);
+		$tables = $this->createMock(AccountTables::class);
+		$tables->method('all')->willReturn([]);
+		$service = new ErasureService(
+			$this->db,
+			$this->createMock(ISecureRandom::class),
+			$recipients,
+			$this->createMock(BookingRecipientMapper::class),
+			$this->createMock(PartnerMapper::class),
+			$this->createMock(CostCentreMapper::class),
+			$vehicles,
+			$tables,
+			$this->createMock(SyncEpoch::class),
+			$this->createMock(IUserManager::class),
+			$this->createMock(GrantService::class),
+			$this->createMock(VehicleService::class),
+			$this->createMock(GrantNotices::class),
+			$this->createMock(Pending::class),
+			$this->createMock(LoggerInterface::class),
+			$grants,
+			$bookings,
+			$this->createMock(BookingService::class),
+			$this->createMock(IJobList::class),
+			$this->createMock(ITimeFactory::class),
+			$this->createMock(Names::class),
+		);
+
+		$service->erase('bob');
+
+		$this->assertSame(['begin', 'hold 3', 'hold 4', 'hold 5', 'commit'], $this->calls);
+	}
+
+	/**
+	 * lapse() asks who may book of the vehicle as it stands under the hold, not of the copy its
+	 * caller read before: a transfer that committed in between made somebody else the owner, who
+	 * books by owning and holds no grant.
+	 */
+	public function testALapseAsksOfTheVehicleAsItStandsUnderTheHold(): void {
+		$moved = new Vehicle();
+		$moved->setId(7);
+		$moved->setUserId('bob');
+		$this->vehicles->method('findAnyById')->willReturn($moved);
+		$booking = $this->booking(Booking::BOOKED);
+		$booking->setUserId('bob');
+		$bookings = $this->createMock(BookingMapper::class);
+		$bookings->method('findSpanning')->willReturn([$booking]);
+		$bookings->method('updateChecked')->willReturnCallback($this->noted('cancel', static fn ($row) => $row));
+		$access = $this->createMock(VehicleAccess::class);
+		$access->method('may')->willReturnCallback(static fn (string $uid, string $operation, Vehicle $vehicle): bool => $vehicle->getUserId() === $uid);
+		$service = new BookingService(
+			$bookings,
+			$this->createMock(TripMapper::class),
+			$this->gate,
+			$this->vehicles,
+			$access,
+			$this->createMock(IUserManager::class),
+			$this->createMock(Names::class),
+			$this->createMock(BookingNotices::class),
+			$this->clock(),
+			$this->createMock(UserZone::class),
+			$this->db,
+			$this->createMock(LoggerInterface::class),
+			$this->createMock(CostCentreLinks::class),
+		);
+
+		$this->assertSame([], $service->lapse($this->vehicle));
+		$this->assertNotContains('cancel', $this->calls);
+	}
+
+	/**
+	 * An erasure cancels the account's bookings on every vehicle it holds and does not close, one
+	 * it owned until a transfer just before the hold included: there it may have booked through a
+	 * group.
+	 */
+	public function testAnErasureCancelsOnAVehicleItGaveAwayBeforeTheHold(): void {
+		$given = new Vehicle();
+		$given->setId(7);
+		$given->setUserId('carol');
+		$vehicles = $this->createMock(VehicleMapper::class);
+		$vehicles->method('findAnyOwnedBy')->willReturn([$given]);
+		$vehicles->method('findAnyById')->willReturn($given);
+		$table = $this->createMock(BookingMapper::class);
+		$table->method('names')->willReturn(true);
+		$table->method('pseudonymise')->willReturn(1);
+		$tables = $this->createMock(AccountTables::class);
+		$tables->method('all')->willReturn([$table]);
+		$pool = $this->createMock(BookingService::class);
+		$pool->method('lapse')->willReturnCallback(function (Vehicle $vehicle): array {
+			$this->calls[] = 'lapse ' . $vehicle->getId();
+
+			return [];
+		});
+		$service = new ErasureService(
+			$this->db,
+			$this->createMock(ISecureRandom::class),
+			$this->createMock(ReminderRecipientMapper::class),
+			$this->createMock(BookingRecipientMapper::class),
+			$this->createMock(PartnerMapper::class),
+			$this->createMock(CostCentreMapper::class),
+			$vehicles,
+			$tables,
+			$this->createMock(SyncEpoch::class),
+			$this->createMock(IUserManager::class),
+			$this->createMock(GrantService::class),
+			$this->createMock(VehicleService::class),
+			$this->createMock(GrantNotices::class),
+			$this->createMock(Pending::class),
+			$this->createMock(LoggerInterface::class),
+			$this->createMock(AccessMapper::class),
+			$this->createMock(BookingMapper::class),
+			$pool,
+			$this->createMock(IJobList::class),
+			$this->createMock(ITimeFactory::class),
+			$this->createMock(Names::class),
+		);
+
+		$service->erase('bob');
+
+		$this->assertContains('lapse 7', $this->calls);
 	}
 
 	/** @return iterable<string, array{bool, bool, list<string>}> */
@@ -905,5 +1272,35 @@ class HoldOrderTest extends TestCase {
 			yield "$action, a vehicle the owner gained" => [$action, 'owned'];
 			yield "$action, a vehicle whose trip came to link the record" => [$action, 'linking'];
 		}
+	}
+
+	/**
+	 * A partner's delete sent again while the first is still on its way reads the record live.
+	 * Under the holds it finds the first one's, and answers that (docs/api.md#retried-deletes).
+	 */
+	public function testAPartnerDeleteSentTwiceAtOnceAnswersTheFirstUnderTheHolds(): void {
+		$vehicles = $this->createMock(VehicleMapper::class);
+		$vehicles->method('hold')->willReturnCallback($this->noted('hold'));
+		$vehicles->method('findAnyOwnedBy')->willReturn([$this->vehicle]);
+		$trips = $this->createMock(TripMapper::class);
+		$trips->method('findAnyLinking')->willReturn([]);
+		$reads = 0;
+		$partners = $this->createMock(PartnerMapper::class);
+		$partners->method('findAnyByUuid')->willReturnCallback(function () use (&$reads): Partner {
+			$this->calls[] = 'find';
+			$partner = new Partner();
+			$partner->setId(11);
+			$partner->setUuid(self::ROW);
+			$partner->setUserId(self::OWNER);
+			$partner->setUpdatedAt($reads++ === 0 ? self::TOKEN : self::NOW);
+			$partner->setDeletedAt($reads === 1 ? null : self::NOW);
+
+			return $partner;
+		});
+		$partners->expects($this->never())->method('softDelete');
+		$service = new PartnerService($partners, $trips, $vehicles, $this->createMock(VehicleService::class), $this->createMock(TripService::class), $this->db, $this->createMock(LoggerInterface::class), $this->createMock(UnitDefaults::class), $this->createMock(LogbookPeriods::class));
+
+		$this->assertSame(['uuid' => self::ROW, 'deleted_at' => self::NOW], $service->delete(self::OWNER, self::ROW, self::TOKEN));
+		$this->assertSame(['begin', 'find', 'hold', 'find', 'commit'], $this->transaction());
 	}
 }

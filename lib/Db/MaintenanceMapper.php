@@ -26,8 +26,7 @@ class MaintenanceMapper extends BaseMapper {
 
 	/**
 	 * One vehicle's records that name a vendor, the latest first - the history the sheet's vendor
-	 * field completes from (docs/ui.md#the-entry-sheet-in-detail). Bounded: suggestions
-	 * come from the recent past.
+	 * field completes from. Bounded: suggestions come from the recent past.
 	 *
 	 * @return list<Maintenance>
 	 */
@@ -97,6 +96,22 @@ class MaintenanceMapper extends BaseMapper {
 			->setMaxResults(1);
 
 		return $this->findEntities($qb)[0] ?? null;
+	}
+
+	/**
+	 * Every record that closes the reminder, live or deleted.
+	 *
+	 * @return list<Maintenance>
+	 */
+	public function findAnyClosing(int $vehicleId, int $reminderId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->tableName)
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('reminder_id', $qb->createNamedParameter($reminderId, IQueryBuilder::PARAM_INT)))
+			->orderBy('id');
+
+		return $this->findEntities($qb);
 	}
 
 	/**

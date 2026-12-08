@@ -76,23 +76,28 @@ class RecipientService {
 	public function add(string $userId, string $vehicleUuid, mixed $recipient): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::EDIT, $vehicleUuid);
 		$recipient = is_string($recipient) ? $this->names->spelled(Access::USER, $recipient) : null;
-		// One answer for both: under "members only", whether somebody outside the owner's groups
-		// exists is not the caller's to learn.
-		if ($recipient === null || !$this->admits($userId, $vehicle, $recipient, Access::USER)) {
+		if ($recipient === null) {
 			throw new \InvalidArgumentException('user_id is not an account on this instance');
 		}
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
 		$this->atomicRetry(function () use ($userId, $vehicle, $recipient): void {
 			$this->vehicles->hold((int)$vehicle->getId());
+			// Asked under the hold: a revoke that committed before it pruned the list without
+			// this row, which would keep an account the revoke shut out. One answer for both:
+			// under "members only", whether somebody outside the owner's groups exists is not the
+			// caller's to learn.
+			if (!$this->admits($userId, $vehicle, $recipient, Access::USER)) {
+				throw new \InvalidArgumentException('user_id is not an account on this instance');
+			}
 			foreach ($this->recipients->findByVehicle((int)$vehicle->getId()) as $one) {
 				if ($one->getUserId() === $recipient) {
 					return;
 				}
 			}
-			// Asked again under the hold: an account deleted since get() found it was erased off
+			// Asked again under the hold: an account deleted since spelled() found it was erased off
 			// every list already, and this row would wait for whoever takes the uid next.
-			if (!$this->users->userExists($recipient)) {
+			if (!$this->names->existsNow(Access::USER, $recipient)) {
 				throw new \InvalidArgumentException('user_id is not an account on this instance');
 			}
 
@@ -186,7 +191,7 @@ class RecipientService {
 			// and this row would wait for whoever takes the name next.
 			$name = $this->names->spelled($type, $recipient);
 			if ($name === null || !$this->admits($userId, $vehicle, $name, $type)
-				|| ($type === Access::USER ? !$this->users->userExists($name) : !$this->groups->groupExists($name))) {
+				|| !$this->names->existsNow($type, $name)) {
 				throw new \InvalidArgumentException('recipient is not an account or group on this instance');
 			}
 

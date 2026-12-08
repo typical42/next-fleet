@@ -178,7 +178,6 @@ class NotificationService {
 			return [];
 		}
 		$now = $this->time->now();
-		$today = $now->format('Y-m-d');
 		$odo = $this->readings->findNewestAtOrBefore($vehicleId, OdoReading::MAIN, $now->getTimestamp())?->getValue();
 		// Laid up evaluates and sends nothing; back in service, the point it stands at is unreceipted
 		// and so sends once.
@@ -188,7 +187,7 @@ class NotificationService {
 
 		$sends = [];
 		foreach ($this->reminders->findByVehicle($vehicleId) as $reminder) {
-			['state' => $state, 'point' => $point] = ReminderEngine::evaluate($reminder, $today, $odo);
+			['state' => $state, 'point' => $point] = ReminderEngine::evaluate($reminder, $now, $odo);
 			$moved = $state !== $reminder->getState();
 			if ($moved) {
 				$reminder->setState($state);

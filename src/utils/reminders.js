@@ -229,8 +229,9 @@ export function addDays(day, days) {
 }
 
 /**
- * Clamped to the month's last day, as the engine counts months (docs/architecture.md#reminder-engine):
- * a month after 31 January is the last of February, not a day in March.
+ * Clamped to the month's last day, as the engine clamps (docs/architecture.md#reminder-engine): a
+ * month after 31 January is the last of February, not a day in March. Unlike the engine's due, a
+ * month's last day stays its number: a snooze for a month from 28 February ends on 28 March.
  *
  * @param {string} day - a plain day, `YYYY-MM-DD`
  * @param {number} months - how many to count on

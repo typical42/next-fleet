@@ -16,6 +16,7 @@ use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
+use OCA\NextFleet\Notification\Notifier;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\TransferService;
 use OCA\NextFleet\Service\Entries\BookingService;
@@ -41,6 +42,7 @@ use PHPUnit\Framework\TestCase;
  */
 class BookingNotificationTest extends TestCase {
 	use Accounts;
+	use FormalGerman;
 	use SharingRules;
 
 	/** Shown as "Anna": the sentence names who cancelled. */
@@ -139,6 +141,32 @@ class BookingNotificationTest extends TestCase {
 		$this->assertSame(['Deine Buchung von NF-DE 100 am ' . self::nine()->format('d.m.Y') . ' um 09:00 wurde storniert'], array_column($list, 'subject'));
 		$this->assertStringContainsString('vehicle=' . $vehicle->getUuid(), $list[0]['link']);
 		$this->assertSame([['vehicle' => $vehicle->getUuid()]], $this->parameters($booking['uuid']));
+	}
+
+	/**
+	 * Read with no request to take the language from, as core's notification mail does under
+	 * cron: the notice speaks the reader's language all the same.
+	 */
+	public function testAFormalGermanReaderIsToldInGermanOutsideARequest(): void {
+		$vehicle = $this->vehicle();
+		$booking = $this->bookings->book(self::BEN, $vehicle->getUuid(), $this->span());
+		$this->bookings->cancel(self::OWNER, $vehicle->getUuid(), $booking['uuid'], $booking['updated_at']);
+		$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
+		$qb->select('subject', 'subject_parameters')->from('notifications')
+			->where($qb->expr()->eq('app', $qb->createNamedParameter(Application::APP_ID)))
+			->andWhere($qb->expr()->eq('object_id', $qb->createNamedParameter($booking['uuid'])));
+		$result = $qb->executeQuery();
+		$row = $result->fetch();
+		$result->closeCursor();
+		$stored = \OCP\Server::get(IManager::class)->createNotification()
+			->setApp(Application::APP_ID)->setUser(self::BEN)
+			->setObject(BookingNotices::OBJECT, $booking['uuid'])
+			->setSubject($row['subject'], json_decode($row['subject_parameters'], true))
+			->setDateTime(new \DateTime());
+
+		$told = \OCP\Server::get(Notifier::class)->prepare($stored, 'de_DE');
+
+		$this->assertSame(self::formalOr('Ihre', 'Deine') . ' Buchung von NF-DE 100 am ' . self::nine()->format('d.m.Y') . ' um 09:00 wurde storniert', $told->getParsedSubject());
 	}
 
 	/** A notice stored before 0.3.0 still carries who cancelled, and is worded as a new one. */

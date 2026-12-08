@@ -14,7 +14,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { getCanonicalLocale } from '@nextcloud/l10n'
 import { computed, ref, watch } from 'vue'
 
-import { ConflictError, deletePartner, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
+import { ConflictError, deletePartner, listPartners, mergePartner, NotFoundError, partnerCsvUrl, readPartnerTrips, RefusedError, updatePartner } from '../services/api.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { formatDate } from '../utils/dates.js'
 import { nameOf } from '../utils/words.js'
@@ -22,6 +22,8 @@ import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { daysOf, RANGES, rangeWord } from '../utils/statistics.js'
 import { distanceOf } from '../utils/trends.js'
+import { failureWords } from '../utils/failures.js'
+import { retriedEdits } from '../utils/retried.js'
 
 const props = defineProps({
 	/**
@@ -56,6 +58,8 @@ const note = ref('')
 const failure = ref('')
 const stale = ref(false)
 const saving = ref(false)
+/** The saves of each record shown, which know their own try whose answer was lost. */
+const edition = retriedEdits()
 
 // Another record after a merge, or a new token after a save or a new read: the record as the
 // server holds it now. Two records written in one second share a token, so the uuid counts too.
@@ -99,7 +103,7 @@ function refusal(error) {
 		targetGone.value = true
 		return t('nextfleet', 'The partner to merge into no longer exists.')
 	}
-	return error instanceof Error ? error.message : String(error)
+	return failureWords(error)
 }
 
 /** Writes the whole record; an emptied field goes as none. */
@@ -107,7 +111,12 @@ async function save() {
 	saving.value = true
 	failure.value = ''
 	try {
-		emit('saved', await updatePartner(props.partner, { name: name.value.trim(), address: orNone(address.value), note: orNone(note.value) }))
+		emit('saved', await edition(props.partner.uuid).send(
+			{ name: name.value.trim(), address: orNone(address.value), note: orNone(note.value) },
+			props.partner,
+			(row, sent) => updatePartner(row, sent),
+			async () => (await listPartners()).find((one) => one.uuid === props.partner.uuid) ?? null,
+		))
 	} catch (error) {
 		failure.value = refusal(error)
 	} finally {
@@ -212,7 +221,7 @@ watch([days, () => props.partner.uuid, () => preferences.figureUnits], async ([a
 		}
 	} catch (error) {
 		if (current()) {
-			tripsFailure.value = error instanceof Error ? error.message : String(error)
+			tripsFailure.value = failureWords(error)
 		}
 	}
 }, { immediate: true })

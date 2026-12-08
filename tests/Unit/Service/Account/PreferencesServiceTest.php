@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Service\Account;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Db\HeldPreferences;
 use OCA\NextFleet\Jurisdiction\Generic;
 use OCA\NextFleet\Jurisdiction\IClaimRenderer;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
@@ -42,6 +43,7 @@ class PreferencesServiceTest extends TestCase {
 	private IConfig&MockObject $config;
 	private VehicleService&MockObject $vehicles;
 	private IAppConfig&MockObject $appConfig;
+	private HeldPreferences&MockObject $held;
 
 	/** This user's config, as the double holds it. @var array<string, string> */
 	private array $stored = [];
@@ -74,11 +76,23 @@ class PreferencesServiceTest extends TestCase {
 				$this->stored[$key] = $value;
 			},
 		);
+		// The dismissal lists, in the same store: core's table is what both write.
+		$this->held = $this->createMock(HeldPreferences::class);
+		$this->held->method('read')->willReturnCallback(
+			fn (string $userId, array $keys): array => $userId === self::USER ? array_intersect_key($this->stored, array_flip($keys)) : [],
+		);
+		$this->held->method('change')->willReturnCallback(
+			function (string $userId, string $key, callable $change): string {
+				$this->assertSame(self::USER, $userId);
+
+				return $this->stored[$key] = $change($this->stored[$key] ?? '');
+			},
+		);
 	}
 
 	/** The real registration list: only it can say what the screen may offer. */
 	private function service(): PreferencesService {
-		return new PreferencesService($this->config, RegisteredProfiles::jurisdictions(), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(RegisteredProfiles::jurisdictions()), $this->appConfig);
+		return new PreferencesService($this->config, RegisteredProfiles::jurisdictions(), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(RegisteredProfiles::jurisdictions()), $this->appConfig, $this->held);
 	}
 
 	private function defaults(Jurisdictions $jurisdictions): UnitDefaults {
@@ -114,7 +128,7 @@ class PreferencesServiceTest extends TestCase {
 			return $profile;
 		});
 
-		$jurisdictions = (new PreferencesService($this->config, new Jurisdictions($container), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(new Jurisdictions($container)), $this->appConfig))->forUser(self::USER)['jurisdictions'];
+		$jurisdictions = (new PreferencesService($this->config, new Jurisdictions($container), $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults(new Jurisdictions($container)), $this->appConfig, $this->held))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['de' => false, 'generic' => true], array_column($jurisdictions, 'logbook_export', 'key'));
 	}
@@ -135,7 +149,7 @@ class PreferencesServiceTest extends TestCase {
 		$jurisdictions = $this->createMock(Jurisdictions::class);
 		$jurisdictions->method('all')->willReturn($profiles);
 
-		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig))->forUser(self::USER)['jurisdictions'];
+		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig, $this->held))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['both' => true, 'no rates' => false, 'no page' => false], array_column($answers, 'mileage_claim', 'key'));
 	}
@@ -155,7 +169,7 @@ class PreferencesServiceTest extends TestCase {
 		$jurisdictions = $this->createMock(Jurisdictions::class);
 		$jurisdictions->method('all')->willReturn($profiles);
 
-		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig))->forUser(self::USER)['jurisdictions'];
+		$answers = (new PreferencesService($this->config, $jurisdictions, $this->createMock(OwnFiles::class), $this->vehicles, $this->defaults($jurisdictions), $this->appConfig, $this->held))->forUser(self::USER)['jurisdictions'];
 
 		$this->assertSame(['ruled' => true, 'free' => false], array_column($answers, 'logbook_rules', 'key'));
 	}
@@ -220,12 +234,35 @@ class PreferencesServiceTest extends TestCase {
 		}
 	}
 
-	/** The screen sends the whole list it holds: a dismissal writes everything dismissed so far. */
 	public function testItWritesTheHintsTheScreenHasDismissed(): void {
 		$saved = $this->service()->write(self::USER, ['dismissed_hints' => [self::VEHICLE, self::OTHER]]);
 
 		$this->assertSame([self::VEHICLE, self::OTHER], $saved['preferences']['dismissed_hints']);
 		$this->assertSame([self::VEHICLE, self::OTHER], $this->service()->forUser(self::USER)['preferences']['dismissed_hints']);
+	}
+
+	/**
+	 * A dismissal adds to what is stored: another tab's list, read before this tab's dismissal was
+	 * stored, does not bring that hint back. No screen takes a dismissal back.
+	 */
+	public function testADismissalAddsToTheStoredListAndTakesNothingFromIt(): void {
+		foreach (['dismissed_hints', 'dismissed_logbook_hints', 'dismissed_unit_hints'] as $key) {
+			$this->service()->write(self::USER, [$key => [self::VEHICLE]]);
+
+			$this->assertSame([self::VEHICLE, self::OTHER], $this->service()->write(self::USER, [$key => [self::OTHER]])['preferences'][$key], $key);
+			$this->assertSame([self::VEHICLE, self::OTHER], $this->service()->write(self::USER, [$key => []])['preferences'][$key], $key);
+		}
+	}
+
+	/** Past the bound, the oldest dismissals give way to the newest (docs/security.md). */
+	public function testPastAThousandTheOldestDismissalsGiveWay(): void {
+		$many = array_map(static fn (int $i): string => sprintf('00000000-0000-4000-8000-%012d', $i), range(1, 1_000));
+		$this->service()->write(self::USER, ['dismissed_hints' => $many]);
+
+		$kept = $this->service()->write(self::USER, ['dismissed_hints' => [self::VEHICLE]])['preferences']['dismissed_hints'];
+
+		$this->assertCount(1_000, $kept);
+		$this->assertSame([$many[1], self::VEHICLE], [$kept[0], $kept[999]]);
 	}
 
 	/**

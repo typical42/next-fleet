@@ -316,11 +316,34 @@ class UnitsTest extends TestCase {
 		$this->assertSame(412, $stale->status, $stale->body);
 		$changed = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units", ['updated_at' => $read['updated_at']] + $change);
 		$this->assertSame(200, $changed->status, $changed->body);
-		$this->assertSame(['mi', 32398, 32398], [$changed->data()['odo_unit'], $changed->data()['odo_value'], $value()]);
+		['vehicle' => $vehicle, 'change' => $id] = $changed->data();
+		$this->assertSame(['mi', 32398, 32398], [$vehicle['odo_unit'], $vehicle['odo_value'], $value()]);
 
-		$undone = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units/undo", ['updated_at' => $changed->data()['updated_at']]);
+		$undone = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units/undo", ['updated_at' => $vehicle['updated_at'], 'change' => $id]);
 		$this->assertSame(200, $undone->status, $undone->body);
 		$this->assertSame(['km', 52140, 52140], [$undone->data()['odo_unit'], $undone->data()['odo_value'], $value()]);
+	}
+
+	/**
+	 * An undo that names its change leaves a newer one alone (docs/api.md#the-unit-change): the
+	 * token read again says nothing of a change made since.
+	 */
+	public function testAnUndoNamingItsChangeIsRefusedOnceAnotherCameAfterIt(): void {
+		$uuid = self::$server->ocs(self::$owner, 'POST', '/vehicles', ['plate' => 'US 10', 'odo_unit' => 'km', 'energy_types' => ['petrol']])->data()['uuid'];
+		$token = fn (): int => self::$server->ocs(self::$owner, 'GET', "/vehicles/$uuid")->data()['updated_at'];
+		$first = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units", ['updated_at' => $token(), 'odo_unit' => 'mi']);
+		$this->assertSame(200, $first->status, $first->body);
+		$this->assertSame(200, self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units", ['updated_at' => $token(), 'volume_unit' => 'us_gal'])->status);
+
+		$refused = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units/undo", ['updated_at' => $token(), 'change' => $first->data()['change']]);
+
+		$this->assertSame(400, $refused->status, $refused->body);
+		$this->assertSame(['reason' => 'not_undoable', 'ended' => 'vehicle'], array_intersect_key($refused->data(), ['reason' => true, 'ended' => true]));
+		foreach (['first', true] as $wrong) {
+			$named = self::$server->ocs(self::$owner, 'POST', "/vehicles/$uuid/units/undo", ['updated_at' => $token(), 'change' => $wrong]);
+			$this->assertSame([400, null], [$named->status, $named->data()['reason'] ?? null], $named->body);
+		}
+		$this->assertSame(['mi', 'us_gal'], array_values(array_intersect_key(self::$server->ocs(self::$owner, 'GET', "/vehicles/$uuid")->data(), ['odo_unit' => true, 'volume_unit' => true])));
 	}
 
 	/**

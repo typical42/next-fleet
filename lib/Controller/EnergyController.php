@@ -33,6 +33,11 @@ class EnergyController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** EnergyService does not say whether the vehicle or its fill-up is gone. */
+	private function missing(): string {
+		return 'No such vehicle or fill-up';
+	}
+
 	/**
 	 * Answers with the row the server wrote, so the sheet learns what it was given rather than
 	 * assuming what it sent - a derived `unit_price` and the `flags` are not fields a client

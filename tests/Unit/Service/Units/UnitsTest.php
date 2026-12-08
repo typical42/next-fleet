@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Units;
 
+use OCA\NextFleet\Service\Support\Field;
 use OCA\NextFleet\Service\Units\Units;
 use PHPUnit\Framework\TestCase;
 
@@ -24,8 +25,8 @@ class UnitsTest extends TestCase {
 		yield 'a US gallon is 3.785411784 l' => [1.0, Units::VOLUME, 'us_gal', 'l', 3.785411784];
 		yield 'an imperial gallon is 4.54609 l' => [1.0, Units::VOLUME, 'uk_gal', 'l', 4.54609];
 		yield 'one gallon in the other' => [1.0, Units::VOLUME, 'uk_gal', 'us_gal', 4.54609 / 3.785411784];
-		yield 'a gallon of gasoline equivalent is 2.567 kg' => [1.0, Units::GAS, 'gge', 'kg', 2.567];
-		yield 'a kilogram in GGE' => [2.567, Units::GAS, 'kg', 'gge', 1.0];
+		yield 'a gasoline gallon equivalent is 2.5673328142 kg' => [1.0, Units::GAS, 'gge', 'kg', 2.5673328142];
+		yield 'a kilogram in GGE' => [2.5673328142, Units::GAS, 'kg', 'gge', 1.0];
 		yield 'a unit in itself' => [42.5, Units::DISTANCE, 'km', 'km', 42.5];
 	}
 
@@ -92,13 +93,58 @@ class UnitsTest extends TestCase {
 	}
 
 	/**
-	 * Thousandths of a large fill-up, between two units whose digits are long: the factors'
-	 * product overflows an integer unless the fraction is cut down first.
+	 * Thousandths of a large fill-up, between two units whose digits are long, so the factors'
+	 * product is past what an integer holds.
 	 */
 	public function testALargeAmountConvertsBetweenGallonsExactly(): void {
 		// 1 000 000 × 4.54609 / 3.785411784 = 1 200 949.9…, worked out with whole digits.
 		$this->assertSame(1200950, Units::whole(1000000, Units::VOLUME, 'uk_gal', 'us_gal'));
 		$this->assertSame(1000000, Units::whole(1200950, Units::VOLUME, 'us_gal', 'uk_gal'));
+	}
+
+	/** 1 000 000 thousandths × 5.660 lb × 0.45359237 kg/lb = 2 567 332.8142 g. */
+	public function testAThousandGgeAreTheirMassToTheGram(): void {
+		$this->assertSame(2567333, Units::whole(1000000, Units::GAS, 'gge', 'kg'));
+		$this->assertSame(1000000, Units::whole(2567333, Units::GAS, 'kg', 'gge'));
+	}
+
+	/** @return iterable<string, array{string, string, string, int}> worked out with bcmath, at the largest amount or price Field takes */
+	public static function largest(): iterable {
+		yield 'GGE in kg' => [Units::GAS, 'gge', 'kg', 2567332814200];
+		yield 'kg in GGE' => [Units::GAS, 'kg', 'gge', 389509297146];
+		yield 'imperial in US gallons' => [Units::VOLUME, 'uk_gal', 'us_gal', 1200949925505];
+		yield 'US in imperial gallons' => [Units::VOLUME, 'us_gal', 'uk_gal', 832674184629];
+		yield 'km in mi' => [Units::DISTANCE, 'km', 'mi', 621371192237];
+	}
+
+	/**
+	 * A unit change converts every amount and unit price it finds, so what the server took it
+	 * converts too, however long the factors' digits.
+	 *
+	 * @dataProvider largest
+	 */
+	public function testTheLargestValueAnEntryTakesConvertsExactly(string $kind, string $from, string $to, int $expected): void {
+		$this->assertSame(Field::AMOUNT, Field::MONEY);
+		$this->assertSame($expected, Units::whole(Field::AMOUNT, $kind, $from, $to));
+		$this->assertSame(-$expected, Units::whole(-Field::AMOUNT, $kind, $from, $to));
+	}
+
+	/** @return iterable<string, array{int, string, string}> */
+	public static function beyond(): iterable {
+		yield 'the largest integer in kg' => [PHP_INT_MAX, 'gge', 'kg'];
+		yield 'the largest integer in mi' => [PHP_INT_MAX, 'km', 'mi'];
+		yield 'the smallest integer' => [PHP_INT_MIN, 'kg', 'kg'];
+	}
+
+	/**
+	 * A result of more than eighteen digits is refused, never cut off.
+	 *
+	 * @dataProvider beyond
+	 */
+	public function testAValueBeyondAnIntegerIsRefused(int $value, string $from, string $to): void {
+		$kind = $from === 'km' ? Units::DISTANCE : Units::GAS;
+		$this->expectException(\InvalidArgumentException::class);
+		Units::whole($value, $kind, $from, $to);
 	}
 
 	public function testEachKindNamesItsUnits(): void {

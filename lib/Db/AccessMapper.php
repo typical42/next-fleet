@@ -74,6 +74,27 @@ class AccessMapper extends BaseMapper {
 	}
 
 	/**
+	 * Every vehicle a live grant in the account's own name reaches, for an erasure to hold
+	 * (ErasureService::erase()).
+	 *
+	 * @return list<int>
+	 */
+	public function findVehicleIdsOf(string $userId): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where($qb->expr()->eq('grantee', $qb->createNamedParameter($userId)))
+			->andWhere($qb->expr()->eq('grantee_type', $qb->createNamedParameter(Access::USER)))
+			->andWhere($qb->expr()->isNull('deleted_at'))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
+	}
+
+	/**
 	 * findByVehicle() with the revoked grants among them: who had access when.
 	 *
 	 * @return list<Access>

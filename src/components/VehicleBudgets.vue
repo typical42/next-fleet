@@ -13,6 +13,8 @@ import { ConflictError, NotFoundError, RefusedError, createBudget, deleteBudget,
 import { may } from '../utils/access.js'
 import { formatDecimal, formatMoney, moneyComplaint, moneySaved, parseMoney, parseWhole } from '../utils/numbers.js'
 import { t } from '../utils/l10n.js'
+import { retriedCreate, retriedEdits } from '../utils/retried.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/**
@@ -39,6 +41,17 @@ const year = ref(String(new Date().getFullYear()))
 const amount = ref('')
 const net = ref(false)
 
+/**
+ * The create of each year whose answer has not come, by year (docs/api.md#retried-creates). A
+ * budget for another year is another budget, which no edit makes of this one.
+ *
+ * @type {Map<number, import('../utils/retried.js').RetriedCreate>}
+ */
+const creations = new Map()
+
+/** Each budget's changes, which know their own try whose answer was lost. */
+const edition = retriedEdits()
+
 /** The budget being changed in its row, or null. */
 const editing = ref(/** @type {string|null} */ (null))
 const editAmount = ref('')
@@ -60,7 +73,7 @@ onMounted(async () => {
 	try {
 		await read()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 })
 
@@ -95,7 +108,7 @@ async function attempt(work) {
 			editing.value = null
 			await read().catch(() => {})
 		} else {
-			failure.value = (error instanceof RefusedError && REFUSALS[error.reason]?.()) || error.message
+			failure.value = (error instanceof RefusedError && REFUSALS[error.reason]?.()) || failureWords(error)
 			// Set in another session: read again, so the budget to change is on screen.
 			if (error instanceof RefusedError && error.reason === 'year_taken') {
 				await read().catch(() => {})
@@ -133,11 +146,33 @@ async function add() {
 	if (value === null) {
 		return
 	}
-	await attempt(async () => {
-		const made = await createBudget(props.vehicle.uuid, { year: calendarYear, amount: value, net: net.value })
-		budgets.value = [...budgets.value, made].sort((a, b) => a.year - b.year)
+	const creation = creations.get(calendarYear) ?? retriedCreate()
+	creations.set(calendarYear, creation)
+	const landed = await attempt(async () => {
+		const made = await creation.send(
+			{ year: calendarYear, amount: value, net: net.value },
+			(sent) => createBudget(props.vehicle.uuid, sent),
+			(row, corrected) => updateBudget(props.vehicle.uuid, row, { amount: corrected.amount, net: corrected.net }),
+		).catch(async (error) => {
+			// The budget is there, whatever became of the correction after it: the list shows it.
+			// attempt() reads it after a conflict itself.
+			if (creation.landed.value && !(error instanceof ConflictError || error instanceof NotFoundError)) {
+				await read().catch(() => {})
+			}
+			throw error
+		})
+		creations.delete(calendarYear)
+		// A retry's budget may be listed already, read after a refusal.
+		budgets.value = [...budgets.value.filter((one) => one.uuid !== made.uuid), made].sort((a, b) => a.year - b.year)
 		amount.value = ''
+		// A lost try for another year may have written its budget: the list says.
+		if ([...creations.values()].some((one) => one.unsure.value)) {
+			await read().catch(() => {})
+		}
 	})
+	if (!landed && creation.behind.value) {
+		failure.value = `${failure.value} ${t('nextfleet', 'This was saved already, without your last changes.')}`
+	}
 }
 
 /** @param {import('../services/api.types.js').Budget} budget - the budget to change */
@@ -155,7 +190,12 @@ async function save(budget) {
 		return
 	}
 	if (await attempt(async () => {
-		const written = await updateBudget(props.vehicle.uuid, budget, { amount: value, net: editNet.value })
+		const written = await edition(budget.uuid).send(
+			{ amount: value, net: editNet.value },
+			budget,
+			(row, sent) => updateBudget(props.vehicle.uuid, row, sent),
+			async () => (await listBudgets(props.vehicle.uuid)).find((one) => one.uuid === budget.uuid) ?? null,
+		)
 		budgets.value = budgets.value.map((one) => (one.uuid === written.uuid ? written : one))
 	})) {
 		editing.value = null
@@ -171,6 +211,10 @@ async function remove(budget) {
 	await attempt(async () => {
 		await deleteBudget(props.vehicle.uuid, budget)
 		budgets.value = budgets.value.filter((one) => one.uuid !== budget.uuid)
+		// A lost try wrote it: sent again under its uuid, it would answer the deleted budget.
+		if (creations.get(budget.year)?.uuid === budget.uuid) {
+			creations.delete(budget.year)
+		}
 	})
 }
 </script>

@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { nextBookingWords, refusalWords, waiting } from './pool.js'
+import { nextBookingWords, refusalWords, storedText, waiting } from './pool.js'
 
 vi.mock('@nextcloud/l10n', async (original) => ({
 	...await original(),
@@ -28,6 +28,30 @@ describe('refusalWords', () => {
 	it('words the refusal of a person who may no longer book', () => {
 		expect(refusalWords('user_id names nobody who may book this vehicle'))
 			.toBe('This person may no longer book this vehicle.')
+	})
+
+	/** A request left from before bookings ended with the right to book; the approver declines it. */
+	it('words the refusal to approve a booker who may no longer book', () => {
+		expect(refusalWords('the booker may no longer book this vehicle'))
+			.toBe('The booker may no longer book this vehicle, so the request cannot be approved.')
+	})
+
+	/** Such a booking, moved or taken by a manager, would stand again; it is only cancelled. */
+	it('words the refusal to move or take a booking whose booker may no longer book', () => {
+		expect(refusalWords('the booker may no longer book this vehicle, so the booking is only cancelled'))
+			.toBe('The booker may no longer book this vehicle, so the booking can only be cancelled.')
+	})
+})
+
+describe('storedText', () => {
+	it('trims what the server trims, and keeps a space it keeps', () => {
+		expect(storedText(' \t\nWiper fluid low\r\n')).toBe('Wiper fluid low')
+		expect(storedText('Kratzer hinten ')).toBe('Kratzer hinten ')
+	})
+
+	it('reads an empty text as none', () => {
+		expect(storedText('  ')).toBeNull()
+		expect(storedText(undefined)).toBeNull()
 	})
 })
 

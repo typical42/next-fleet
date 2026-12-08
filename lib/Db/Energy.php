@@ -23,6 +23,8 @@ use OCP\DB\Types;
  * @method void setFilledAt(int $filledAt)
  * @method int getFilledAtOff()
  * @method void setFilledAtOff(int $filledAtOff)
+ * @method string|null getFilledAtTz()
+ * @method void setFilledAtTz(?string $filledAtTz)
  * @method int|null getOdo()
  * @method void setOdo(?int $odo)
  * @method int|null getSecondOdo()
@@ -55,6 +57,8 @@ class Energy extends BaseEntity implements \JsonSerializable, CostCentred {
 	protected int $vehicleId = 0;
 	protected int $filledAt = 0;
 	protected int $filledAtOff = 0;
+	/** The zone it was stated in, where the client named one (Field::momentZone()). */
+	protected ?string $filledAtTz = null;
 	protected ?int $odo = null;
 	protected ?int $secondOdo = null;
 	protected string $energy = '';
@@ -73,6 +77,7 @@ class Energy extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('vehicleId', Types::BIGINT);
 		$this->addType('filledAt', Types::BIGINT);
 		$this->addType('filledAtOff', Types::INTEGER);
+		$this->addType('filledAtTz', Types::STRING);
 		$this->addType('odo', Types::BIGINT);
 		$this->addType('secondOdo', Types::BIGINT);
 		$this->addType('energy', Types::STRING);
@@ -134,6 +139,7 @@ class Energy extends BaseEntity implements \JsonSerializable, CostCentred {
 			'uuid' => $this->uuid,
 			'filled_at' => $this->filledAt,
 			'filled_at_off' => $this->filledAtOff,
+			'filled_at_tz' => $this->filledAtTz,
 			'odo' => $this->odo,
 			'second_odo' => $this->secondOdo,
 			'energy' => $this->energy,

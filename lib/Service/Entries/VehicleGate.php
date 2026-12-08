@@ -56,8 +56,9 @@ class VehicleGate {
 	}
 
 	/**
-	 * The second gate an Entry passes, once reach() let the vehicle through with `log` and the
-	 * Entry is found on it (VehicleAccess::mayChange()). Here once, for the five Entry services.
+	 * Refuses a change to an Entry the user may not make; it writes nothing. The second gate an
+	 * Entry passes, once reach() let the vehicle through with `log` and the Entry is found on it
+	 * (VehicleAccess::mayChange()). Here once, for the five Entry services.
 	 *
 	 * @throws AccessDeniedException
 	 */

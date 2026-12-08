@@ -34,6 +34,11 @@ class OdometerController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** OdometerService does not say whether the vehicle or its reading is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reading';
+	}
+
 	#[NoAdminRequired]
 	public function index(string $uuid): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse($this->service->list($this->userId(), $uuid)));

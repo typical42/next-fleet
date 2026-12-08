@@ -34,6 +34,11 @@ class BookingController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** BookingService does not say whether the vehicle or its booking is gone. */
+	private function missing(): string {
+		return 'No such vehicle or booking';
+	}
+
 	#[NoAdminRequired]
 	public function index(string $uuid): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse($this->service->list($this->userId(), $uuid, $this->request->getParams())));
@@ -69,15 +74,14 @@ class BookingController extends Controller {
 	}
 
 	/**
-	 * Taking the car. No token: what counts is the state the booking is in now
-	 * (BookingService::inState()).
+	 * Taking the car, under the token if it carries one (BookingService::inState()).
 	 *
 	 * @param string $booking the booking's uuid
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function checkOut(string $uuid, string $booking): DataResponse {
-		return $this->answer(fn (): DataResponse => new DataResponse($this->service->checkOut($this->userId(), $uuid, $booking, $this->request->getParams())));
+		return $this->answer(fn (): DataResponse => new DataResponse($this->service->checkOut($this->userId(), $uuid, $booking, $this->request->getParams(), $this->optionalToken())));
 	}
 
 	/**
@@ -88,7 +92,7 @@ class BookingController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function checkIn(string $uuid, string $booking): DataResponse {
-		return $this->answer(fn (): DataResponse => new DataResponse($this->service->checkIn($this->userId(), $uuid, $booking, $this->request->getParams())));
+		return $this->answer(fn (): DataResponse => new DataResponse($this->service->checkIn($this->userId(), $uuid, $booking, $this->request->getParams(), $this->optionalToken())));
 	}
 
 	/**

@@ -36,6 +36,11 @@ class ReminderEngineTest extends TestCase {
 		return $reminder;
 	}
 
+	/** Noon UTC of that day: the engine reads a due on the server's day. */
+	private static function on(string $day): \DateTimeImmutable {
+		return new \DateTimeImmutable($day . ' 12:00 UTC');
+	}
+
 	private static function byOdo(int $due, ?int $lead): Reminder {
 		$reminder = new Reminder();
 		$reminder->setMode(Reminder::ODO);
@@ -85,7 +90,7 @@ class ReminderEngineTest extends TestCase {
 	 */
 	#[DataProvider('dateEdges')]
 	public function testADateReminderMovesAtItsPoints(string $due, array $points, string $today, string $state, ?string $point): void {
-		$this->assertSame(['state' => $state, 'point' => $point], ReminderEngine::evaluate(self::byDate($due, $points), $today, null));
+		$this->assertSame(['state' => $state, 'point' => $point], ReminderEngine::evaluate(self::byDate($due, $points), self::on($today), null));
 	}
 
 	/**
@@ -106,7 +111,7 @@ class ReminderEngineTest extends TestCase {
 
 	#[DataProvider('odoEdges')]
 	public function testAnOdometerReminderMovesWithTheMainChain(?int $lead, ?int $odo, string $state, ?string $point): void {
-		$this->assertSame(['state' => $state, 'point' => $point], ReminderEngine::evaluate(self::byOdo(135000, $lead), '2027-01-01', $odo));
+		$this->assertSame(['state' => $state, 'point' => $point], ReminderEngine::evaluate(self::byOdo(135000, $lead), self::on('2027-01-01'), $odo));
 	}
 
 	/** Due by km before the date warns: the km win. */
@@ -116,10 +121,10 @@ class ReminderEngineTest extends TestCase {
 		$reminder->setDueOdo(135000);
 		$reminder->setLeadOdo(1000);
 
-		$this->assertSame(['state' => Reminder::PLANNED, 'point' => null], ReminderEngine::evaluate($reminder, '2027-01-01', 120000));
-		$this->assertSame(['state' => Reminder::DUE, 'point' => 'odo_due'], ReminderEngine::evaluate($reminder, '2027-01-01', 135000));
-		$this->assertSame(['state' => Reminder::WARNED, 'point' => 'month_before'], ReminderEngine::evaluate($reminder, '2027-02-28', 120000));
-		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, '2027-04-01', 135000));
+		$this->assertSame(['state' => Reminder::PLANNED, 'point' => null], ReminderEngine::evaluate($reminder, self::on('2027-01-01'), 120000));
+		$this->assertSame(['state' => Reminder::DUE, 'point' => 'odo_due'], ReminderEngine::evaluate($reminder, self::on('2027-01-01'), 135000));
+		$this->assertSame(['state' => Reminder::WARNED, 'point' => 'month_before'], ReminderEngine::evaluate($reminder, self::on('2027-02-28'), 120000));
+		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, self::on('2027-04-01'), 135000));
 	}
 
 	/** A snooze silences until its day, and on that day the reminder is back where it stands. */
@@ -128,8 +133,32 @@ class ReminderEngineTest extends TestCase {
 		$reminder->setState(Reminder::SNOOZED);
 		$reminder->setSnoozedUntil(new \DateTime('2027-04-10'));
 
-		$this->assertSame(['state' => Reminder::SNOOZED, 'point' => null], ReminderEngine::evaluate($reminder, '2027-04-09', null));
-		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, '2027-04-10', null));
+		$this->assertSame(['state' => Reminder::SNOOZED, 'point' => null], ReminderEngine::evaluate($reminder, self::on('2027-04-09'), null));
+		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, self::on('2027-04-10'), null));
+	}
+
+	/**
+	 * A snooze until the 11th made in New York in winter ends there at midnight: 05:00 UTC. At
+	 * 01:00 UTC it is still the evening of the 10th for the snoozer.
+	 */
+	public function testASnoozeEndsAtMidnightWhereTheSnoozerWas(): void {
+		$reminder = self::byDate('2026-12-01');
+		$reminder->setState(Reminder::SNOOZED);
+		$reminder->setSnoozedUntil(new \DateTime('2026-12-11'));
+		$reminder->setSnoozedOff(-300);
+
+		$this->assertSame(['state' => Reminder::SNOOZED, 'point' => null], ReminderEngine::evaluate($reminder, new \DateTimeImmutable('2026-12-11 04:59:59 UTC'), null));
+		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, new \DateTimeImmutable('2026-12-11 05:00 UTC'), null));
+	}
+
+	/** A snooze from before the snoozer's offset was stored ends when its day starts in UTC. */
+	public function testASnoozeWithNoOffsetEndsAtMidnightUtc(): void {
+		$reminder = self::byDate('2026-12-01');
+		$reminder->setState(Reminder::SNOOZED);
+		$reminder->setSnoozedUntil(new \DateTime('2026-12-11'));
+
+		$this->assertSame(['state' => Reminder::SNOOZED, 'point' => null], ReminderEngine::evaluate($reminder, new \DateTimeImmutable('2026-12-10 23:59:59 UTC'), null));
+		$this->assertSame(['state' => Reminder::OVERDUE, 'point' => 'overdue'], ReminderEngine::evaluate($reminder, new \DateTimeImmutable('2026-12-11 00:00 UTC'), null));
 	}
 
 	/** Done and dismissed are the end of an occurrence; no day moves them. */
@@ -138,7 +167,7 @@ class ReminderEngineTest extends TestCase {
 			$reminder = self::byDate('2027-03-31');
 			$reminder->setState($end);
 
-			$this->assertSame(['state' => $end, 'point' => null], ReminderEngine::evaluate($reminder, '2027-04-01', null));
+			$this->assertSame(['state' => $end, 'point' => null], ReminderEngine::evaluate($reminder, self::on('2027-04-01'), null));
 		}
 	}
 
@@ -188,6 +217,73 @@ class ReminderEngineTest extends TestCase {
 		$this->assertFalse(ReminderEngine::advance($reminder, '2027-03-31', null));
 		$this->assertSame('2027-03-31', $reminder->getDueDate()?->format('Y-m-d'));
 		$this->assertSame(1, $reminder->getOccurrence());
+	}
+
+	/** A HU/AU every 24 months, due at the end of the month its sticker names. */
+	private static function huAu(string $due): Reminder {
+		$reminder = self::byDate($due);
+		$reminder->setTemplateKey('hu_au');
+		$reminder->setRecurMonths(24);
+
+		return $reminder;
+	}
+
+	/**
+	 * The new sticker names the month of the inspection, and the car may run to its end. Done on
+	 * 10 February 2027, it is next due on 28 February 2029, and not overdue before.
+	 */
+	public function testAnInspectionDoneMidMonthIsNextDueAtTheEndOfItsMonth(): void {
+		$reminder = self::huAu('2027-02-28');
+
+		$this->assertTrue(ReminderEngine::advance($reminder, '2027-02-10', null));
+		$this->assertSame('2029-02-28', $reminder->getDueDate()?->format('Y-m-d'));
+		$this->assertSame(Reminder::WARNED, ReminderEngine::evaluate($reminder, self::on('2029-02-20'), null)['state']);
+		$this->assertSame(Reminder::OVERDUE, ReminderEngine::evaluate($reminder, self::on('2029-03-01'), null)['state']);
+	}
+
+	/**
+	 * Every path that counts a next due lands an inspection on its month's end: a skip from a due
+	 * typed mid-month, the end of a leap February, and a close moved to another day (rebase()).
+	 */
+	public function testEveryNextDueOfAnInspectionIsAMonthsEnd(): void {
+		$skipped = self::huAu('2027-06-15');
+		$this->assertTrue(ReminderEngine::advance($skipped, '2027-06-15', null));
+		$this->assertSame('2029-06-30', $skipped->getDueDate()?->format('Y-m-d'));
+
+		$this->assertSame(['2028-02-29', null], ReminderEngine::nextDue(self::huAu('2026-02-28'), '2026-02-03', null));
+
+		$closed = new ClosedDue('2027-02-28', null, null, 1, null, '2029-02-28', null);
+		$this->assertSame('2029-04-30', ReminderEngine::rebase(self::huAu('2029-02-28'), $closed, '2027-04-01', null)->nextDay);
+	}
+
+	/**
+	 * A record from before the due was kept closed an inspection on the day of the month, as every
+	 * close did then. The upgrade moves that due to its month's end (InspectionMonthEnds), but a
+	 * vehicle it failed on keeps the day. Its close is on top at either, so a delete takes it back
+	 * and a corrected day moves it, now to the month's end.
+	 */
+	public function testAnInspectionClosedMidMonthByARecordFromBeforeIsStillOnTop(): void {
+		$reminder = self::huAu('2029-02-28');
+		$reminder->setOccurrence(2);
+		$this->assertTrue(ReminderEngine::onTop($reminder, '2027-02-10', null, new ClosedDue()));
+
+		$reminder->setDueDate(new \DateTime('2029-02-10'));
+		$this->assertSame('2029-02-10', ReminderEngine::countedToTheDay($reminder, '2027-02-10'));
+		$this->assertTrue(ReminderEngine::onTop($reminder, '2027-02-10', null, new ClosedDue()));
+		$this->assertTrue(ReminderEngine::move($reminder, '2027-02-10', null, new ClosedDue(), '2027-04-05', null));
+		$this->assertSame('2029-04-30', $reminder->getDueDate()?->format('Y-m-d'));
+		$this->assertTrue(ReminderEngine::retreat($reminder, '2027-04-05', null, new ClosedDue()));
+		$this->assertSame(['2027-04-05', 1], [$reminder->getDueDate()?->format('Y-m-d'), $reminder->getOccurrence()]);
+	}
+
+	/** Any other template keeps the day of the work: a brake fluid change is due on the day. */
+	public function testAnotherTemplateKeepsTheDayOfTheWork(): void {
+		$reminder = self::byDate('2027-02-28');
+		$reminder->setTemplateKey('brake_fluid');
+		$reminder->setRecurMonths(24);
+
+		$this->assertTrue(ReminderEngine::advance($reminder, '2027-02-10', null));
+		$this->assertSame('2029-02-10', $reminder->getDueDate()?->format('Y-m-d'));
 	}
 
 	/** An oil change due 2027-03-31 or at 135 000 km, every 12 months or 15 000 km. */
@@ -346,13 +442,38 @@ class ReminderEngineTest extends TestCase {
 		$this->assertSame($snoozed, $reminder->getSnoozedUntil()?->format('Y-m-d'));
 	}
 
+	/**
+	 * Two snoozes until the same day: the one made in New York ends six hours after the one made in
+	 * Berlin, so it is the later, and keeps its offset.
+	 */
+	public function testARetreatKeepsTheSnoozeThatEndsLaterWithItsOffset(): void {
+		$reminder = self::doneEarly();
+		$reminder->setSnoozedUntil(new \DateTime('2027-04-15'));
+		$reminder->setSnoozedOff(60);
+
+		ReminderEngine::retreat($reminder, '2027-02-10', 58500, new ClosedDue('2027-03-01', 60000, '2027-04-15', 1, nextDay: '2028-02-10', nextOdo: 73500, snoozedOff: -300));
+
+		$this->assertSame(['2027-04-15', -300], [$reminder->getSnoozedUntil()?->format('Y-m-d'), $reminder->getSnoozedOff()]);
+	}
+
+	/** A new occurrence starts without the old one's snooze, its offset too. */
+	public function testANewOccurrenceDropsTheSnoozeAndItsOffset(): void {
+		$reminder = self::oilChange();
+		$reminder->setSnoozedUntil(new \DateTime('2027-04-15'));
+		$reminder->setSnoozedOff(-300);
+
+		ReminderEngine::advance($reminder, '2027-03-02', 61000);
+
+		$this->assertSame([null, null], [$reminder->getSnoozedUntil(), $reminder->getSnoozedOff()]);
+	}
+
 	/** A snooze put back after its day has passed silences nothing. */
 	public function testASnoozePutBackInThePastIsNoSnooze(): void {
 		$reminder = self::doneEarly();
 		ReminderEngine::retreat($reminder, '2027-02-10', 58500, new ClosedDue('2027-03-01', 60000, '2027-02-20', 1, nextDay: '2028-02-10', nextOdo: 73500));
 
 		$this->assertSame('2027-02-20', $reminder->getSnoozedUntil()?->format('Y-m-d'));
-		$this->assertSame(['state' => Reminder::DUE, 'point' => 'due_date'], ReminderEngine::evaluate($reminder, '2027-03-01', 59000));
+		$this->assertSame(['state' => Reminder::DUE, 'point' => 'due_date'], ReminderEngine::evaluate($reminder, self::on('2027-03-01'), 59000));
 	}
 
 	/**

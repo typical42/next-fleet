@@ -170,6 +170,11 @@ class UpgradeCheckScriptTest extends TestCase {
 								# units, and $CHECK_NO_GAS how many CNG fill-ups there are.
 								*'"volume_unit" <>'*) echo "${CHECK_OTHER_UNITS:-0}" ;;
 								*"e.\"energy\" = 'cng'"*) echo "${CHECK_NO_GAS:-1}" ;;
+								# $CHECK_ASTRAY is how many HU/AU dues a record counted the upgraded
+								# app left off their month's end, and $CHECK_NO_CLOSED_HU how many
+								# records close an HU/AU.
+								*'"next_due_date" <>'*) echo "${CHECK_ASTRAY:-0}" ;;
+								*"'hu_au' and m."*) echo "${CHECK_NO_CLOSED_HU:-1}" ;;
 								*'length(trim("partner")) > 0'*)
 									if [ -n "${CHECK_NO_PARTNERS:-}" ]; then echo 0; else echo 1; fi
 									;;
@@ -542,6 +547,50 @@ class UpgradeCheckScriptTest extends TestCase {
 
 		$this->assertSame(0, $status, $output);
 		$this->assertStringNotContainsString('"volume_unit" <>', (string)file_get_contents($this->log));
+	}
+
+	/**
+	 * The upgrade from before 1.1.0 moves the HU/AU dues a record counted to their month's end:
+	 * the row snapshots leave those columns out of an HU/AU, and every path proves where they went.
+	 *
+	 * @dataProvider offByDatabase
+	 */
+	public function testTheMonthEndMoveIsProvedOnEveryPath(string $db, string $off, int $paths): void {
+		$env = ['CHECK_TABLES' => 'oc_fleet_maintenance oc_fleet_reminders', 'CHECK_COLUMNS' => 'due_date id next_due_date updated_at'];
+		[$status, $output] = $this->check('35', '', $env, $db, [self::UNITS]);
+
+		$this->assertSame(0, $status, $output);
+		$log = (string)file_get_contents($this->log);
+		$this->assertSame($paths, substr_count($log, '"next_due_date" <>'), $log);
+		$this->assertStringContainsString('case when "template_key" = \'hu_au\' then null else "due_date" end', $log);
+		$this->assertStringContainsString('case when "template_key" = \'hu_au\' then null else "updated_at" end', $log);
+		$this->assertStringContainsString('case when "reminder_id" in (select "id" from "oc_fleet_reminders" where "template_key" = \'hu_au\') then null else "next_due_date" end', $log);
+	}
+
+	/**
+	 * @dataProvider brokenMonthEnds
+	 * @param array<string, string> $env
+	 */
+	public function testAMonthEndMoveThatFailsItsPromiseFailsTheCheck(array $env, string $failure): void {
+		[$status, $output] = $this->check('35', '', $env, 'mariadb', [self::UNITS]);
+
+		$this->assertSame(1, $status, $output);
+		$this->assertStringContainsString($failure, $output);
+	}
+
+	/** @return iterable<string, array{array<string, string>, string}> */
+	public static function brokenMonthEnds(): iterable {
+		yield 'a due off its month end' => [['CHECK_ASTRAY' => '2'], "FAIL: app31: 2 HU/AU due dates that a record counted are not at their month's end"];
+		yield 'no record closes an HU/AU' => [['CHECK_NO_CLOSED_HU' => '0'], "FAIL: app31: no record closes an HU/AU, so the move to the month's end is unproven"];
+	}
+
+	public function testABaseFromOneOneIsNotAskedForMonthEnds(): void {
+		[$status, $output] = $this->check('35', '', [], 'mariadb', [self::UNITS], [self::UNITS]);
+
+		$this->assertSame(0, $status, $output);
+		$log = (string)file_get_contents($this->log);
+		$this->assertStringNotContainsString('"next_due_date" <>', $log);
+		$this->assertStringNotContainsString("'hu_au'", $log);
 	}
 
 	/** @return iterable<string, array{string, list<string>}> */

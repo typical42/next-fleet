@@ -118,8 +118,8 @@ trait OcsAnswers {
 
 	/**
 	 * A create's answer: the row under `$status`, or - for a create sent again under the client
-	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside write() or booked(), which
-	 * answer the refusals.
+	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside read(), write() or booked(),
+	 * which answer the refusals.
 	 *
 	 * @template S of Http::STATUS_CREATED|Http::STATUS_OK
 	 * @template B of array

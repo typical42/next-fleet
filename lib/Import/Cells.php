@@ -201,9 +201,14 @@ final class Cells {
 		$this->blaming($value, fn (string $cell) => $this->vehicleCurrency(trim($cell) === '' ? null : trim($cell)));
 	}
 
-	/** @return ?array{at: int, off: int} */
+	/**
+	 * @return ?array{at: int, off: int, tz: string} the moment, and the zone it was read in, which
+	 *                                               a later move of it reads its offset from
+	 */
 	public function moment(string $value): ?array {
-		return $this->blaming($value, fn (string $cell): ?array => Values::moment($cell, $this->order, $this->zone));
+		$moment = $this->blaming($value, fn (string $cell): ?array => Values::moment($cell, $this->order, $this->zone));
+
+		return $moment === null ? null : $moment + ['tz' => $this->zone->getName()];
 	}
 
 	public function flag(string $value): ?bool {

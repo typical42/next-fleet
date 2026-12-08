@@ -6,11 +6,12 @@
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { computed, ref, watch } from 'vue'
 
-import { ChangedError, RefusedError, UnitsChangedError } from '../services/api.js'
-import { useVehiclesStore } from '../store/index.js'
+import { ChangedError, ConflictError, RefusedError, UnitsChangedError } from '../services/api.js'
+import { UnsettledUndoError, useVehiclesStore } from '../store/index.js'
 import { formatCount } from '../utils/numbers.js'
 import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
+import { failureKind, failureReason } from '../utils/failures.js'
 
 const store = useVehiclesStore()
 
@@ -19,13 +20,24 @@ const store = useVehiclesStore()
  * a refusal to whoever asked for the write and keeps no view of it.
  */
 const failure = ref('')
-/** An undo in flight. The second click would be checked against a row that is no longer deleted. */
-const undoing = ref(false)
+/**
+ * The failure was the click's and not the row's, or its answer was lost and the store could not
+ * see the undo made: the same click may go through, and the store reads before it sends again.
+ */
+const retry = ref(false)
+/**
+ * The offer whose undo is in flight. A second click would be checked against a row that is no
+ * longer deleted. An offer that came meanwhile is another row, so its click goes through.
+ *
+ * @type {import('vue').Ref<import('../store/index.js').Offer|null>}
+ */
+const undoing = ref(null)
 
 // A refusal is about its own row. The next delete is another row and token, so it gets a fresh
 // offer: one arriving already refused would strand a restorable row.
 watch(() => store.offer, () => {
 	failure.value = ''
+	retry.value = false
 })
 
 /** How long a "Saved." with nothing to take back stays: long enough to read on the move. */
@@ -47,10 +59,16 @@ const offered = computed(() => store.offer !== null)
 const undoable = computed(() => !(store.offer?.kind === 'import' && store.offer.created.length === 0)
 	&& !(store.offer?.kind === 'save' && store.offer.before === null))
 
+/** The words for UnsettledUndoError: a whole sentence, not a reason. */
+const UNSETTLED = t('nextfleet', 'The change may have been undone already, or the entry was changed somewhere else meanwhile. The timeline shows it as it is now.')
+
 const message = computed(() => {
 	const offer = store.offer
 	switch (offer?.kind) {
 	case 'save':
+		if (failure.value === UNSETTLED) {
+			return UNSETTLED
+		}
 		return failure.value
 			? t('nextfleet', 'The change could not be undone: {reason}', { reason: failure.value })
 			: t('nextfleet', 'Saved.')
@@ -124,33 +142,76 @@ function entryMessage(offer) {
  * Entry's timeline reads itself again off the store.
  */
 async function undo() {
-	if (undoing.value) {
+	const taken = store.offer
+	if (undoing.value === taken) {
 		return
 	}
 
-	undoing.value = true
+	undoing.value = taken
 	failure.value = ''
+	retry.value = false
 	try {
 		await store.undo()
 	} catch (error) {
-		// The row moved on since the delete, so the token matches nothing and the row is still
-		// deleted. Closing here would claim an undo that did not happen.
+		// A newer offer took the toast meanwhile. The refusal is not about it, and the one it is
+		// about is no longer shown.
+		if (store.offer !== taken) {
+			return
+		}
+		// Closing here would claim an undo that did not happen. A lost answer that landed the
+		// store counted as done already.
 		failure.value = error instanceof UnitsChangedError
 			? t('nextfleet', 'the units of this vehicle changed since.')
-			: error.message
-		if (store.offer?.kind === 'units') {
-			failure.value = error instanceof RefusedError && error.reason === 'not_undoable'
-				? unitUndoEnded(error.ended)
-				: t('nextfleet', 'The unit change could not be undone: {reason}', { reason: error.message })
+			: failureReason(error)
+		// A 412 on a unit change came after the store read the vehicle again, so the same click
+		// carries its token now. An import's undo names its entries and no token: a write that
+		// raced it is no reason to stop.
+		const tokenless = taken?.kind === 'units' || taken?.kind === 'import'
+		retry.value = failureKind(error, tokenless ? [ConflictError] : []) !== 'refused'
+		if (taken?.kind === 'units') {
+			failure.value = unitUndoRefused(error)
 		}
-		if (store.offer?.kind === 'import') {
-			failure.value = error instanceof ChangedError
-				? t('nextfleet', 'This import can no longer be undone as a whole, because some of its entries were deleted since. Delete the rest one by one instead.')
-				: t('nextfleet', 'The import could not be undone: {reason}', { reason: error.message })
+		if (taken?.kind === 'import') {
+			failure.value = importUndoRefused(error)
+		}
+		if (error instanceof UnsettledUndoError) {
+			failure.value = UNSETTLED
 		}
 	} finally {
-		undoing.value = false
+		if (undoing.value === taken) {
+			undoing.value = null
+		}
 	}
+}
+
+/**
+ * @param {unknown} error - what the undo of a unit change was refused with
+ * @return {string} the toast's words
+ */
+function unitUndoRefused(error) {
+	if (error instanceof RefusedError && error.reason === 'not_undoable') {
+		return unitUndoEnded(error.ended)
+	}
+	if (error instanceof ConflictError) {
+		return t('nextfleet', 'The unit change could not be undone: the vehicle was changed somewhere else meanwhile. Try again.')
+	}
+
+	return t('nextfleet', 'The unit change could not be undone: {reason}', { reason: failureReason(error) })
+}
+
+/**
+ * @param {unknown} error - what the undo of an import was refused with
+ * @return {string} the toast's words
+ */
+function importUndoRefused(error) {
+	if (error instanceof ChangedError) {
+		return t('nextfleet', 'This import can no longer be undone as a whole, because some of its entries were deleted since. Delete the rest one by one instead.')
+	}
+	if (error instanceof ConflictError) {
+		return t('nextfleet', 'The import could not be undone: another write to this vehicle came at the same moment. Nothing was deleted. Try again.')
+	}
+
+	return t('nextfleet', 'The import could not be undone: {reason}', { reason: failureReason(error) })
 }
 
 /**
@@ -175,6 +236,7 @@ function unitUndoEnded(ended) {
 /** The answer that takes nothing back. */
 function dismiss() {
 	failure.value = ''
+	retry.value = false
 	store.forget()
 }
 </script>
@@ -187,11 +249,12 @@ function dismiss() {
 			<p class="toast__message">
 				{{ message }}
 			</p>
-			<!-- A refused undo is refused for the row's sake and not for the click's, so the same
-			     click would be refused the same way: only the way out is left. -->
-			<NcButton v-if="!failure && undoable"
+			<!-- A refused undo is mostly refused for the row's sake and not for the click's, so the
+			     same click would be refused the same way: only the way out is left. `retry` marks
+			     a failure that took nothing or whose answer was lost (see undo()). -->
+			<NcButton v-if="(!failure || retry) && undoable"
 				variant="tertiary"
-				:disabled="undoing"
+				:disabled="undoing === store.offer"
 				@click="undo">
 				{{ t('nextfleet', 'Undo') }}
 			</NcButton>

@@ -36,6 +36,8 @@ use PHPUnit\Framework\TestCase;
  * It writes to the instance it runs against (docs/development.md#testing).
  */
 class PartnerTest extends TestCase {
+	use CountsQueries;
+
 	/** Not an account: `user_id` is a string column with no key on it. */
 	private const OWNER = 'nextfleet-test-partner-owner';
 	/** Accounts, since a grantee has to exist on the instance. */
@@ -294,6 +296,33 @@ class PartnerTest extends TestCase {
 		$this->assertSame($stored->getUpdatedAt(), $last->getDiffJson()['updated_at']);
 	}
 
+	/**
+	 * A voided trip's link moves with a merge or a delete, and the undo its void handed out still
+	 * brings it back: nothing else can. The audit row keys the move by the token the trip kept.
+	 */
+	public function testAMovedLinkLeavesTheUndoOfAVoidStanding(): void {
+		$vehicle = $this->vehicle('NF-PT 1', ['jurisdiction' => 'de']);
+		$vehicle = Server::get(VehicleService::class)->update(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt(), ['logbook_mode' => true]);
+		$kept = $this->trip($vehicle, 1750000000, 'Müller');
+		$merged = $this->trip($vehicle, 1750100000, 'Mueller');
+		$erased = $this->trip($vehicle, 1750200000, 'Erika Mustermann');
+		$voids = [];
+		foreach ([$merged, $erased] as $trip) {
+			$voids[$trip->getUuid()] = $this->trips->delete(self::OWNER, $vehicle->getUuid(), $trip->getUuid(), $trip->getUpdatedAt())->getUpdatedAt();
+		}
+
+		$this->partners->merge(self::OWNER, $this->uuidOf($merged), $this->tokenOf($merged), $this->uuidOf($kept));
+		$this->partners->delete(self::OWNER, $this->uuidOf($erased), $this->tokenOf($erased));
+
+		foreach ([$merged, $erased] as $trip) {
+			$this->assertSame($voids[$trip->getUuid()], $this->lastAudit($trip)->getDiffJson()['updated_at']);
+			$back = $this->trips->restore(self::OWNER, $vehicle->getUuid(), $trip->getUuid(), $voids[$trip->getUuid()]);
+			$this->assertNull($back->getDeletedAt());
+		}
+		$this->assertSame($this->uuidOf($kept), $this->stored($merged)->getPartnerUuid());
+		$this->assertNull($this->stored($erased)->getPartnerUuid());
+	}
+
 	public function testALinkADeleteTookUnderLogbookModeLeavesItsAuditRow(): void {
 		$vehicle = $this->vehicle('NF-PT 1', ['jurisdiction' => 'de']);
 		$vehicle = Server::get(VehicleService::class)->update(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt(), ['logbook_mode' => true]);
@@ -329,9 +358,11 @@ class PartnerTest extends TestCase {
 			$stored = $this->stored($one);
 			$this->assertNull($stored->getPartnerUuid());
 			$this->assertSame('Erika Mustermann', $stored->getPartner());
-			// A changed answer, so a sync hands the trip over again.
-			$this->assertGreaterThan($tokens[$one->getUuid()], $stored->getUpdatedAt());
 		}
+		// A changed answer, so a sync hands the live trip over again. The voided one keeps the
+		// token its void's undo holds; that undo moves it.
+		$this->assertGreaterThan($tokens[$trip->getUuid()], $this->stored($trip)->getUpdatedAt());
+		$this->assertSame($tokens[$voided->getUuid()], $this->stored($voided)->getUpdatedAt());
 		$row = $this->record($uuid);
 		$this->assertNotNull($row->getDeletedAt());
 		$this->assertStringNotContainsString('Erika', $row->getName());
@@ -409,7 +440,7 @@ class PartnerTest extends TestCase {
 	/**
 	 * "My units" shows each trip in the reader's unit, converted alone and rounded half up, and
 	 * sums them, so the rows add up to the sum: 100 mi is 161 km. Each vehicle's units keep a
-	 * sum per unit, as v1 answered.
+	 * sum per unit, as v1 answered. Hours have no distance to convert to, so they stay hours.
 	 */
 	public function testMyUnitsShowAPartnersTripsInTheReadersUnit(): void {
 		$car = $this->vehicle('NF-PT 1');
@@ -417,19 +448,22 @@ class PartnerTest extends TestCase {
 		$march = (int)gmmktime(9, 0, 0, 3, 2, 2026);
 		$first = $this->trip($car, $march, 'Müller', ['start_odo' => 1000, 'end_odo' => 1120]);
 		$this->trip($import, $march + 86400, 'Müller', ['start_odo' => 10, 'end_odo' => 110]);
+		$tractor = $this->vehicle('NF-PT 3', ['odo_unit' => 'h']);
+		$this->trip($tractor, $march + 2 * 86400, 'Müller', ['start_odo' => 500, 'end_odo' => 506]);
 		$period = ['from' => '2026-03-01', 'to' => '2026-04-01'];
 
 		$mine = $this->partners->trips(self::OWNER, $this->uuidOf($first), $period + ['units' => 'mine']);
-		$this->assertSame([[120, 'km'], [161, 'km']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $mine['trips']));
-		$this->assertSame([['per' => 'km', 'trips' => 2, 'distance' => 281]], $mine['distance']);
+		$this->assertSame([[120, 'km'], [161, 'km'], [6, 'h']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $mine['trips']));
+		$this->assertSame([['per' => 'h', 'trips' => 1, 'distance' => 6], ['per' => 'km', 'trips' => 2, 'distance' => 281]], $mine['distance']);
 
 		$each = $this->partners->trips(self::OWNER, $this->uuidOf($first), $period);
-		$this->assertSame([[120, 'km'], [100, 'mi']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $each['trips']));
-		$this->assertSame([['per' => 'km', 'trips' => 1, 'distance' => 120], ['per' => 'mi', 'trips' => 1, 'distance' => 100]], $each['distance']);
+		$this->assertSame([[120, 'km'], [100, 'mi'], [6, 'h']], array_map(static fn (array $row): array => [$row['distance'], $row['per']], $each['trips']));
+		$this->assertSame([['per' => 'h', 'trips' => 1, 'distance' => 6], ['per' => 'km', 'trips' => 1, 'distance' => 120], ['per' => 'mi', 'trips' => 1, 'distance' => 100]], $each['distance']);
 
 		$lines = explode("\r\n", trim($this->partners->csv(self::OWNER, $this->uuidOf($first), $period + ['units' => 'mine'])['body']));
 		$this->assertStringEndsWith(',distance,odo_unit,shown_distance,shown_unit', $lines[0]);
 		$this->assertStringEndsWith(',100,mi,161,km', $lines[2], 'a trip keeps its distance as read beside the one shown');
+		$this->assertStringEndsWith(',6,h,6,h', $lines[3], 'hours have no distance to be shown in');
 	}
 
 	public function testAPartnersTripsAreTheOwnersToRead(): void {
@@ -456,6 +490,34 @@ class PartnerTest extends TestCase {
 		);
 		$this->assertCount(2, $lines);
 		$this->assertStringEndsWith('.csv', $file['name']);
+	}
+
+	/** Each line names the vehicle by the plate it carried when the trip set off, as the Fahrtenbuch does. */
+	public function testEachLineOfTheCsvNamesThePlateItsTripRanUnder(): void {
+		$vehicle = $this->vehicle('NF-PT 4');
+		$trip = $this->trip($vehicle, (int)gmmktime(9, 0, 0, 3, 2, 2026), 'Müller');
+		$vehicles = Server::get(VehicleService::class);
+		$vehicles->update(self::OWNER, $vehicle->getUuid(), $vehicles->find(self::OWNER, $vehicle->getUuid())->getUpdatedAt(), ['plate' => 'NF-PT 5']);
+		$this->trip($vehicle, time() + 3600, 'Müller');
+
+		$lines = explode("\r\n", trim($this->partners->csv(self::OWNER, $this->uuidOf($trip), [])['body']));
+
+		$this->assertSame(['NF-PT 4', 'NF-PT 5'], array_map(static fn (string $line): string => str_getcsv($line, ',', '"', '')[1], array_slice($lines, 1)));
+	}
+
+	/** The plates are read once per vehicle, so more trips on it cost no more queries. */
+	public function testTheCsvReadsEachVehiclesPlatesOnce(): void {
+		$vehicle = $this->vehicle('NF-PT 6');
+		$march = (int)gmmktime(9, 0, 0, 3, 2, 2026);
+		$one = $this->trip($vehicle, $march, 'Müller');
+		$three = $this->trip($vehicle, $march + 86400, 'Schulz');
+		$this->trip($vehicle, $march + 2 * 86400, 'Schulz');
+		$this->trip($vehicle, $march + 3 * 86400, 'Schulz');
+
+		$this->assertSame(
+			self::queriesOf(fn () => $this->partners->csv(self::OWNER, $this->uuidOf($one), [])),
+			self::queriesOf(fn () => $this->partners->csv(self::OWNER, $this->uuidOf($three), [])),
+		);
 	}
 
 	/** @param array<string, mixed> $fields */

@@ -60,7 +60,8 @@ class CostCentreMapper extends BaseMapper {
 
 	/**
 	 * The live record in the owner's list whose column holds this value, archived ones included.
-	 * The value and the owner match byte for byte, as PartnerMapper::findByName() matches a name.
+	 * The value and the owner match byte for byte: a column of a case- or accent-blind collation
+	 * hands back every spelling it counts as one, and a variant spelling is its own record.
 	 *
 	 * @param 'code'|'name' $column
 	 */
@@ -203,8 +204,8 @@ class CostCentreMapper extends BaseMapper {
 	}
 
 	/**
-	 * Deletes the owner's whole list: the rows stay as
-	 * tombstones each entry keeps as its mark, without code or name.
+	 * Deletes the owner's whole list: the rows stay as tombstones each entry keeps as its mark,
+	 * without code or name.
 	 *
 	 * @return int how many live records it deleted
 	 */

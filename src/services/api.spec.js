@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, checkIn, checkOut, closeGap, createBooking, ImportRefusedError, listBookers, listBookings, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, UnitsChangedError, updateEntry, updateVehicle } from './api.js'
+import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, checkIn, checkOut, closeGap, createBooking, ImportRefusedError, listBookers, listBookings, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, ForbiddenError, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, SessionError, TooManyError, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, UnitsChangedError, updateEntry, updateVehicle } from './api.js'
 
 vi.mock('@nextcloud/router', () => ({
 	generateUrl: (/** @type {string} */ path) => `/index.php${path}`,
@@ -294,8 +294,40 @@ describe('updateVehicle', () => {
 
 		const failure = await updateVehicle(vehicle).catch((error) => error)
 
-		expect(failure).toBeInstanceOf(Error)
+		expect(failure).toBeInstanceOf(SessionError)
 		expect(failure).not.toBeInstanceOf(ConflictError)
+	})
+
+	/** Every refusal is one of api.js's classes, so a screen can put each into words. */
+	it.each([
+		['a session that ended', 401, { message: 'Current user is not logged in' }, SessionError],
+		['a role taken away', 403, { message: 'Not yours' }, ForbiddenError],
+		['a field refused without a reason word', 400, { message: 'plate is too long' }, RefusedError],
+		['any other refusal', 405, { message: 'Method not allowed' }, RefusedError],
+		// Nextcloud's rate limit answers `[]`: the same click works a moment later.
+		['too many calls', 429, [], TooManyError],
+	])('names %s by its class', async (_, status, body, kind) => {
+		answers(status, body)
+
+		const failure = await updateVehicle(vehicle).catch((error) => error)
+
+		expect(failure).toBeInstanceOf(kind)
+		expect(failure.message).toBe(/** @type {any} */ (body).message ?? `The server answered ${status}`)
+	})
+
+	it('names a refusal of a picker search by its class', async () => {
+		answers(401, { message: 'Current user is not logged in' })
+
+		await expect(searchUsers('an')).rejects.toBeInstanceOf(SessionError)
+	})
+
+	it.each([
+		['a picker search', () => searchUsers('an')],
+		['a paper\'s file', () => fetchDocument(vehicle.uuid, 'd-1')],
+	])('says %s without a network is offline', async (_, call) => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+
+		await expect(call()).rejects.toBeInstanceOf(OfflineError)
 	})
 
 	/** A 400 that names its reason carries it, so the sheet can say it in the reader's words. */
@@ -435,9 +467,65 @@ describe('the documents', () => {
 		expect(fetch.mock.calls[0][1].method).toBe('GET')
 		expect(fetch.mock.calls[1][0]).toBe(base)
 		expect(fetch.mock.calls[1][1].method).toBe('POST')
-		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ file_id: 42, kind: 'receipt', linked_type: 'maintenance', linked_uuid: 'm-1' })
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ file_id: 42, kind: 'receipt', linked_type: 'maintenance', linked_uuid: 'm-1', client_uuid: expect.any(String) })
 		expect(fetch.mock.calls[2][0]).toBe(`${base}/d-1`)
 		expect(fetch.mock.calls[2][1].method).toBe('DELETE')
+	})
+
+	/**
+	 * A retry answers the paper a lost try attached (docs/api.md#retried-creates), from whichever
+	 * screen it is sent again: the documents section, the inbox sheet, or the inbox after a cost.
+	 */
+	it('attaches a paper again under the uuid of the try whose answer was lost', async () => {
+		const fetch = vi.fn()
+			.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+			.mockResolvedValue({ ok: true, status: 200, json: async () => [] })
+		vi.stubGlobal('fetch', fetch)
+		const paper = { file_id: 43, kind: 'insurance' }
+
+		await expect(attachDocument(vehicle.uuid, paper)).rejects.toBeInstanceOf(UnansweredError)
+		await attachDocument(vehicle.uuid, { ...paper })
+		await attachDocument(vehicle.uuid, paper)
+		await attachDocument(vehicle.uuid, { ...paper, kind: 'registration' })
+
+		const sent = fetch.mock.calls.map(([, init]) => JSON.parse(init.body).client_uuid)
+		expect(sent[0]).toMatch(/^[0-9a-f-]{36}$/)
+		expect(sent[1]).toBe(sent[0])
+		// Answered, so the next attach is a paper of its own; so is one that says another thing.
+		expect(new Set(sent).size).toBe(3)
+	})
+
+	/** The rate limit took nothing, so the lost try is still the one to answer. */
+	it('keeps the uuid of a lost try across a retry the rate limit refused', async () => {
+		const fetch = vi.fn()
+			.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+			.mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({}) })
+			.mockResolvedValue({ ok: true, status: 200, json: async () => [] })
+		vi.stubGlobal('fetch', fetch)
+		const paper = { file_id: 45, kind: 'insurance' }
+
+		await expect(attachDocument(vehicle.uuid, paper)).rejects.toBeInstanceOf(UnansweredError)
+		await expect(attachDocument(vehicle.uuid, paper)).rejects.toBeInstanceOf(TooManyError)
+		await attachDocument(vehicle.uuid, paper)
+
+		const sent = fetch.mock.calls.map(([, init]) => JSON.parse(init.body).client_uuid)
+		expect(new Set(sent).size).toBe(1)
+	})
+
+	/** A retry under the old uuid would answer the list without it (docs/api.md#retried-creates). */
+	it('attaches a paper anew once the one a lost try attached is taken off', async () => {
+		const fetch = vi.fn()
+			.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+			.mockResolvedValue({ ok: true, status: 200, json: async () => [] })
+		vi.stubGlobal('fetch', fetch)
+		const paper = { file_id: 44, kind: 'insurance' }
+		await expect(attachDocument(vehicle.uuid, paper)).rejects.toBeInstanceOf(UnansweredError)
+		const lost = JSON.parse(fetch.mock.calls[0][1].body).client_uuid
+
+		await detachDocument(vehicle.uuid, lost)
+		await attachDocument(vehicle.uuid, paper)
+
+		expect(JSON.parse(fetch.mock.calls[2][1].body).client_uuid).not.toBe(lost)
 	})
 
 	it('tells a refusal for something not there apart from the rest', async () => {
@@ -604,9 +692,39 @@ describe('the reminder calls', () => {
 		expect(fetch.mock.calls[0][0]).toBe(`${base}/reminders`)
 		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ template_key: 'hu_au', due_date: '2027-05-31' })
 		expect(fetch.mock.calls[1][0]).toBe(`${base}/reminders/r-1/snooze`)
-		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ until: '2026-10-01', updated_at: 1750000200 })
+		// The offset `until` starts at where the person picked it. `0 -` keeps UTC's 0 from being -0,
+		// which JSON writes as 0.
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ until: '2026-10-01', off: 0 - new Date('2026-10-01T00:00').getTimezoneOffset(), updated_at: 1750000200 })
 		expect(fetch.mock.calls[2][0]).toBe(`${base}/reminders/r-1/dismiss`)
 		expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ updated_at: 1750000200 })
+	})
+
+	/**
+	 * The snooze ends where the chosen day starts here, so the offset is the one at that start: in
+	 * Berlin, a week from 25 March is in summer time. In Santiago summer time starts at midnight, so
+	 * that day starts at 01:00 −03, which is 00:00 −04.
+	 */
+	it.each([
+		['Europe/Berlin', '2027-03-25T10:00:00Z', '2027-04-01', 120],
+		['America/Santiago', '2027-09-01T15:00:00Z', '2027-09-05', -240],
+	])('snoozes in %s with the offset the chosen day starts at', async (zone, now, until, off) => {
+		const fetch = answers(200, reminder)
+		const was = process.env.TZ
+		process.env.TZ = zone
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime(new Date(now))
+		try {
+			await snoozeReminder(vehicle.uuid, reminder, until)
+		} finally {
+			vi.useRealTimers()
+			if (was === undefined) {
+				delete process.env.TZ
+			} else {
+				process.env.TZ = was
+			}
+		}
+
+		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ until, off, updated_at: 1750000200 })
 	})
 
 	/** An edit, a delete and its undo are reached the way an Entry's are, so they share its calls. */
@@ -720,7 +838,7 @@ describe('the booking calls', () => {
 		expect(failure.booking).toEqual(held)
 	})
 
-	it('checks out and in under the booking, with the handover and no token', async () => {
+	it('checks out and in under the booking, with the handover and the token it was read with', async () => {
 		const fetch = answers(200, booking)
 		const handover = { odo: 52000, level: 80, notes: 'Scratch on the left door', at_off: 120 }
 
@@ -729,10 +847,10 @@ describe('the booking calls', () => {
 
 		expect(fetch.mock.calls[0][0]).toBe(`${base}/b-1/check-out`)
 		expect(fetch.mock.calls[0][1].method).toBe('POST')
-		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(handover)
+		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ ...handover, updated_at: booking.updated_at })
 		expect(fetch.mock.calls[1][0]).toBe(`${base}/b-1/check-in`)
 		expect(fetch.mock.calls[1][1].method).toBe('POST')
-		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(handover)
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ ...handover, updated_at: booking.updated_at })
 	})
 
 	/**
@@ -768,6 +886,14 @@ describe('the grant calls', () => {
 		expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ role: 'manager' })
 		expect(fetch.mock.calls[3][0]).toBe(`${base}/g-1`)
 		expect(fetch.mock.calls[3][1].method).toBe('DELETE')
+	})
+
+	it('grants under the client_uuid given', async () => {
+		const fetch = answers(200, [])
+
+		await addGrant(vehicle.uuid, { grantee: 'crew', grantee_type: 'group' }, 'driver', 'c-1')
+
+		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ grantee: 'crew', grantee_type: 'group', role: 'driver', client_uuid: 'c-1' })
 	})
 
 	/** Users and groups both, and a group keeps its type: a gid may also be somebody's uid. */

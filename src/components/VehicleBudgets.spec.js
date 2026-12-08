@@ -10,7 +10,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, createBudget, deleteBudget, listBudgets, NotFoundError, RefusedError, updateBudget } from '../services/api.js'
+import { ConflictError, createBudget, deleteBudget, listBudgets, NotFoundError, OfflineError, RefusedError, UnansweredError, updateBudget } from '../services/api.js'
 import VehicleBudgets from './VehicleBudgets.vue'
 
 vi.mock('../services/api.js', async (original) => ({
@@ -112,7 +112,7 @@ describe('VehicleBudgets', () => {
 		await button(wrapper, 'Add budget').vm.$emit('click')
 		await flushPromises()
 
-		expect(createBudget).toHaveBeenCalledWith('v-1', { year: 2033, amount: 450050, net: false })
+		expect(createBudget).toHaveBeenCalledWith('v-1', { year: 2033, amount: 450050, net: false, client_uuid: expect.any(String) })
 		expect(wrapper.findAll('.budgets__year').map((one) => one.text())).toEqual(['2033'])
 		expect(field(wrapper.find('.budgets__add'), 'Amount').props('modelValue')).toBe('')
 	})
@@ -127,7 +127,7 @@ describe('VehicleBudgets', () => {
 		await button(wrapper, 'Add budget').vm.$emit('click')
 		await flushPromises()
 
-		expect(createBudget).toHaveBeenCalledWith('v-1', { year: 2031, amount: 123457, net: false })
+		expect(createBudget).toHaveBeenCalledWith('v-1', { year: 2031, amount: 123457, net: false, client_uuid: expect.any(String) })
 	})
 
 	it('shows a budget in yen without decimals', async () => {
@@ -153,6 +153,160 @@ describe('VehicleBudgets', () => {
 
 		expect(createBudget).not.toHaveBeenCalled()
 		expect(message(wrapper)).toBe('That is not an amount.')
+	})
+
+	/**
+	 * A retry answers the budget a lost try wrote (docs/api.md#retried-creates), rather than
+	 * "this year has a budget already". The next budget is another row.
+	 */
+	it('adds a year again under the uuid of the try whose answer was lost, the next under its own', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		const made = { ...THIS_YEAR, year: 2033 }
+		vi.mocked(createBudget).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValue(made)
+		const wrapper = await budgets()
+
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		await fill(wrapper, { year: '2034', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		const sent = vi.mocked(createBudget).mock.calls.map(([, fields]) => /** @type {{client_uuid: string}} */ (fields).client_uuid)
+		expect(sent[0]).toMatch(/^[0-9a-f-]{36}$/)
+		expect(sent[1]).toBe(sent[0])
+		expect(sent[2]).not.toBe(sent[0])
+		expect(updateBudget).not.toHaveBeenCalled()
+	})
+
+	it('reads the list again when a lost try for another year may have written its budget', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		vi.mocked(createBudget).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValue({ ...THIS_YEAR, year: 2034 })
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		vi.mocked(listBudgets).mockResolvedValue([{ ...THIS_YEAR, year: 2033 }, { ...THIS_YEAR, uuid: 'b-9', year: 2034 }])
+
+		await fill(wrapper, { year: '2034' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findAll('.budgets__year').map((one) => one.text())).toEqual(['2033', '2034'])
+	})
+
+	/** A retry under the old uuid would answer the deleted budget (docs/api.md#retried-creates). */
+	it('adds a year anew once the budget a lost try wrote is deleted', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		vi.mocked(createBudget).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockResolvedValue({ ...THIS_YEAR, year: 2034 })
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		const lost = /** @type {{client_uuid: string}} */ (vi.mocked(createBudget).mock.calls[0][1]).client_uuid
+		vi.mocked(listBudgets).mockResolvedValue([{ ...THIS_YEAR, uuid: lost, year: 2033 }, { ...THIS_YEAR, uuid: 'b-9', year: 2034 }])
+		await fill(wrapper, { year: '2034' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		await button(wrapper, 'Delete').vm.$emit('click')
+		await flushPromises()
+		await fill(wrapper, { year: '2033', amount: '5000' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(vi.mocked(deleteBudget).mock.calls[0][1].uuid).toBe(lost)
+		expect(/** @type {{client_uuid: string}} */ (vi.mocked(createBudget).mock.calls[2][1]).client_uuid).not.toBe(lost)
+	})
+
+	/** A retry does not undo a delete (docs/api.md#retried-creates). */
+	it('lists no budget deleted after its lost answer, says so, and adds the year anew next time', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		vi.mocked(createBudget)
+			.mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce({ ...THIS_YEAR, year: 2033, deleted_at: 100 })
+			.mockResolvedValue({ ...THIS_YEAR, uuid: 'b-9', year: 2033 })
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findAll('.budgets__year')).toHaveLength(0)
+		expect(message(wrapper)).toBe('This budget no longer exists. The list now shows what is left.')
+
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		const sent = vi.mocked(createBudget).mock.calls.map(([, fields]) => /** @type {{client_uuid: string}} */ (fields).client_uuid)
+		expect(sent[1]).toBe(sent[0])
+		expect(sent[2]).not.toBe(sent[0])
+		expect(wrapper.findAll('.budgets__year').map((one) => one.text())).toEqual(['2033'])
+	})
+
+	it('writes an amount corrected after a lost answer over the budget the retry answered', async () => {
+		vi.mocked(listBudgets).mockResolvedValue([])
+		const made = { ...THIS_YEAR, year: 2033, amount: 500000 }
+		const corrected = { ...made, amount: 550000, updated_at: 11 }
+		vi.mocked(createBudget).mockRejectedValueOnce(new OfflineError('No connection to the server.')).mockResolvedValue(made)
+		vi.mocked(updateBudget).mockResolvedValue(corrected)
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		await fill(wrapper, { amount: '5500' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(updateBudget).toHaveBeenCalledWith('v-1', made, { amount: 550000, net: true })
+		expect(wrapper.findAll('.budgets__amount').map((one) => one.text())).toEqual(['€5,500.00 net'])
+	})
+
+	/** The budget the lost try wrote stands; only the correction is not in it. */
+	it.each([
+		['meets a change made elsewhere', new ConflictError('changed'), 'This budget was changed somewhere else. The list now shows it as it is.'],
+		['is refused', new Error('The server answered 500'), 'The server answered 500'],
+	])('lists the budget and says it is saved already when the correction %s', async (_, refusal, words) => {
+		const made = { ...THIS_YEAR, year: 2033, amount: 500000 }
+		vi.mocked(listBudgets).mockResolvedValueOnce([])
+		vi.mocked(createBudget).mockRejectedValueOnce(new OfflineError('No connection to the server.')).mockResolvedValue(made)
+		vi.mocked(updateBudget).mockRejectedValue(refusal)
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		vi.mocked(listBudgets).mockResolvedValue([made])
+
+		await fill(wrapper, { amount: '5500' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(message(wrapper)).toBe(`${words} This was saved already, without your last changes.`)
+		expect(wrapper.findAll('.budgets__amount').map((one) => one.text())).toEqual(['€5,000.00 net'])
+		expect(field(wrapper.find('.budgets__add'), 'Amount').props('modelValue')).toBe('5500')
+	})
+
+	/** That correction may have gone through; the budget stands either way. */
+	it('lists the budget and claims nothing about the correction whose own answer was lost', async () => {
+		const made = { ...THIS_YEAR, year: 2033, amount: 500000 }
+		vi.mocked(listBudgets).mockResolvedValueOnce([])
+		vi.mocked(createBudget).mockRejectedValueOnce(new OfflineError('No connection to the server.')).mockResolvedValue(made)
+		vi.mocked(updateBudget).mockRejectedValue(new UnansweredError('The server answered 502'))
+		const wrapper = await budgets()
+		await fill(wrapper, { year: '2033', amount: '5000', net: true })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+		vi.mocked(listBudgets).mockResolvedValue([made])
+
+		await fill(wrapper, { amount: '5500' })
+		await button(wrapper, 'Add budget').vm.$emit('click')
+		await flushPromises()
+
+		expect(message(wrapper)).not.toContain('without your last changes')
+		expect(wrapper.findAll('.budgets__amount').map((one) => one.text())).toEqual(['€5,000.00 net'])
 	})
 
 	/** Another session may have set it: the list is read again, so the one to change is on screen. */
@@ -209,6 +363,28 @@ describe('VehicleBudgets', () => {
 
 		expect(listBudgets).toHaveBeenCalledTimes(2)
 		expect(message(wrapper)).toBe('This budget was changed somewhere else. The list now shows it as it is.')
+	})
+
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes a change whose answer was lost as made when the list read back shows it', 600000, ''],
+		['still says it changed elsewhere when the list read back shows somebody else\'s', 550000, 'This budget was changed somewhere else. The list now shows it as it is.'],
+	])('%s', async (title, stored, said) => {
+		vi.mocked(updateBudget)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError())
+		const wrapper = await budgets()
+		vi.mocked(listBudgets).mockResolvedValue([{ ...THIS_YEAR, amount: stored, updated_at: 12 }, NEXT_YEAR])
+
+		await button(wrapper, 'Change').vm.$emit('click')
+		await field(wrapper, 'Amount').vm.$emit('update:modelValue', '6000')
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Save').vm.$emit('click')
+		await flushPromises()
+
+		expect(updateBudget).toHaveBeenCalledTimes(2)
+		expect(message(wrapper)).toBe(said)
 	})
 
 	it('deletes a budget', async () => {

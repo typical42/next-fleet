@@ -28,6 +28,8 @@ use PHPUnit\Framework\TestCase;
  * It writes to the instance it runs against (docs/development.md#testing).
  */
 class PreferencesTest extends TestCase {
+	use Accounts;
+
 	/** Not Nextcloud accounts: user config is keyed by a string, and these are two of them. */
 	private const OWNER = 'nextfleet-test-alice';
 	private const STRANGER = 'nextfleet-test-bob';
@@ -57,13 +59,21 @@ class PreferencesTest extends TestCase {
 			foreach (array_keys(UnitDefaults::UNITS) as $unit) {
 				$this->config->deleteUserValue($person, Application::APP_ID, $unit);
 			}
-			$this->config->deleteUserValue($person, Application::APP_ID, 'dismissed_hints');
-			$this->config->deleteUserValue($person, Application::APP_ID, 'dismissed_logbook_hints');
+			foreach (['dismissed_hints', 'dismissed_logbook_hints', 'dismissed_unit_hints'] as $key) {
+				$this->config->deleteUserValue($person, Application::APP_ID, $key);
+			}
 			$this->config->deleteUserValue($person, Application::APP_ID, 'reclaim_vat');
 			$this->config->deleteUserValue($person, Application::APP_ID, 'kpi_period');
 		}
 
 		$db = \OCP\Server::get(IDBConnection::class);
+		// From the table too: another process writes the lists, past what this one cached.
+		$qb = $db->getQueryBuilder();
+		$qb->delete('preferences')
+			->where($qb->expr()->in('userid', $qb->createNamedParameter([self::OWNER, self::STRANGER], $qb::PARAM_STR_ARRAY)))
+			->andWhere($qb->expr()->eq('appid', $qb->createNamedParameter(Application::APP_ID)))
+			->andWhere($qb->expr()->like('configkey', $qb->createNamedParameter('dismissed_%')));
+		$qb->executeStatement();
 		$qb = $db->getQueryBuilder();
 		$qb->delete('fleet_vehicles')
 			->where($qb->expr()->in(
@@ -157,6 +167,24 @@ class PreferencesTest extends TestCase {
 		$this->assertSame(Http::STATUS_OK, $saved->getStatus());
 		$this->assertSame([$vehicle], $saved->getData()['preferences']['dismissed_hints']);
 		$this->assertSame([$vehicle], $this->controller()->index()->getData()['preferences']['dismissed_hints']);
+	}
+
+	/**
+	 * A dismissal another tab stored after this request read the list is kept: the list is read
+	 * again from the table under a hold, not from what IConfig read for this process.
+	 */
+	public function testADismissalStoredByAnotherRequestMeanwhileIsKept(): void {
+		$mine = '0195e2f1-0000-4000-8000-000000000001';
+		$theirs = '0195e2f1-0000-4000-8000-000000000002';
+		$this->controller(['dismissed_hints' => [$mine]])->update();
+		$this->assertSame([$mine], $this->controller()->index()->getData()['preferences']['dismissed_hints']);
+
+		self::inAnotherProcess([], 'user:setting', '--ignore-missing-user', self::OWNER, Application::APP_ID, 'dismissed_hints', json_encode([$mine, $theirs], JSON_THROW_ON_ERROR));
+		$third = '0195e2f1-0000-4000-8000-000000000003';
+		$saved = $this->controller(['dismissed_hints' => [$third]])->update()->getData()['preferences']['dismissed_hints'];
+
+		$this->assertSame([$mine, $theirs, $third], $saved);
+		$this->assertSame([$mine, $theirs, $third], $this->controller()->index()->getData()['preferences']['dismissed_hints']);
 	}
 
 	/** The logbook question's answer is kept the same way, in a list of its own. */

@@ -11,7 +11,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { changeUnits, ConflictError, getPreferences, previewUnits, RefusedError } from '../services/api.js'
+import { changeUnits, ConflictError, getPreferences, getVehicle, previewUnits, RefusedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import UnitSheet from './UnitSheet.vue'
@@ -20,6 +20,7 @@ vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	changeUnits: vi.fn(),
 	getPreferences: vi.fn(),
+	getVehicle: vi.fn(),
 	previewUnits: vi.fn(),
 }))
 
@@ -166,7 +167,7 @@ describe('the unit sheet', () => {
 
 	it('changes the units and hands the undo to the toast', async () => {
 		vi.mocked(previewUnits).mockResolvedValue(PREVIEW)
-		vi.mocked(changeUnits).mockResolvedValue({ ...CAR, odo_unit: 'mi', updated_at: 1700000100 })
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...CAR, odo_unit: 'mi', updated_at: 1700000100 }, change: 41 })
 		const wrapper = await sheet()
 		await answer(wrapper, 'The numbers are kilometres: convert them').vm.$emit('update:modelValue', 'convert')
 		await button(wrapper, 'Preview').vm.$emit('click')
@@ -176,7 +177,7 @@ describe('the unit sheet', () => {
 		await flushPromises()
 
 		expect(changeUnits).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-1', updated_at: 1700000000 }), { odo_unit: 'mi', convert: ['odo_unit'] })
-		expect(useVehiclesStore().offer).toEqual({ kind: 'units', vehicle: 'v-1' })
+		expect(useVehiclesStore().offer).toEqual({ kind: 'units', vehicle: 'v-1', change: 41 })
 		expect(wrapper.emitted('changed')).toHaveLength(1)
 	})
 
@@ -201,9 +202,11 @@ describe('the unit sheet', () => {
 		expect(notes).toContain('Trips of this vehicle are in a logbook, which keeps its numbers. Choose "The numbers are already …" instead.')
 	})
 
-	it('asks to read the vehicle again when it changed since', async () => {
+	/** Opened again, the sheet reads the store, which the refusal brought up to date. */
+	it('asks to open it again when the vehicle changed since, and holds the vehicle as it is now', async () => {
 		vi.mocked(previewUnits).mockResolvedValue(PREVIEW)
 		vi.mocked(changeUnits).mockRejectedValue(new ConflictError('moved'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...CAR, updated_at: 1700000500 })
 		const wrapper = await sheet()
 		await answer(wrapper, 'The numbers are kilometres: convert them').vm.$emit('update:modelValue', 'convert')
 		await button(wrapper, 'Preview').vm.$emit('click')
@@ -215,5 +218,13 @@ describe('the unit sheet', () => {
 		const notes = wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text'))
 		expect(notes).toContain('Somebody wrote to this vehicle since the preview. Close this window and open it again.')
 		expect(wrapper.emitted('changed')).toBeUndefined()
+		expect(useVehiclesStore().byUuid.get('v-1')?.updated_at).toBe(1700000500)
+		// The preview no longer stands, so it is not offered again.
+		expect(button(wrapper, 'Change units').props('disabled')).toBe(true)
+		// Back keeps saying why nothing is offered.
+		await button(wrapper, 'Back').vm.$emit('click')
+		expect(button(wrapper, 'Preview').props('disabled')).toBe(true)
+		expect(wrapper.findAllComponents(NcNoteCard).map((one) => one.props('text')))
+			.toContain('Somebody wrote to this vehicle since the preview. Close this window and open it again.')
 	})
 })

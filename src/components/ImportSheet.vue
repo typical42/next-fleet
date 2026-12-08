@@ -11,7 +11,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { ChangedError, ImportRefusedError, NotFoundError, previewImport, RefusedError } from '../services/api.js'
+import { ChangedError, ConflictError, ImportRefusedError, LockedError, NotFoundError, previewImport, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { formatCount } from '../utils/numbers.js'
 import { counterUnitName, gasUnitName, volumeUnitName } from '../utils/unitWords.js'
@@ -21,6 +21,7 @@ import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
 import { DISTANCE, GAS, unitsOf, VOLUME } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -82,8 +83,13 @@ const includeDuplicates = ref(false)
 const preview = ref(null)
 const busy = ref(false)
 const failure = ref('')
-/** The import found the file changed since its preview, and the preview on screen is the new one. */
-const changed = ref(false)
+/**
+ * What the import found changed since its preview, the file or the vehicle's units; the preview on
+ * screen is the new one. Empty while nothing did.
+ *
+ * @type {import('vue').Ref<''|'file'|'units'>}
+ */
+const changed = ref('')
 
 /** @param {string} name - a question @return {string[]|null} its choices while it is open */
 function open(name) {
@@ -162,11 +168,19 @@ function refusal(error) {
 		return t('nextfleet', 'Choose the energy this vehicle takes under Edit vehicle first.')
 	}
 
-	// A file shared with the person is refused like a missing one (docs/architecture.md#import),
-	// and the server's words for that name only the vehicle.
+	if (error instanceof LockedError) {
+		return t('nextfleet', 'Somebody is saving this file right now. Try again in a moment.')
+	}
+	// The import takes no token, so the same click is the retry.
+	if (error instanceof ConflictError) {
+		return t('nextfleet', 'Somebody wrote to this vehicle at the same moment. Nothing was imported; import again.')
+	}
+
+	// One 404 answers a file shared with the person (docs/architecture.md#import), a file deleted and
+	// a vehicle deleted; the server's words name only the vehicle.
 	return error instanceof NotFoundError
-		? t('nextfleet', 'Only a file of your own can be imported, not one shared with you.')
-		: error.message
+		? t('nextfleet', 'Only a file of your own can be imported, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
+		: failureWords(error)
 }
 
 /** Bumped by each preview, so an answer to an older set of answers is dropped. */
@@ -197,7 +211,7 @@ async function show() {
 /** From the format step on to its preview. */
 function next() {
 	step.value = 'preview'
-	changed.value = false
+	changed.value = ''
 	show()
 }
 
@@ -215,7 +229,7 @@ function back() {
 // Every answer changes what the import would do, so it is previewed again rather than guessed at.
 watch([dateOrder, energy, categoryMap, includeDuplicates], () => {
 	if (step.value === 'preview') {
-		changed.value = false
+		changed.value = ''
 		show()
 	}
 }, { deep: true })
@@ -248,11 +262,18 @@ async function run() {
 		await store.runImport(props.vehicle.uuid, { ...asked(), etag })
 		emit('imported')
 	} catch (error) {
+		// The preview converted into the units the vehicle had; the import converts into those it
+		// has now. The units in the file are the file's, so the answers stay. Busy until show()
+		// takes over: the old preview's etag would import in units nobody was shown.
+		const units = error instanceof UnitsChangedError
+		if (units) {
+			await store.refresh(props.vehicle.uuid)
+		}
 		busy.value = false
-		if (error instanceof ChangedError) {
+		if (units || error instanceof ChangedError) {
 			await show()
 			// Only over a preview that came back: a changed file may now be refused outright.
-			changed.value = preview.value !== null
+			changed.value = preview.value === null ? '' : (units ? 'units' : 'file')
 			return
 		}
 		failure.value = refusal(error)
@@ -266,7 +287,7 @@ onMounted(async () => {
 		node = await pickNode(t('nextfleet', 'Choose an export file'), { mimeTypes: ['text/csv'] })
 	} catch (error) {
 		// A picker that failed rather than closed keeps the sheet up, with nothing but why.
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -298,7 +319,9 @@ function requestClose() {
 			</p>
 			<NcNoteCard v-if="changed"
 				type="warning"
-				:text="t('nextfleet', 'The file changed since the preview. This is what it holds now; check it and import again.')" />
+				:text="changed === 'units'
+					? t('nextfleet', 'The units of this vehicle changed since the preview. This is the file in its new units; check it and import again.')
+					: t('nextfleet', 'The file changed since the preview. This is what it holds now; check it and import again.')" />
 			<NcNoteCard v-if="failure" type="error" :text="failure" />
 
 			<template v-if="file && step === 'format'">

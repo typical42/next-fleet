@@ -22,7 +22,10 @@ use OCP\IUserSession;
 
 /**
  * Who hears of one vehicle's bookings, through the OCS door: the twin of the internal
- * BookingRecipientController (docs/api.md), answering as RecipientController does.
+ * BookingRecipientController (docs/api.md). Each answer is the list as it now stands, and no
+ * write carries a token: each write names one person, and an add sets the events it sends, so
+ * the last such add stands. A write still maps every refusal the twin maps, a 412 included,
+ * so the two doors cannot answer one failure differently.
  *
  * @psalm-import-type NextFleetBookingRecipient from ResponseDefinitions
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions

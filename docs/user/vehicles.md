@@ -348,6 +348,8 @@ To change the units at a different time:
    It also shows each trip that has a distance but no start and end reading, if its converted distance does not agree with the readings.
    Examine these trips after the change.
 5. Click **Change units**.
+   If somebody changed the vehicle after you opened the sheet, nothing changes, and the sheet says so.
+   Close it and open it again.
 
 A conversion changes each counter value: the readings, the trip distances, the reminder points and intervals, the next dues of maintenance records and the handover counters.
 It also changes the fill-up amounts, the prices per unit and the tank size.
@@ -357,9 +359,10 @@ A total in money does not change.
 An entry that another user has open does not save in the new unit by mistake ([Entries](entries.md)).
 
 To cancel, click **Undo** in the message at the bottom of the page.
-You cannot undo the change after a value in the new units is written: a new reading, trip or fill-up, a changed counter or amount, or a changed unit or tank size.
+You cannot undo the change after a value in the new units is written: a new reading, trip or fill-up, a changed counter or amount, a changed unit or tank size, or another unit change.
 An expense, a changed trip purpose or a deleted entry does not stop the undo.
 If you cannot undo, the message tells you why.
+If somebody changed the vehicle at the same moment, click **Undo** again.
 
 After a conversion, a reminder that was due sends its notification again with the new number.
 It does not send the mail again.

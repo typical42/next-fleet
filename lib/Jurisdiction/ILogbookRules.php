@@ -33,8 +33,8 @@ interface ILogbookRules {
 	public function mandatoryFields(string $category): array;
 
 	/**
-	 * How many days after a journey an entry about it still counts as timely. An edit arriving
-	 * later is allowed - the mode refuses no write - and its audit row says it was late
+	 * How many days a change to a trip still counts as timely; `LockDelay` says from when. An edit
+	 * arriving later is allowed - the mode refuses no write - and its audit row says it was late
 	 * (docs/architecture.md#logbook-mode).
 	 */
 	public function lockDelayDays(): int;

@@ -123,7 +123,7 @@ class MaintenanceService {
 		// Known before the insert, so closeBy() below sets nothing the row does not hold already.
 		ReminderCloses::keep($record, $closes);
 		$written = $this->records->insert($record);
-		$this->follow($vehicle, $userId, $written, fresh: true);
+		$this->follow($vehicle, $written, $userId, fresh: true);
 		if ($closes !== null) {
 			$this->reminderCloses->closeBy($closes, $written);
 		}
@@ -133,7 +133,8 @@ class MaintenanceService {
 
 	/**
 	 * Rewrites one record in place, and its Readings with it. The request is the whole record: a
-	 * field it leaves out is one the driver emptied.
+	 * field it leaves out is one the driver emptied, but for the hours, which a sheet may hide
+	 * (OdometerService::entryCounters()), and the cost centre (CostCentreLinks::apply()).
 	 *
 	 * @param array<string, mixed> $fields
 	 * @param int $expectedUpdatedAt the `updated_at` the client read
@@ -157,9 +158,9 @@ class MaintenanceService {
 			$this->costCentres->apply($record, $vehicle, $fields, new: false);
 			$closes = $this->reminderCloses->closable((int)$vehicle->getId(), $fields['closes'] ?? null, $current);
 			$record->setReminderId($closes?->getId());
-			$edited = $this->reminderCloses->writeEdited($before, $record, $current, $closes, function (Maintenance $record) use ($vehicle, $userId, $expectedUpdatedAt): Maintenance {
+			$edited = $this->reminderCloses->writeEdited($before, $record, $current, $closes, function (Maintenance $record) use ($userId, $vehicle, $expectedUpdatedAt): Maintenance {
 				$edited = $this->records->updateChecked($record, $expectedUpdatedAt);
-				$this->follow($vehicle, $userId, $edited);
+				$this->follow($vehicle, $edited, $userId);
 
 				return $edited;
 			});
@@ -181,10 +182,10 @@ class MaintenanceService {
 
 		return $this->after->run(function () use ($userId, $vehicle, $recordUuid, $expectedUpdatedAt): array {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$record = $this->records->findOnVehicle((int)$vehicle->getId(), $recordUuid);
+			$record = $this->records->findAnyOnVehicle((int)$vehicle->getId(), $recordUuid);
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $record->getCreatedBy());
 
-			return $this->remove($vehicle, $userId, $record, $expectedUpdatedAt);
+			return $record->getDeletedAt() !== null ? self::wire($record, $this->closed($record)) : $this->remove($vehicle, $userId, $record, $expectedUpdatedAt);
 		});
 	}
 
@@ -197,7 +198,7 @@ class MaintenanceService {
 	 */
 	public function remove(Vehicle $vehicle, string $userId, Maintenance $record, int $expectedUpdatedAt): array {
 		$deleted = $this->records->softDelete($record, $expectedUpdatedAt);
-		$this->follow($vehicle, $userId, $deleted);
+		$this->follow($vehicle, $deleted, $userId);
 		$closes = $this->closed($deleted);
 		if ($closes !== null) {
 			$this->reminderCloses->takeBack($closes, $deleted, deleted: true);
@@ -259,7 +260,7 @@ class MaintenanceService {
 	 */
 	private function undelete(Vehicle $vehicle, string $userId, Maintenance $record, int $expectedUpdatedAt, bool $replaying = false): array {
 		$back = $this->records->restoreChecked($record, $expectedUpdatedAt);
-		$this->follow($vehicle, $userId, $back);
+		$this->follow($vehicle, $back, $userId);
 		$closes = $this->closed($back);
 		if ($back->getReminderId() !== null) {
 			if ($closes === null || !$this->reminderCloses->restoreBy($closes, $back)) {
@@ -300,11 +301,14 @@ class MaintenanceService {
 	}
 
 	/**
+	 * The record's Readings are its author's, as a fill-up's are (EnergyService::follow()).
+	 *
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
-	private function follow(Vehicle $vehicle, string $userId, Maintenance $record, bool $fresh = false): void {
+	private function follow(Vehicle $vehicle, Maintenance $record, string $userId, bool $fresh = false): void {
 		$this->odometer->followEntry(
 			$vehicle,
+			$record->getCreatedBy(),
 			$userId,
 			OdoReading::MAINTENANCE,
 			(int)$record->getId(),
@@ -355,8 +359,9 @@ class MaintenanceService {
 			}
 			$record->$setter($value);
 		}
+		$record->setDoneAtTz(Field::momentZone('done_at_tz', $fields, $record->getDoneAtTz(), $record->getDoneAt(), $record->getDoneAtOff()));
 
-		[$odo, $secondOdo] = OdometerService::entryCounters($vehicle, $fields);
+		[$odo, $secondOdo] = OdometerService::entryCounters($vehicle, $fields, $record->getSecondOdo());
 		$record->setOdo($odo);
 		$record->setSecondOdo($secondOdo);
 	}

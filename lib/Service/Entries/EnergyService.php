@@ -69,6 +69,9 @@ class EnergyService {
 		'is_dc' => 'setIsDc',
 	];
 
+	/** The columns an edit keeps where it leaves them out, unless unkeep() drops them. */
+	private const KEPT = ['unit_price', 'location_kind', 'is_dc'];
+
 	/**
 	 * The columns the database will not default. The sheet requires the amount and prefills the
 	 * rest, so a request without one is a client that did not.
@@ -106,7 +109,7 @@ class EnergyService {
 			$this->energies,
 			static fn (Energy $row): bool => $row->getVehicleId() === (int)$vehicle->getId(),
 			// The uuid may name somebody else's row, which the reader sees as the timeline shows it.
-			fn (Energy $row): array => self::wire($vehicle, $this->costs->amounts($userId, $vehicle, $row)),
+			fn (Energy $row): array => self::shown($this->costs, $userId, $vehicle, $row),
 		);
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
@@ -136,15 +139,18 @@ class EnergyService {
 		$this->apply($vehicle, $energy, $fields);
 		$this->costCentres->apply($energy, $vehicle, $fields, new: true);
 		$written = $this->energies->insert($energy);
-		$this->follow($vehicle, $userId, $written, fresh: true);
+		$this->follow($vehicle, $written, $userId, fresh: true);
 
-		return self::wire($vehicle, $written);
+		// As a retry of it answers (record()).
+		return self::shown($this->costs, $userId, $vehicle, $written);
 	}
 
 	/**
 	 * Rewrites one fill-up in place, and its Readings with it. The request is the whole fill-up:
-	 * a field it leaves out is one the driver emptied.
-	 * No audit row - Logbook Mode covers trips only (docs/architecture.md#logbook-mode).
+	 * a field it leaves out is one the driver emptied, but for what a sheet may not show or name:
+	 * the hours (OdometerService::entryCounters()), the unit price, the charging place and DC
+	 * (unkeep()) and the cost centre (CostCentreLinks::apply()). No audit row - Logbook Mode
+	 * covers trips only (docs/architecture.md#logbook-mode).
 	 *
 	 * @param array<string, mixed> $fields
 	 * @param int $expectedUpdatedAt the `updated_at` the client read
@@ -167,7 +173,7 @@ class EnergyService {
 			$this->apply($vehicle, $energy, $fields);
 			$this->costCentres->apply($energy, $vehicle, $fields, new: false);
 			$edited = $this->energies->updateChecked($energy, $expectedUpdatedAt);
-			$this->follow($vehicle, $userId, $edited);
+			$this->follow($vehicle, $edited, $userId);
 
 			return $edited;
 		}, $this->db);
@@ -189,10 +195,10 @@ class EnergyService {
 
 		$deleted = $this->atomicRetry(function () use ($userId, $vehicle, $energyUuid, $expectedUpdatedAt): Energy {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$energy = $this->energies->findOnVehicle((int)$vehicle->getId(), $energyUuid);
+			$energy = $this->energies->findAnyOnVehicle((int)$vehicle->getId(), $energyUuid);
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $energy->getCreatedBy());
 
-			return $this->remove($vehicle, $userId, $energy, $expectedUpdatedAt);
+			return $energy->getDeletedAt() !== null ? $energy : $this->remove($vehicle, $userId, $energy, $expectedUpdatedAt);
 		}, $this->db);
 
 		return self::wire($vehicle, $deleted);
@@ -206,7 +212,7 @@ class EnergyService {
 	 */
 	public function remove(Vehicle $vehicle, string $userId, Energy $energy, int $expectedUpdatedAt): Energy {
 		$deleted = $this->energies->softDelete($energy, $expectedUpdatedAt);
-		$this->follow($vehicle, $userId, $deleted);
+		$this->follow($vehicle, $deleted, $userId);
 
 		return $deleted;
 	}
@@ -227,7 +233,7 @@ class EnergyService {
 			$energy = $this->energies->findAnyOnVehicle((int)$vehicle->getId(), $energyUuid);
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $energy->getCreatedBy());
 			$back = $this->energies->restoreChecked($energy, $expectedUpdatedAt);
-			$this->follow($vehicle, $userId, $back);
+			$this->follow($vehicle, $back, $userId);
 
 			return $back;
 		}, $this->db);
@@ -236,11 +242,15 @@ class EnergyService {
 	}
 
 	/**
+	 * The fill-up's Readings are its author's, whoever wrote this time: the author answers the
+	 * questions they raise (OdometerService::reset()). An erased author's pass to the writer.
+	 *
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
-	private function follow(Vehicle $vehicle, string $userId, Energy $energy, bool $fresh = false): void {
+	private function follow(Vehicle $vehicle, Energy $energy, string $userId, bool $fresh = false): void {
 		$this->odometer->followEntry(
 			$vehicle,
+			$energy->getCreatedBy(),
 			$userId,
 			OdoReading::ENERGY,
 			(int)$energy->getId(),
@@ -256,6 +266,17 @@ class EnergyService {
 	/** @return NextFleetEnergy */
 	public static function wire(Vehicle $vehicle, Energy $energy): array {
 		return $energy->jsonSerialize() + ['flags' => self::flags($vehicle, $energy)];
+	}
+
+	/**
+	 * The wire form as the reader may see it: the amounts as CostsShown leaves them, the flags of
+	 * the row as it is, as the timeline flags it. A priced fill-up is not unpriced to a reader who
+	 * may not see its price.
+	 *
+	 * @return NextFleetEnergy
+	 */
+	public static function shown(CostsShown $costs, string $userId, Vehicle $vehicle, Energy $energy): array {
+		return $costs->amounts($userId, $vehicle, $energy)->jsonSerialize() + ['flags' => self::flags($vehicle, $energy)];
 	}
 
 	/**
@@ -327,7 +348,11 @@ class EnergyService {
 	 * @throws \InvalidArgumentException if a field is not what its column holds
 	 */
 	private function apply(Vehicle $vehicle, Energy $energy, array $fields): void {
+		$was = clone $energy;
 		foreach (self::WRITABLE as $column => [$setter, $kind, $limit]) {
+			if (self::kept($column, $fields)) {
+				continue;
+			}
 			$value = Field::read($column, $kind, $limit, $fields[$column] ?? null);
 			if ($value === null && in_array($column, self::REQUIRED, true)) {
 				throw new \InvalidArgumentException($column . ' is a field every fill-up carries');
@@ -335,8 +360,12 @@ class EnergyService {
 			$energy->$setter($value);
 		}
 		foreach (self::SWITCHES as $column => $setter) {
-			$energy->$setter(Field::read($column, 'flag', null, $fields[$column] ?? null) ?? false);
+			if (!self::kept($column, $fields)) {
+				$energy->$setter(Field::read($column, 'flag', null, $fields[$column] ?? null) ?? false);
+			}
 		}
+		self::unkeep($was, $energy, $fields);
+		$energy->setFilledAtTz(Field::momentZone('filled_at_tz', $fields, $energy->getFilledAtTz(), $energy->getFilledAt(), $energy->getFilledAtOff()));
 
 		// A litre, a gallon and a kilowatt-hour are each a thousand of what `amount` counts, so
 		// cents over thousandths is tenths of a cent per unit (docs/architecture.md#data-model).
@@ -344,8 +373,59 @@ class EnergyService {
 			$energy->setUnitPrice((int)round($energy->getTotal() * 10000 / $energy->getAmount()));
 		}
 
-		[$odo, $secondOdo] = OdometerService::entryCounters($vehicle, $fields);
+		[$odo, $secondOdo] = OdometerService::entryCounters($vehicle, $fields, $energy->getSecondOdo());
 		$energy->setOdo($odo);
 		$energy->setSecondOdo($secondOdo);
+	}
+
+	/**
+	 * Whether the write leaves a column as stored: one of KEPT that it does not name. A new
+	 * fill-up stores none, so it keeps none.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private static function kept(string $column, array $fields): bool {
+		return in_array($column, self::KEPT, true) && !array_key_exists($column, $fields);
+	}
+
+	/**
+	 * What a kept column loses with what it belongs to (docs/api.md#writes-and-tokens). The charging
+	 * place goes with the energy, and DC with either: the sheet shows each only where it applies. A
+	 * unit price derived from the total and the amount goes when either changed, to be derived again.
+	 *
+	 * @param Energy $was the fill-up before this write
+	 * @param array<string, mixed> $fields
+	 */
+	private static function unkeep(Energy $was, Energy $energy, array $fields): void {
+		$sameEnergy = $was->getEnergy() === $energy->getEnergy();
+		if (self::kept('location_kind', $fields) && !$sameEnergy) {
+			$energy->setLocationKind(null);
+		}
+		if (self::kept('is_dc', $fields) && (!$sameEnergy || $energy->getLocationKind() !== $was->getLocationKind())) {
+			$energy->setIsDc(false);
+		}
+		$moved = $energy->getTotal() !== null
+			&& ($energy->getTotal() !== $was->getTotal() || $energy->getAmount() !== $was->getAmount());
+		if (self::kept('unit_price', $fields) && $moved && self::derived($was)) {
+			$energy->setUnitPrice(null);
+		}
+	}
+
+	/**
+	 * Whether a stored price is the one its total gives, within what converting the amount and the
+	 * price to other units rounds: each to a whole tenth of a cent and a thousandth, so the price
+	 * drifts by a few tenths and by its own share of the amount's rounding. A price further off
+	 * was typed.
+	 */
+	private static function derived(Energy $energy): bool {
+		$total = $energy->getTotal();
+		$amount = $energy->getAmount();
+		$price = $energy->getUnitPrice();
+		if ($total === null || $price === null || $amount <= 0) {
+			return false;
+		}
+		$exact = $total * 10000 / $amount;
+
+		return abs($price - $exact) <= 3 + $exact / $amount;
 	}
 }

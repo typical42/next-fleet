@@ -26,6 +26,7 @@ use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\BudgetWarnings;
 use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IConfig;
 use OCP\IL10N;
@@ -866,7 +867,7 @@ class NotifierTest extends TestCase {
 		$budgets = $this->createMock(BudgetMapper::class);
 		$budgets->method('findAnyById')->willReturnCallback(static fn (): Budget => $budget ?? throw new DoesNotExistException('gone'));
 
-		return new Notifier($factory, $this->createMock(IConfig::class), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets);
+		return new Notifier(new Catalogues($factory, $this->createMock(IConfig::class)), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets);
 	}
 
 	/** @return INotification&\PHPUnit\Framework\MockObject\MockObject */

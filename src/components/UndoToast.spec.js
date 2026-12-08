@@ -8,8 +8,9 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ChangedError, changeUnits, deleteEntry, deleteVehicle, detachDocument, getVehicle, restoreDocument, restoreEntry, restoreVehicle, RefusedError, runImport, undoImport, undoUnits, UnitsChangedError, updateEntry } from '../services/api.js'
+import { ChangedError, changeUnits, ConflictError, deleteEntry, deleteVehicle, detachDocument, getVehicle, listReminders, NotFoundError, OfflineError, readEntry, restoreDocument, restoreEntry, restoreVehicle, RefusedError, runImport, TooManyError, UnansweredError, undoImport, undoUnits, UnitsChangedError, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
+import { failureReason } from '../utils/failures.js'
 import UndoToast from './UndoToast.vue'
 
 // The network is the api client's own seam (api.spec.js), and the store is left real: the way back
@@ -21,6 +22,8 @@ vi.mock('../services/api.js', async (original) => ({
 	deleteVehicle: vi.fn(),
 	detachDocument: vi.fn(),
 	getVehicle: vi.fn(),
+	listReminders: vi.fn(),
+	readEntry: vi.fn(),
 	restoreDocument: vi.fn(),
 	restoreEntry: vi.fn(),
 	restoreVehicle: vi.fn(),
@@ -316,6 +319,28 @@ describe('the undo toast', () => {
 		expect(restoreVehicle).toHaveBeenCalledTimes(1)
 	})
 
+	/** The refusal is the unit change's; the delete made meanwhile was never asked back. */
+	it('leaves a newer offer as it came when the undo in flight is refused', async () => {
+		/** @type {(error: Error) => void} */
+		let refuse = () => {}
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...VEHICLE, odo_unit: 'mi', updated_at: 1700000500 }, change: 41 })
+		vi.mocked(undoUnits).mockReturnValue(new Promise((resolve, reject) => { refuse = reject }))
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: ['odo_unit'] })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await store.deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		await flushPromises()
+		expect(button(wrapper, 'Undo').props('disabled')).toBe(false)
+		refuse(new ConflictError('Changed since you read it'))
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('The entry was deleted.')
+		expect(button(wrapper, 'Undo').props('disabled')).toBe(false)
+	})
+
 	it('keeps the region it announces itself in', () => {
 		const wrapper = shallowMount(UndoToast)
 
@@ -442,6 +467,21 @@ describe('the undo toast', () => {
 		expect(button(wrapper, 'Undo')).toBeUndefined()
 	})
 
+	/** A write that raced the undo left everything in place; the undo names no token, so it may go again. */
+	it('offers the undo of an import again after a write raced it', async () => {
+		const store = useVehiclesStore()
+		vi.mocked(runImport).mockResolvedValue({ counts: { new: 2, duplicate: 0, unreadable: 0, creates: 2 }, created: CREATED })
+		vi.mocked(undoImport).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		await store.runImport('v-1', /** @type {any} */ ({ etag: 'e-1' }))
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('The import could not be undone: another write to this vehicle came at the same moment. Nothing was deleted. Try again.')
+		expect(button(wrapper, 'Undo')).toBeDefined()
+	})
+
 	/** Rows entered since the preview are duplicates under the hold, so an import may create none. */
 	it('offers no undo of an import that created nothing', async () => {
 		const store = useVehiclesStore()
@@ -466,7 +506,7 @@ describe('the undo toast', () => {
 	it('says the units were changed and changes them back', async () => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
-		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'mi', updated_at: 1700000900 })
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...VEHICLE, odo_unit: 'mi', updated_at: 1700000900 }, change: 41 })
 		vi.mocked(undoUnits).mockResolvedValue({ ...VEHICLE, odo_unit: 'km', updated_at: 1700000901 })
 		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
@@ -476,7 +516,60 @@ describe('the undo toast', () => {
 		await button(wrapper, 'Undo').vm.$emit('click')
 		await flushPromises()
 
-		expect(undoUnits).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 1700000900 }))
+		expect(undoUnits).toHaveBeenCalledWith(expect.objectContaining({ updated_at: 1700000900 }), 41)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	/**
+	 * The store read the vehicle again (store.undo()), so the same click now carries its token. It
+	 * still names the change the toast offered, so a unit change made meanwhile is not taken back
+	 * in its place: the server refuses that as `ended: vehicle`.
+	 */
+	it('says in words that the vehicle moved on, and offers the undo of the same change again', async () => {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...VEHICLE, updated_at: 1700000900 }, change: 41 })
+		vi.mocked(undoUnits).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...VEHICLE, updated_at: 1700000950 })
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('The unit change could not be undone: the vehicle was changed somewhere else meanwhile. Try again.')
+		expect(wrapper.text()).not.toContain('Changed since you read it')
+		vi.mocked(undoUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000951 })
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(undoUnits).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700000950 }), 41)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	/**
+	 * The undo names its change, and the server answers a change undone already with the vehicle
+	 * (docs/api.md#the-unit-change), so the same click is safe once the token is read anew.
+	 */
+	it.each([
+		['found no network', new OfflineError('No connection. Try again.')],
+		['got no answer', new UnansweredError('The server answered 502')],
+	])('offers the undo of a unit change again after it %s, on the token read anew', async (_, lost) => {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...VEHICLE, updated_at: 1700000900 }, change: 41 })
+		vi.mocked(undoUnits).mockRejectedValueOnce(lost)
+		vi.mocked(getVehicle).mockResolvedValue({ ...VEHICLE, updated_at: 1700000950 })
+		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+		vi.mocked(undoUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000951 })
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(undoUnits).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700000950 }), 41)
 		expect(wrapper.find('.toast').exists()).toBe(false)
 	})
 
@@ -489,7 +582,7 @@ describe('the undo toast', () => {
 	])('says what ended the undo of a unit change: %s', async (ended, message) => {
 		const store = useVehiclesStore()
 		store.upsert(VEHICLE)
-		vi.mocked(changeUnits).mockResolvedValue({ ...VEHICLE, updated_at: 1700000900 })
+		vi.mocked(changeUnits).mockResolvedValue({ vehicle: { ...VEHICLE, updated_at: 1700000900 }, change: 41 })
 		vi.mocked(undoUnits).mockRejectedValue(new RefusedError('later', 'not_undoable', /** @type {'entry'|'edit'|'vehicle'|null} */ (ended)))
 		await store.changeUnits('v-1', { odo_unit: 'mi', convert: [] })
 		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
@@ -499,5 +592,210 @@ describe('the undo toast', () => {
 
 		expect(wrapper.text()).toContain(message)
 		expect(button(wrapper, 'Undo')).toBeUndefined()
+	})
+})
+
+/**
+ * A lost answer may hide an undo that landed, and the same click would then be refused by the
+ * token the undo spent. So the store finds out first, and the toast keeps *Undo* only while the
+ * undo may still be made (docs/ui.md#the-entry-sheet-in-detail).
+ */
+describe('an undo whose answer was lost', () => {
+	/** @type {[string, Error][]} */
+	const LOST = [
+		['found no network', new OfflineError('No connection. Try again.')],
+		['got no answer', new UnansweredError('The server answered 502')],
+	]
+
+	/**
+	 * @return {Promise<import('@vue/test-utils').VueWrapper>} the toast after a fill-up was deleted
+	 */
+	async function entryToast() {
+		const store = useVehiclesStore()
+		store.upsert(VEHICLE)
+		await store.deleteEntry('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000100 })
+
+		return shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+	}
+
+	it.each(LOST)('counts an Entry back that is back after the undo %s', async (_, lost) => {
+		vi.mocked(restoreEntry).mockRejectedValue(lost)
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'energy', energy: { uuid: 'e-1', updated_at: 1700000300 } }))
+		const wrapper = await entryToast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(readEntry).toHaveBeenCalledWith('v-1', 'energy', 'e-1')
+		expect(useVehiclesStore().restored).toBe(1)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it.each(LOST)('offers the undo again when the Entry is still deleted after it %s', async (_, lost) => {
+		vi.mocked(restoreEntry).mockRejectedValueOnce(lost)
+		vi.mocked(readEntry).mockRejectedValue(new NotFoundError('No such entry'))
+		const wrapper = await entryToast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain(failureReason(lost))
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(restoreEntry).toHaveBeenCalledTimes(2)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	/** Still offline: the next click finds out before it sends the undo again. */
+	it('reads the Entry before the next try when the first read failed too', async () => {
+		vi.mocked(restoreEntry).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		vi.mocked(readEntry).mockRejectedValueOnce(new OfflineError('No connection. Try again.'))
+		const wrapper = await entryToast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'energy', energy: { uuid: 'e-1', updated_at: 1700000300 } }))
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(restoreEntry).toHaveBeenCalledTimes(1)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('counts a reminder back that its vehicle lists again', async () => {
+		vi.mocked(restoreEntry).mockRejectedValue(new UnansweredError('The server answered 502'))
+		vi.mocked(listReminders).mockResolvedValue(/** @type {any} */ ([{ uuid: 'r-1' }]))
+		const store = useVehiclesStore()
+		await store.deleteEntry('v-1', 'reminder', { uuid: 'r-1', updated_at: 1700000100 })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(listReminders).toHaveBeenCalledWith('v-1')
+		expect(store.restored).toBe(1)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('counts a vehicle back that reads again, and lists it', async () => {
+		vi.mocked(restoreVehicle).mockRejectedValue(new UnansweredError('The server answered 502'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...VEHICLE, updated_at: 1700000801 })
+		const wrapper = await toast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(getVehicle).toHaveBeenCalledWith('v-1')
+		expect(useVehiclesStore().list.map((one) => one.updated_at)).toEqual([1700000801])
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('offers the undo of a vehicle again while it still reads as deleted', async () => {
+		vi.mocked(restoreVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+		vi.mocked(getVehicle).mockRejectedValue(new NotFoundError('No such vehicle'))
+		const wrapper = await toast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		expect(useVehiclesStore().list).toEqual([])
+	})
+
+	/**
+	 * The edit's token moved, and the Entry does not hold what the undo writes back: another change
+	 * came, before the undo or after it, which the same click would not take back either. The
+	 * toast says both and the timeline reads the Entry as it stands.
+	 */
+	it('says the undo of an edit may have landed once the Entry\'s token moved', async () => {
+		vi.mocked(updateEntry).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'energy', energy: { uuid: 'e-1', updated_at: 1700000400 } }))
+		const store = useVehiclesStore()
+		store.wrote('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000300 }, { amount: 48200 })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(store.restored).toBe(1)
+		expect(wrapper.text()).toContain('The change may have been undone already, or the entry was changed somewhere else meanwhile. The timeline shows it as it is now.')
+		expect(button(wrapper, 'Undo')).toBeUndefined()
+		expect(updateEntry).toHaveBeenCalledTimes(1)
+	})
+
+	/** The Entry holds what the undo wrote back, so the undo landed (docs/ui.md#the-entry-sheet-in-detail). */
+	it('counts the undo of an edit as done once the Entry reads back as it was before the edit', async () => {
+		vi.mocked(updateEntry).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'energy', energy: { uuid: 'e-1', amount: 48200, updated_at: 1700000400 } }))
+		const store = useVehiclesStore()
+		store.wrote('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000300 }, { amount: 48200, units: { volume_unit: 'l' } })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(store.restored).toBe(1)
+		expect(store.offer).toBeNull()
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('offers the undo of an edit again while the Entry keeps the edit\'s token', async () => {
+		vi.mocked(updateEntry).mockRejectedValueOnce(new OfflineError('No connection. Try again.'))
+		vi.mocked(readEntry).mockResolvedValue(/** @type {any} */ ({ type: 'energy', energy: { uuid: 'e-1', updated_at: 1700000300 } }))
+		const store = useVehiclesStore()
+		store.wrote('v-1', 'energy', { uuid: 'e-1', updated_at: 1700000300 }, { amount: 48200 })
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		expect(store.restored).toBe(0)
+	})
+
+	/** The undo of an import, and of a paper, answers a retry as the undo it repeats. */
+	it.each(LOST)('offers the undo of an import again after it %s', async (_, lost) => {
+		const store = useVehiclesStore()
+		vi.mocked(runImport).mockResolvedValue({ counts: { new: 2, duplicate: 0, unreadable: 0, creates: 2 }, created: CREATED })
+		vi.mocked(undoImport).mockRejectedValueOnce(lost).mockResolvedValue({ undone: 2 })
+		await store.runImport('v-1', /** @type {any} */ ({ etag: 'e-1' }))
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(undoImport).toHaveBeenCalledTimes(2)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it.each(LOST)('offers the undo of a paper again after it %s', async (_, lost) => {
+		vi.mocked(detachDocument).mockResolvedValue([])
+		vi.mocked(restoreDocument).mockRejectedValueOnce(lost)
+		await useVehiclesStore().detach('v-1', PAPER)
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(button(wrapper, 'Undo')).toBeDefined()
+	})
+
+	/** The rate limit took nothing (docs/api.md#rate-limits), and its words say to try again. */
+	it('offers the undo again after the rate limit, and finds nothing out', async () => {
+		vi.mocked(restoreEntry).mockRejectedValueOnce(new TooManyError('The server answered 429'))
+		const wrapper = await entryToast()
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('Try again in a minute.')
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		expect(readEntry).not.toHaveBeenCalled()
 	})
 })

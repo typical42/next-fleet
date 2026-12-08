@@ -48,10 +48,15 @@ Drivers can do this too.
 3. Click **Save**.
 
 The next time is counted from the date and reading of the record, not from the planned date.
+The HU/AU is next due at the end of the month that the new sticker names: done on 10 February 2027, it is due on 28 February 2029.
+Before version 1.1.0 it was due on the day of the month; the update moved it to the month's end.
+A date that you typed, or one that a skip moved on, stayed: change it to the end of the month on the sticker.
 
 ## Snooze or skip a reminder
 
 Click the reminder, then **Snooze 1 week**, **Snooze 1 month** or **Snooze until** a date.
+The date is any day after your today.
+The snooze lasts until that day starts where you are, at midnight: in your Nextcloud time zone or in your browser's, whichever midnight comes later.
 
 **Skip this time** skips one occurrence.
 A repeated reminder comes back next time.

@@ -41,6 +41,11 @@ class MaintenanceController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** MaintenanceService does not say whether the vehicle or its maintenance record is gone. */
+	private function missing(): string {
+		return 'No such vehicle or maintenance record';
+	}
+
 	/**
 	 * Log a Maintenance Record
 	 *
@@ -49,6 +54,7 @@ class MaintenanceController extends OCSController {
 	 * @param string $uuid the vehicle's uuid
 	 * @param int|null $done_at required: when, unix seconds
 	 * @param int|null $done_at_off required: its UTC offset in minutes
+	 * @param string|null $done_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param string|null $title required: what was done
 	 * @param string|null $type service, repair, inspection, tyres or upgrade
 	 * @param string|null $vendor who did it
@@ -76,6 +82,7 @@ class MaintenanceController extends OCSController {
 		string $uuid,
 		mixed $done_at = null,
 		mixed $done_at_off = null,
+		mixed $done_at_tz = null,
 		mixed $title = null,
 		mixed $type = null,
 		mixed $vendor = null,
@@ -121,13 +128,14 @@ class MaintenanceController extends OCSController {
 	 * Edit a Maintenance Record
 	 *
 	 * Checked against the `updated_at` it carries. A PUT states the whole record: a field left out
-	 * is emptied.
+	 * is emptied, but for the two each says it keeps.
 	 *
 	 * @param string $uuid the vehicle's uuid
 	 * @param string $record the record's uuid
 	 * @param int|null $updated_at required: the record's `updated_at` as the caller read it
 	 * @param int|null $done_at required: when, unix seconds
 	 * @param int|null $done_at_off required: its UTC offset in minutes
+	 * @param string|null $done_at_tz the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does
 	 * @param string|null $title required: what was done
 	 * @param string|null $type service, repair, inspection, tyres or upgrade
 	 * @param string|null $vendor who did it
@@ -135,7 +143,7 @@ class MaintenanceController extends OCSController {
 	 * @param int|null $vat_rate basis points; null is not stated, never zero
 	 * @param string|null $notes anything else
 	 * @param int|null $odo the counter
-	 * @param int|null $second_odo the engine hours, on a vehicle that counts them
+	 * @param int|null $second_odo the engine hours, on a vehicle that counts them; null empties them; left out, the entry keeps its own, and so does a null on a vehicle that no longer counts them
 	 * @param string|null $closes the uuid of the reminder this work closes
 	 * @param string|null $cost_centre_uuid a cost centre of the vehicle owner's, or null for none; left out, the entry keeps its own
 	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
@@ -155,6 +163,7 @@ class MaintenanceController extends OCSController {
 		mixed $updated_at = null,
 		mixed $done_at = null,
 		mixed $done_at_off = null,
+		mixed $done_at_tz = null,
 		mixed $title = null,
 		mixed $type = null,
 		mixed $vendor = null,

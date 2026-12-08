@@ -26,7 +26,10 @@ use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\PreferencesService;
 use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\DocumentService;
+use OCA\NextFleet\Service\Entries\EnergyService;
+use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\ImportService;
+use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -281,6 +284,29 @@ class TwinAnswersTest extends TestCase {
 		// The service does not say which of the two it missed.
 		yield 'a budget' => [Controller\BudgetController::class, BudgetService::class, 'update',
 			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or budget'];
+		yield 'a trip' => [Controller\TripController::class, TripService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle, trip or booking'];
+		// A trip logged from a booking ties to it, so the booking can be what is gone.
+		yield 'a trip\'s booking' => [Controller\TripController::class, TripService::class, 'record',
+			static fn (object $c): DataResponse => $c->create(self::UUID), 'No such vehicle, trip or booking'];
+		yield 'a paper' => [Controller\DocumentController::class, DocumentService::class, 'restore',
+			static fn (object $c): DataResponse => $c->restore(self::UUID, self::ROW), 'No such vehicle or document'];
+		yield 'a fill-up' => [Controller\EnergyController::class, EnergyService::class, 'delete',
+			static fn (object $c): DataResponse => $c->delete(self::UUID, self::ROW), 'No such vehicle or fill-up'];
+		yield 'a maintenance record' => [Controller\MaintenanceController::class, MaintenanceService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or maintenance record'];
+		yield 'an expense' => [Controller\ExpenseController::class, ExpenseService::class, 'restore',
+			static fn (object $c): DataResponse => $c->restore(self::UUID, self::ROW), 'No such vehicle or expense'];
+		yield 'a reading' => [Controller\OdometerController::class, OdometerService::class, 'update',
+			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or reading'];
+		yield 'a reminder' => [Controller\ReminderController::class, ReminderService::class, 'snooze',
+			static fn (object $c): DataResponse => $c->snooze(self::UUID, self::ROW), 'No such vehicle or reminder'];
+		yield 'a booking' => [Controller\BookingController::class, BookingService::class, 'checkOut',
+			static fn (object $c): DataResponse => $c->checkOut(self::UUID, self::ROW), 'No such vehicle or booking'];
+		yield 'a grant' => [Controller\GrantController::class, GrantService::class, 'revoke',
+			static fn (object $c): DataResponse => $c->delete(self::UUID, self::ROW), 'No such vehicle or grant'];
+		yield 'an entry read alone' => [Controller\TimelineController::class, TimelineService::class, 'one',
+			static fn (object $c): DataResponse => $c->show(self::UUID, 'trip', self::ROW), 'No such vehicle or entry'];
 	}
 
 	public function testTheOcsDoorRefusesWithNextcloudsOwnExceptionsForForbiddenAndNotFound(): void {

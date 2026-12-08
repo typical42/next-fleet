@@ -173,6 +173,7 @@ class VehicleService {
 		private GrantNotices $grantNotices,
 		private BookingNotices $bookingNotices,
 		private BookingMapper $bookings,
+		private BookingService $pool,
 		private ITimeFactory $time,
 		private IUserManager $users,
 		private MoneyRows $money,
@@ -193,16 +194,19 @@ class VehicleService {
 			$this->mapper,
 			// Answered to its owner only: a uuid is no way into somebody else's vehicle.
 			static fn (Vehicle $row): bool => $row->getUserId() === $userId,
-			function (Vehicle $row) use ($userId): Vehicle {
-				$row->setMay($this->access->operations($userId, $row));
-
-				return $row;
-			},
+			fn (Vehicle $row): Vehicle => $this->created($userId, $row),
 		);
 
-		$vehicle = $once->run(fn (): Vehicle => $this->insert($userId, $fields, $once));
-		// A tank given here, or a retry of a vehicle that has values since.
-		$this->units->frozen([$vehicle]);
+		return $this->created($userId, $once->run(fn (): Vehicle => $this->insert($userId, $fields, $once)));
+	}
+
+	/**
+	 * The new vehicle as its owner reads it (find()), whether written now or by the try a retry
+	 * repeats: a tank given at once freezes the volume unit.
+	 */
+	private function created(string $userId, Vehicle $vehicle): Vehicle {
+		$vehicle->setMay($this->access->operations($userId, $vehicle));
+		$this->pool($userId, [$vehicle]);
 
 		return $vehicle;
 	}
@@ -256,8 +260,6 @@ class VehicleService {
 			$owner->setUserId($userId);
 			$owner->setCreatedBy($userId);
 			$this->recipients->insert($owner);
-			$written->setMay($this->access->operations($userId, $written));
-			$written->setUsesCostCentres($this->usesCostCentres($userId));
 
 			return $written;
 		}, $this->db);
@@ -322,7 +324,7 @@ class VehicleService {
 			throw new AccessDeniedException();
 		}
 
-		$approved = [];
+		$approved = [[], []];
 		$written = $this->atomic(function () use ($userId, $vehicle, $expectedUpdatedAt, $was, &$approved): Vehicle {
 			// docs/architecture.md#data-model. Only a code is frozen: amounts under none, or under a
 			// sign from before the check, are labelled by naming one, which the import asks for.
@@ -364,7 +366,8 @@ class VehicleService {
 			}
 			$written = $this->mapper->updateChecked($vehicle, $expectedUpdatedAt);
 			$this->trail($userId, $written, $was);
-			// With nobody left to ask, whatever waited is the owner's yes. The write above holds
+			// With nobody left to ask, whatever waited is the owner's yes, or cancelled where its
+			// booker may no longer book (BookingService::approveWaiting()). The write above holds
 			// the vehicle's row, and a booking reads approval under that hold
 			// (BookingService::asksApproval()), so no request slips in behind. Judged on what
 			// waits, not on $was: the default this request read may be older than the hold.
@@ -372,7 +375,7 @@ class VehicleService {
 				$this->mapper->refreshOwnerApproval($written);
 			}
 			if (!$written->needsApproval()) {
-				$approved = $this->approveWaiting($userId, $written);
+				$approved = $this->pool->approveWaiting($userId, $written);
 			}
 
 			return $written;
@@ -390,14 +393,15 @@ class VehicleService {
 
 	/**
 	 * Writes the owner's default for the bookings of every vehicle of theirs that follows it
-	 * (Vehicle::APPROVAL_DEFAULT). Turned off, what waits on those vehicles is approved. The
-	 * default is written under the holds of all the owner's vehicles, where a booking reads it
-	 * (BookingService::asksApproval()), taken by id, so two writers cannot wait on each other. The
-	 * trashed ones are held too: restore() reads the default under its vehicle's hold, so a vehicle
-	 * coming back meanwhile is either seen live here or sees the new default.
+	 * (Vehicle::APPROVAL_DEFAULT). Turned off, what waits on those vehicles is approved
+	 * (BookingService::approveWaiting()). The default is written under the holds of all the
+	 * owner's vehicles, where a booking reads it (BookingService::asksApproval()), taken by id, so
+	 * two writers cannot wait on each other. The trashed ones are held too: restore() reads the
+	 * default under its vehicle's hold, so a vehicle coming back meanwhile is either seen live here
+	 * or sees the new default.
 	 */
 	public function approveByDefault(string $userId, bool $on): void {
-		/** @var list<array{Vehicle, list<array{Booking, bool}>}> $approved */
+		/** @var list<array{Vehicle, array{list<array{Booking, bool}>, list<array{Booking, bool}>}}> $approved */
 		$approved = $this->atomic(function () use ($userId, $on): array {
 			$owned = $this->mapper->findAnyOwnedBy($userId);
 			foreach ($owned as $vehicle) {
@@ -427,7 +431,7 @@ class VehicleService {
 					$this->mapper->updateChecked($vehicle, $vehicle->getUpdatedAt());
 				}
 				if (!$on) {
-					$approved[] = [$vehicle, $this->approveWaiting($userId, $vehicle)];
+					$approved[] = [$vehicle, $this->pool->approveWaiting($userId, $vehicle)];
 				}
 			}
 
@@ -468,35 +472,17 @@ class VehicleService {
 	}
 
 	/**
-	 * After the commit, the reason NotificationService::sweep() gives.
+	 * After the commit: a notification out before a rollback would go out again.
 	 *
-	 * @param list<array{Booking, bool}> $approved what approveWaiting() answered
+	 * @param array{list<array{Booking, bool}>, list<array{Booking, bool}>} $answered what BookingService::approveWaiting() answered
 	 */
-	private function tellApproved(string $userId, Vehicle $vehicle, array $approved): void {
+	private function tellApproved(string $userId, Vehicle $vehicle, array $answered): void {
+		[$approved, $lapsed] = $answered;
 		foreach ($approved as [$booking, $heard]) {
 			$this->bookingNotices->tellAnswered($vehicle, $booking, $userId);
 			$this->bookingNotices->tellSettled($vehicle, $booking, $heard, $userId);
 		}
-	}
-
-	/**
-	 * Approves every booking of the vehicle that waits for an answer, as the owner. A question
-	 * asked back is moot once nobody needs to answer. One over already is past answering, and
-	 * BookingService::declineUnanswered() declines it.
-	 *
-	 * @return list<array{Booking, bool}> each booking as approved, and whether its list had
-	 *                                    heard of it before (Booking::heard())
-	 */
-	private function approveWaiting(string $userId, Vehicle $vehicle): array {
-		$approved = [];
-		foreach ($this->bookings->findWaiting((int)$vehicle->getId(), $this->time->getTime()) as $booking) {
-			$heard = $booking->heard();
-			$booking->approve($userId);
-			$booking->setApprovalComment(null);
-			$approved[] = [$this->bookings->updateChecked($booking, $booking->getUpdatedAt()), $heard];
-		}
-
-		return $approved;
+		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 	}
 
 	/**
@@ -523,7 +509,8 @@ class VehicleService {
 	 *
 	 * A vehicle created with the mode on has been under it since `created_at`; that needs no row.
 	 *
-	 * Inside the caller's transaction on purpose, the reason TripService::trail() gives.
+	 * Inside the caller's transaction on purpose: a flip without its row, or a row about a flip
+	 * that rolled back, is a trail that disagrees with the logbook it describes.
 	 *
 	 * @param Vehicle $was the row as it was before the request was applied
 	 */
@@ -555,17 +542,31 @@ class VehicleService {
 	 * withdraw() takes the vehicle's notices back. A restore asks again only what waits for an
 	 * answer (restore()); the reminders' next round tells whatever else is still due.
 	 *
+	 * The lookup ignores `deleted_at`, so a retry after a lost answer finds the row it deleted, and
+	 * anyone but the owner gets the refusal restore() gives, in the trash or not.
+	 *
 	 * @param int $expectedUpdatedAt the `updated_at` the client read
 	 * @throws DoesNotExistException
 	 * @throws AccessDeniedException if the user does not own this vehicle
 	 * @throws StaleUpdateException if the row has changed since
 	 */
 	public function delete(string $userId, string $uuid, int $expectedUpdatedAt): Vehicle {
-		$deleted = $this->mapper->softDelete(
-			$this->gate->reach($userId, VehicleAccess::OWN, $uuid),
-			$expectedUpdatedAt,
-		);
-		$this->withdraw($deleted);
+		$vehicleId = $this->gate->permit($userId, VehicleAccess::OWN, $this->mapper->findAnyByUuid($uuid))->getId();
+		$fresh = false;
+		$deleted = $this->atomic(function () use ($userId, $vehicleId, $expectedUpdatedAt, &$fresh): Vehicle {
+			// Read again under the hold, so a delete sent twice at once finds the first one's.
+			$this->mapper->hold($vehicleId);
+			$vehicle = $this->gate->permit($userId, VehicleAccess::OWN, $this->mapper->findAnyById($vehicleId));
+			if ($vehicle->getDeletedAt() !== null) {
+				return $vehicle;
+			}
+			$fresh = true;
+
+			return $this->mapper->softDelete($vehicle, $expectedUpdatedAt);
+		}, $this->db);
+		if ($fresh) {
+			$this->withdraw($deleted);
+		}
 		$this->units->frozen([$deleted]);
 
 		return $deleted;
@@ -574,8 +575,8 @@ class VehicleService {
 	/**
 	 * Takes back what a deleted vehicle's reminders have sent: the job no longer reads a deleted
 	 * vehicle, so nothing else ever would. Its live grants' and its bookings' notices go
-	 * too, as litter of the same kind. After the delete stands, the reason
-	 * NotificationService::sweep() gives.
+	 * too, as litter of the same kind. After the delete stands: a withdrawal before a rollback
+	 * would take back notices that still hold.
 	 */
 	public function withdraw(Vehicle $deleted): void {
 		foreach ($this->reminders->findByVehicle((int)$deleted->getId()) as $reminder) {
@@ -598,7 +599,7 @@ class VehicleService {
 	 */
 	public function restore(string $userId, string $uuid, int $expectedUpdatedAt): Vehicle {
 		$vehicleId = $this->gate->permit($userId, VehicleAccess::OWN, $this->mapper->findAnyByUuid($uuid))->getId();
-		$approved = [];
+		$approved = [[], []];
 		$restored = $this->atomic(function () use ($userId, $vehicleId, $expectedUpdatedAt, &$approved): Vehicle {
 			// An erasure renames the owner and leaves `updated_at` alone, so the token cannot tell.
 			// Read again under the hold: an erasure that committed meanwhile is seen and refused.
@@ -611,7 +612,7 @@ class VehicleService {
 			// vehicle's hold, the trashed ones too, so this sees the newest.
 			$this->mapper->refreshOwnerApproval($restored);
 			if (!$restored->needsApproval()) {
-				$approved = $this->approveWaiting($userId, $restored);
+				$approved = $this->pool->approveWaiting($userId, $restored);
 			}
 
 			return $restored;
@@ -653,9 +654,10 @@ class VehicleService {
 
 	/**
 	 * Who has each car, the reader's own next booking of it within a week, and whether anybody was
-	 * ever given access, the rule its Bookings show by (docs/ui.md#the-bookings-section), and which
-	 * units are frozen: a fixed number of queries for the whole list rather than per vehicle. A
-	 * booking is seen with `view`, which every vehicle handed out is.
+	 * ever given access, the rule its Bookings show by (docs/ui.md#the-bookings-section), which
+	 * units are frozen, and to the owner the newest unit change: a fixed number of queries for the
+	 * whole list rather than per vehicle. A booking is seen with `view`, which every vehicle handed
+	 * out is.
 	 *
 	 * @param list<Vehicle> $vehicles
 	 * @param array<string, string> $names the names already looked up, by uid
@@ -677,6 +679,13 @@ class VehicleService {
 			$vehicle->setUsesCostCentres($uses[$owner]);
 		}
 		$this->units->frozen($vehicles);
+		$owned = array_keys(array_filter($byId, static fn (Vehicle $vehicle): bool => in_array(VehicleAccess::OWN, $vehicle->getMay(), true)));
+		if ($owned !== []) {
+			foreach ($this->audit->lastUnitChanges($owned) as $id => $change) {
+				// An undo is no change a client sent, nor one an undo takes back.
+				$byId[$id]->setUnitChange(isset($change->getDiffJson()['undoes']) ? null : (int)$change->getId());
+			}
+		}
 		$now = $this->time->getTime();
 		foreach ($this->bookings->findPooled(array_keys($byId), $userId, $now, $now + self::WEEK) as $booking) {
 			$vehicle = $byId[$booking->getVehicleId()];
@@ -776,8 +785,10 @@ class VehicleService {
 	}
 
 	/**
-	 * One field, as its column holds it. An absent value and an empty one are the same fact,
-	 * so both arrive here as null.
+	 * One field, as its column holds it. Field::read() does the same for the Entries; this one
+	 * reads the vehicle's kinds (WRITABLE), which take in signed numbers, sets, days, currencies,
+	 * registration codes and units, and no offset. An absent value and an empty one are the same
+	 * fact, so both arrive here as null.
 	 *
 	 * @param int|list<string>|null $limit
 	 * @throws \InvalidArgumentException

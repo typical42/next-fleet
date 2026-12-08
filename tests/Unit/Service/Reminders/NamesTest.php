@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Service\Reminders;
 
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Service\Reminders\Names;
+use OCP\IDBConnection;
 use OCP\IGroup;
 use OCP\IGroupManager;
 use OCP\IUser;
@@ -50,7 +51,7 @@ class NamesTest extends TestCase {
 		$groups = $this->createMock(IGroupManager::class);
 		$groups->method('get')->willReturnCallback(static fn (string $gid): ?IGroup => strtolower($gid) === 'crew' ? $crew : null);
 
-		return new Names($users, $groups);
+		return new Names($users, $groups, $this->createMock(IDBConnection::class));
 	}
 
 	private function user(string $uid): IUser {

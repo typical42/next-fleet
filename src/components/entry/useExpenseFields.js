@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import { expensePrefill } from '../../services/api.js'
 import { t } from '../../utils/l10n.js'
 import { EXPENSE_CATEGORIES, expenseWord } from '../../utils/words.js'
-import { decimal, decimalText, money, offset, omitted, requireMoment, seconds } from './fields.js'
+import { decimal, decimalText, money, omitted } from './fields.js'
 
 /**
  * An Expense. The amount is the one field it requires (docs/ui.md#the-entry-sheet-in-detail); it
@@ -36,11 +36,12 @@ export function useExpenseFields({ props, costs }) {
 		if (cents === null) {
 			throw new Error(complaint)
 		}
-		const moment = requireMoment(costs.costAt.value, t('nextfleet', 'An expense needs a date.'))
+		const moment = costs.stated(t('nextfleet', 'An expense needs a date.'))
 
 		return {
-			spent_at: seconds(moment),
-			spent_at_off: offset(moment),
+			spent_at: moment.at,
+			spent_at_off: moment.off,
+			spent_at_tz: moment.tz,
 			amount: cents,
 			...omitted({
 				category: spentOn.value?.id ?? null,
@@ -52,7 +53,7 @@ export function useExpenseFields({ props, costs }) {
 
 	/**
 	 * @param {any} row - the expense the sheet was opened on
-	 * @param {Date} at - when the money was spent
+	 * @param {{at: number, off: number, tz: string|null}} at - when the money was spent, its offset and zone
 	 */
 	function seed(row, at) {
 		costs.seed(row, at)

@@ -13,6 +13,7 @@ import { computed, onMounted, ref } from 'vue'
 import PartnerDetail from '../components/PartnerDetail.vue'
 import { listPartners } from '../services/api.js'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 defineProps({
 	/**
@@ -38,7 +39,7 @@ async function load() {
 	try {
 		partners.value = await listPartners()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 }
 

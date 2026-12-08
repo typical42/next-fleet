@@ -30,18 +30,24 @@
                     "starts_at_off",
                     "ends_at",
                     "ends_at_off",
+                    "starts_at_tz",
+                    "ends_at_tz",
                     "purpose",
                     "state",
                     "out_at",
                     "out_at_off",
+                    "out_at_tz",
                     "out_odo",
                     "out_level",
                     "out_notes",
+                    "out_by",
                     "in_at",
                     "in_at_off",
+                    "in_at_tz",
                     "in_odo",
                     "in_level",
                     "in_notes",
+                    "in_by",
                     "trip_uuid",
                     "trip_voided",
                     "trip_draft",
@@ -82,6 +88,14 @@
                         "type": "integer",
                         "format": "int64"
                     },
+                    "starts_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ends_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "purpose": {
                         "type": "string",
                         "nullable": true
@@ -99,6 +113,10 @@
                         "format": "int64",
                         "nullable": true
                     },
+                    "out_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "out_odo": {
                         "type": "integer",
                         "format": "int64",
@@ -113,6 +131,10 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "out_by": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "in_at": {
                         "type": "integer",
                         "format": "int64",
@@ -121,6 +143,10 @@
                     "in_at_off": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "in_at_tz": {
+                        "type": "string",
                         "nullable": true
                     },
                     "in_odo": {
@@ -137,6 +163,10 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "in_by": {
+                        "type": "string",
+                        "nullable": true
+                    },
                     "trip_uuid": {
                         "type": "string",
                         "nullable": true
@@ -150,8 +180,10 @@
                         "required": [
                             "started_at",
                             "started_at_off",
+                            "started_at_tz",
                             "ended_at",
                             "ended_at_off",
+                            "ended_at_tz",
                             "start_odo",
                             "end_odo",
                             "purpose",
@@ -168,6 +200,10 @@
                                 "format": "int64",
                                 "nullable": true
                             },
+                            "started_at_tz": {
+                                "type": "string",
+                                "nullable": true
+                            },
                             "ended_at": {
                                 "type": "integer",
                                 "format": "int64",
@@ -176,6 +212,10 @@
                             "ended_at_off": {
                                 "type": "integer",
                                 "format": "int64",
+                                "nullable": true
+                            },
+                            "ended_at_tz": {
+                                "type": "string",
                                 "nullable": true
                             },
                             "start_odo": {
@@ -987,6 +1027,7 @@
                     "uuid",
                     "filled_at",
                     "filled_at_off",
+                    "filled_at_tz",
                     "odo",
                     "second_odo",
                     "energy",
@@ -1017,6 +1058,10 @@
                     "filled_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "filled_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -1101,6 +1146,7 @@
                     "uuid",
                     "filled_at",
                     "filled_at_off",
+                    "filled_at_tz",
                     "odo",
                     "second_odo",
                     "energy",
@@ -1130,6 +1176,10 @@
                     "filled_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "filled_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -1246,6 +1296,7 @@
                     "uuid",
                     "spent_at",
                     "spent_at_off",
+                    "spent_at_tz",
                     "category",
                     "amount",
                     "vat_rate",
@@ -1267,6 +1318,10 @@
                     "spent_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "spent_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "category": {
                         "type": "string",
@@ -2113,6 +2168,7 @@
                     "type",
                     "done_at",
                     "done_at_off",
+                    "done_at_tz",
                     "odo",
                     "second_odo",
                     "title",
@@ -2142,6 +2198,10 @@
                     "done_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "done_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -2207,6 +2267,7 @@
                     "type",
                     "done_at",
                     "done_at_off",
+                    "done_at_tz",
                     "odo",
                     "second_odo",
                     "title",
@@ -2235,6 +2296,10 @@
                     "done_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "done_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odo": {
                         "type": "integer",
@@ -3642,6 +3707,7 @@
                     "type",
                     "occurred_at",
                     "occurred_at_off",
+                    "occurred_at_tz",
                     "may",
                     "entered_by"
                 ],
@@ -3656,6 +3722,10 @@
                     "occurred_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "occurred_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "odometer": {
                         "$ref": "#/components/schemas/Reading"
@@ -3738,6 +3808,8 @@
                     "started_at_off",
                     "ended_at",
                     "ended_at_off",
+                    "started_at_tz",
+                    "ended_at_tz",
                     "start_odo",
                     "end_odo",
                     "distance",
@@ -3773,6 +3845,14 @@
                     "ended_at_off": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "started_at_tz": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ended_at_tz": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "start_odo": {
                         "type": "integer",
@@ -3919,6 +3999,22 @@
                                 "format": "int64"
                             }
                         }
+                    }
+                }
+            },
+            "UnitChange": {
+                "type": "object",
+                "required": [
+                    "vehicle",
+                    "change"
+                ],
+                "properties": {
+                    "vehicle": {
+                        "$ref": "#/components/schemas/Vehicle"
+                    },
+                    "change": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },
@@ -4145,7 +4241,8 @@
                     "my_next_booking",
                     "ever_granted",
                     "uses_cost_centres",
-                    "units_frozen"
+                    "units_frozen",
+                    "unit_change"
                 ],
                 "properties": {
                     "uuid": {
@@ -4417,6 +4514,11 @@
                                 "type": "boolean"
                             }
                         }
+                    },
+                    "unit_change": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -6396,7 +6498,7 @@
             "post": {
                 "operationId": "ocs_unit-change",
                 "summary": "Change a vehicle's units",
-                "description": "Only the owner. A relabel keeps every number; a conversion changes each value once, rounded half up to the whole unit or thousandth it is stored in, gives each changed row a new `updated_at` and an audit row. Under Logbook Mode only a relabel is taken.",
+                "description": "Only the owner. A relabel keeps every number; a conversion changes each value once, rounded half up to the whole unit or thousandth it is stored in, gives each changed row a new `updated_at` and an audit row. Under Logbook Mode only a relabel is taken. The answer names the change by `change`, which its undo sends back.",
                 "tags": [
                     "ocs_unit"
                 ],
@@ -6477,7 +6579,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "the vehicle in its new units",
+                        "description": "the vehicle in its new units, and the change's id",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -6497,7 +6599,7 @@
                                                     "$ref": "#/components/schemas/OCSMeta"
                                                 },
                                                 "data": {
-                                                    "$ref": "#/components/schemas/Vehicle"
+                                                    "$ref": "#/components/schemas/UnitChange"
                                                 }
                                             }
                                         }
@@ -6656,8 +6758,8 @@
         "/ocs/v2.php/apps/nextfleet/api/v1/vehicles/{uuid}/units/undo": {
             "post": {
                 "operationId": "ocs_unit-undo",
-                "summary": "Undo a vehicle's newest unit change",
-                "description": "Only the owner, and only until a value in one of the vehicle's units changes: a new row that holds one, such a value changed, or a unit or the tank edited. `ended` in the refusal says which. Every converted value gets back what it was.",
+                "summary": "Undo a vehicle's unit change",
+                "description": "Only the owner, and only until a value in one of the vehicle's units changes: a new row that holds one, such a value changed, or a unit or the tank edited. `ended` in the refusal says which. Every converted value gets back what it was. With `change`, only that change is taken back: a newer one made since ends the undo, as a unit edited does, and one already undone answers the vehicle as it stands. Without, the newest change.",
                 "tags": [
                     "ocs_unit"
                 ],
@@ -6682,6 +6784,13 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "the vehicle's, as read"
+                                    },
+                                    "change": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the change to take back, as the change answered it; left out, the newest"
                                     }
                                 }
                             }
@@ -7442,7 +7551,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "main, or second for the engine hours; main when left out"
+                                        "description": "main, or second for the engine hours; left out, the Reading keeps its own"
                                     },
                                     "units": {
                                         "type": "object",
@@ -8430,6 +8539,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "started_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "ended_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -8443,6 +8558,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ended_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, as `started_at_tz`"
                                     },
                                     "start_odo": {
                                         "type": "integer",
@@ -9023,6 +9144,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "started_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "ended_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -9036,6 +9163,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ended_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, as `started_at_tz`"
                                     },
                                     "start_odo": {
                                         "type": "integer",
@@ -10094,6 +10227,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "filled_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "energy": {
                                         "type": "string",
                                         "nullable": true,
@@ -10646,7 +10785,7 @@
             "put": {
                 "operationId": "ocs_energy-update",
                 "summary": "Edit a fill-up",
-                "description": "Checked against the `updated_at` it carries. A PUT states the whole fill-up: a field left out is emptied.",
+                "description": "Checked against the `updated_at` it carries. A PUT states the whole fill-up: a field left out is emptied, but for the five each says it keeps.",
                 "tags": [
                     "ocs_energy"
                 ],
@@ -10686,6 +10825,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "filled_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "energy": {
                                         "type": "string",
                                         "nullable": true,
@@ -10704,7 +10849,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "tenths of a cent per one of what amount counts thousandths of"
+                                        "description": "tenths of a cent per one of what amount counts thousandths of; null derives it from the total; left out, the fill-up keeps its own, or derives it again where its total gave it and the total or the amount changed"
                                     },
                                     "total": {
                                         "type": "integer",
@@ -10730,7 +10875,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "home or public"
+                                        "description": "home or public; left out, the fill-up keeps its own unless the energy changed"
                                     },
                                     "full_tank": {
                                         "type": "boolean",
@@ -10748,7 +10893,7 @@
                                         "type": "boolean",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "a DC fast charge"
+                                        "description": "a DC fast charge; left out, the fill-up keeps its own unless the energy or the place changed"
                                     },
                                     "odo": {
                                         "type": "integer",
@@ -10762,7 +10907,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the engine hours, on a vehicle that counts them"
+                                        "description": "the engine hours, on a vehicle that counts them; null empties them; left out, the entry keeps its own, and so does a null on a vehicle that no longer counts them"
                                     },
                                     "cost_centre_uuid": {
                                         "type": "string",
@@ -11513,6 +11658,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "done_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "title": {
                                         "type": "string",
                                         "nullable": true,
@@ -12045,7 +12196,7 @@
             "put": {
                 "operationId": "ocs_maintenance-update",
                 "summary": "Edit a Maintenance Record",
-                "description": "Checked against the `updated_at` it carries. A PUT states the whole record: a field left out is emptied.",
+                "description": "Checked against the `updated_at` it carries. A PUT states the whole record: a field left out is emptied, but for the two each says it keeps.",
                 "tags": [
                     "ocs_maintenance"
                 ],
@@ -12084,6 +12235,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "done_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
                                     },
                                     "title": {
                                         "type": "string",
@@ -12135,7 +12292,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the engine hours, on a vehicle that counts them"
+                                        "description": "the engine hours, on a vehicle that counts them; null empties them; left out, the entry keeps its own, and so does a null on a vehicle that no longer counts them"
                                     },
                                     "closes": {
                                         "type": "string",
@@ -12892,6 +13049,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "spent_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
+                                    },
                                     "amount": {
                                         "type": "integer",
                                         "format": "int64",
@@ -13424,6 +13587,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "spent_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was stated in, kept where it gives that offset; left out, an edit keeps the stored one while it does"
                                     },
                                     "amount": {
                                         "type": "integer",
@@ -17146,7 +17315,14 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "required: the day it speaks again, YYYY-MM-DD, after today"
+                                        "description": "required: the day it speaks again, YYYY-MM-DD, after today where the caller is"
+                                    },
+                                    "off": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's UTC offset in minutes where `until` starts: the snooze ends at that midnight there. Where the user has a Nextcloud time zone, the later of the two midnights counts, and midnight UTC where neither is known"
                                     }
                                 }
                             }
@@ -17215,7 +17391,7 @@
                         }
                     },
                     "400": {
-                        "description": "`until` is not a day after today, or `updated_at` is missing",
+                        "description": "`until` is not a day after today, `off` is no offset, or `updated_at` is missing",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -19160,7 +19336,7 @@
                                         "type": "string",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "a uuid of the client's for the new row: a retry under it answers that row"
+                                        "description": "a uuid of the client's for the new grant: a retry under it writes nothing and answers the list, so a role changed in between follows as an update; not taken when the grantee holds a grant already"
                                     }
                                 }
                             }
@@ -20919,7 +21095,7 @@
             "post": {
                 "operationId": "ocs_document-restore",
                 "summary": "Undo a paper's detach",
-                "description": "No token, for the reason detaching takes none. A paper already back, or whose file is on the same row again, stays as it is.",
+                "description": "No token: nothing edits a paper, so there is no change to lose. A paper already back, or whose file is on the same row again, stays as it is.",
                 "tags": [
                     "ocs_document"
                 ],
@@ -22367,6 +22543,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "starts_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, kept where it gives that offset; left out, a change keeps the stored one while it does"
+                                    },
                                     "ends_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -22380,6 +22562,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ends_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, as `starts_at_tz`"
                                     },
                                     "purpose": {
                                         "type": "string",
@@ -22707,6 +22895,12 @@
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
                                     },
+                                    "starts_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, kept where it gives that offset; left out, a change keeps the stored one while it does"
+                                    },
                                     "ends_at": {
                                         "type": "integer",
                                         "format": "int64",
@@ -22720,6 +22914,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: its UTC offset in minutes"
+                                    },
+                                    "ends_at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the IANA zone it was planned in, as `starts_at_tz`"
                                     },
                                     "purpose": {
                                         "type": "string",
@@ -23207,7 +23407,7 @@
             "post": {
                 "operationId": "ocs_booking-check-out",
                 "summary": "Take the car",
-                "description": "At the moment the server stamps. No token: what counts is the state the booking is in now.",
+                "description": "At the moment the server stamps, by the caller, whom `out_by` names. Without a token, what counts is the state the booking is in now.",
                 "tags": [
                     "ocs_booking"
                 ],
@@ -23240,6 +23440,12 @@
                                         "default": null,
                                         "description": "required: the caller's UTC offset in minutes now"
                                     },
+                                    "at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's IANA zone, kept where it gives `at_off` now"
+                                    },
                                     "level": {
                                         "type": "integer",
                                         "format": "int64",
@@ -23269,6 +23475,13 @@
                                                 "type": "string"
                                             }
                                         }
+                                    },
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the booking's `updated_at` as the caller read it; a retry after a lost answer sends it, to hear 412 rather than the state its first try left"
                                     }
                                 }
                             }
@@ -23397,7 +23610,7 @@
                         }
                     },
                     "412": {
-                        "description": "another write to the booking raced this one; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
+                        "description": "the booking changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -23517,7 +23730,7 @@
             "post": {
                 "operationId": "ocs_booking-check-in",
                 "summary": "Give the car back",
-                "description": "As check-out took it; answered with the trip to log as `trip_draft`.",
+                "description": "As check-out took it, by the caller, whom `in_by` names; answered with the trip to log as `trip_draft`.",
                 "tags": [
                     "ocs_booking"
                 ],
@@ -23550,6 +23763,12 @@
                                         "default": null,
                                         "description": "required: the caller's UTC offset in minutes now"
                                     },
+                                    "at_tz": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "the caller's IANA zone, kept where it gives `at_off` now"
+                                    },
                                     "level": {
                                         "type": "integer",
                                         "format": "int64",
@@ -23579,6 +23798,13 @@
                                                 "type": "string"
                                             }
                                         }
+                                    },
+                                    "updated_at": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "as check-out takes it"
                                     }
                                 }
                             }
@@ -23677,7 +23903,7 @@
                         }
                     },
                     "412": {
-                        "description": "another write to the booking raced this one; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
+                        "description": "the booking changed since `updated_at`; read it again. With `reason` `units_changed`: the vehicle's units are no longer those `units` names; check the numbers",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -25097,7 +25323,7 @@
                                         "type": "array",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the vehicles whose completeness hint is dismissed, by uuid",
+                                        "description": "vehicles whose completeness hint is dismissed, by uuid, added to those stored",
                                         "items": {
                                             "type": "string"
                                         }
@@ -25106,7 +25332,7 @@
                                         "type": "array",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the vehicles whose Logbook Mode question is answered, by uuid",
+                                        "description": "vehicles whose Logbook Mode question is answered, by uuid, added to those stored",
                                         "items": {
                                             "type": "string"
                                         }
@@ -25115,7 +25341,7 @@
                                         "type": "array",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "the vehicles whose question about their units is answered, by uuid",
+                                        "description": "vehicles whose question about their units is answered, by uuid, added to those stored",
                                         "items": {
                                             "type": "string"
                                         }
@@ -26916,6 +27142,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: the name, unique in the list"
+                                    },
+                                    "client_uuid": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "a uuid of the client's for the new cost centre: a retry under it answers that cost centre"
                                     }
                                 }
                             }
@@ -26937,6 +27169,36 @@
                 "responses": {
                     "201": {
                         "description": "the cost centre",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/CostCentre"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "the cost centre an earlier create under the same `client_uuid` wrote, with its `deleted_at` once deleted",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -27786,6 +28048,12 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "required: whether the amount is net of VAT; the costs are counted the same way"
+                                    },
+                                    "client_uuid": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "a uuid of the client's for the new budget: a retry under it answers that budget"
                                     }
                                 }
                             }
@@ -27816,6 +28084,36 @@
                 "responses": {
                     "201": {
                         "description": "the budget",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "ocs"
+                                    ],
+                                    "properties": {
+                                        "ocs": {
+                                            "type": "object",
+                                            "required": [
+                                                "meta",
+                                                "data"
+                                            ],
+                                            "properties": {
+                                                "meta": {
+                                                    "$ref": "#/components/schemas/OCSMeta"
+                                                },
+                                                "data": {
+                                                    "$ref": "#/components/schemas/Budget"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "the budget an earlier create under the same `client_uuid` wrote",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -28634,11 +28932,11 @@
         },
         {
             "name": "booking_recipient",
-            "description": "Who hears of one vehicle's bookings. Every rule lives in RecipientService, including the access check; no token, for the reason RecipientController gives."
+            "description": "Who hears of one vehicle's bookings. Every rule lives in RecipientService, including the access check. Each route answers with the list as it now stands, so there is no token: each write names one person, and an add sets the events it sends, so the last such add stands."
         },
         {
             "name": "grant",
-            "description": "Who else may use one vehicle. Every rule lives in GrantService, the access check included. Each route answers with the list as it now stands, and there is no token for the reason RecipientController gives: only the owner writes it, and each write names its grantee."
+            "description": "Who else may use one vehicle. Every rule lives in GrantService, the access check included. Each route answers with the list as it now stands, and there is no token: only the owner writes it, and each write names its grantee."
         },
         {
             "name": "document",
@@ -28734,19 +29032,19 @@
         },
         {
             "name": "ocs_recipient",
-            "description": "Who one vehicle's reminders go to, through the OCS door: the twin of the internal RecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token, for the reason the twin gives. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
+            "description": "Who one vehicle's reminders go to, through the OCS door: the twin of the internal RecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token: adding and removing one person commute. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_booking_recipient",
-            "description": "Who hears of one vehicle's bookings, through the OCS door: the twin of the internal BookingRecipientController (docs/api.md), answering as RecipientController does."
+            "description": "Who hears of one vehicle's bookings, through the OCS door: the twin of the internal BookingRecipientController (docs/api.md). Each answer is the list as it now stands, and no write carries a token: each write names one person, and an add sets the events it sends, so the last such add stands. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_grant",
-            "description": "Who else may use one vehicle, through the OCS door: the twin of the internal GrantController (docs/api.md). The owner reads and writes the list; a grantee reads and leaves their own access. Each answer is what the caller now holds or the list as it now stands, and no write carries a token, for the reason the twin gives; a 412 is still answered as the twin answers it (RecipientController)."
+            "description": "Who else may use one vehicle, through the OCS door: the twin of the internal GrantController (docs/api.md). The owner reads and writes the list; a grantee reads and leaves their own access. Each answer is what the caller now holds or the list as it now stands, and no write carries a token: only the owner writes the list, and each write names its grantee. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_document",
-            "description": "One vehicle's papers through the OCS door: the twin of the internal DocumentController, all but the download, which stays a link (docs/api.md#downloads). Each answer is the list as it now stands, and no write carries a token, for the reason the twin gives; a 412 is still answered as the twin answers it (RecipientController)."
+            "description": "One vehicle's papers through the OCS door: the twin of the internal DocumentController, all but the download, which stays a link (docs/api.md#downloads). Each answer is the list as it now stands, and no write carries a token: nothing edits a paper. A write still maps every refusal the twin maps, a 412 included, so the two doors cannot answer one failure differently."
         },
         {
             "name": "ocs_import",
@@ -28758,7 +29056,7 @@
         },
         {
             "name": "ocs_preferences",
-            "description": "The caller's own settings through the OCS door: the twin of the internal PreferencesController (docs/api.md). No token, for the reason the twin gives."
+            "description": "The caller's own settings through the OCS door: the twin of the internal PreferencesController (docs/api.md). No token: a user's own setting has no second writer to lose a race against."
         },
         {
             "name": "ocs_inbox",

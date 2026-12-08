@@ -101,10 +101,10 @@ class BookingService {
 	 * @return NextFleetBooking the booking as written, in its wire form
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user may not log on this vehicle, or names somebody else without answering its bookings
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
-	 * @throws \InvalidArgumentException if a field is not what its column holds, or `user_id` names nobody who may book the vehicle
+	 * @throws \InvalidArgumentException if a field is not what its column holds, the vehicle is not in service, or `user_id` names nobody who may book the vehicle
 	 */
 	public function book(string $userId, string $vehicleUuid, array $fields): array {
-		$vehicle = $this->bookable($userId, $vehicleUuid);
+		$vehicle = $this->gate->reach($userId, VehicleAccess::LOG, $vehicleUuid);
 		$once = Once::of(
 			$fields,
 			$this->bookings,
@@ -112,9 +112,16 @@ class BookingService {
 			fn (Booking $row): array => $this->wired($userId, $vehicle, [$row])[0],
 		);
 
-		// Whom it is for is asked of a new booking only: a retry answers the row it wrote, whatever
-		// became of the booker's access since.
-		return $once->run(fn (): array => $this->insert($userId, $this->booker($userId, $vehicle, $fields['user_id'] ?? null), $vehicle, $fields, $once));
+		// Whom it is for, and whether the car is in service, is asked of a new booking only: a retry
+		// answers the row it wrote, whatever became of the booker's access or of the car since. A car
+		// out of service is the answer before any other, since nothing else would make it bookable;
+		// only the client_uuid's own checks come first, as finding the retry's row needs them.
+		// mayStillBook() asks again under the hold, for a lay-up that commits in between.
+		return $once->run(function () use ($userId, $vehicle, $fields, $once): array {
+			self::inService($vehicle);
+
+			return $this->insert($userId, $this->booker($userId, $vehicle, $fields['user_id'] ?? null), $vehicle, $fields, $once);
+		});
 	}
 
 	/**
@@ -172,6 +179,32 @@ class BookingService {
 	}
 
 	/**
+	 * Whether the booker may still book, asked again under the hold of the vehicle as it stands:
+	 * the gate and booker() asked before it. A revoke, a transfer or an erasure that committed in
+	 * between cancelled the booker's bookings (lapse()) and would leave this one standing. A
+	 * person named is asked to exist as well, as every write that names an account is
+	 * (docs/architecture.md#deleting-and-erasing). The car is asked to be in service again here,
+	 * so a lay-up that committed in between is seen too.
+	 *
+	 * @throws AccessDeniedException if the caller may no longer book for themselves
+	 * @throws \InvalidArgumentException if the car is out of service, or the person named may no longer book, or is gone
+	 */
+	private function mayStillBook(string $userId, string $booker, Vehicle $vehicle): void {
+		$held = $this->vehicles->findAnyById((int)$vehicle->getId());
+		self::inService($held);
+		if ($booker === $userId) {
+			if (!$this->access->may($booker, VehicleAccess::LOG, $held)) {
+				throw new AccessDeniedException();
+			}
+
+			return;
+		}
+		if (!$this->names->existsNow(Access::USER, $booker) || !$this->access->may($booker, VehicleAccess::LOG, $held)) {
+			throw new \InvalidArgumentException('user_id names nobody who may book this vehicle');
+		}
+	}
+
+	/**
 	 * What book() writes once it knows the request is no retry. A booking for somebody else stands
 	 * on its approver's word, so it waits for nobody.
 	 *
@@ -189,26 +222,22 @@ class BookingService {
 		$booking->setCreatedBy($userId);
 		$booking->setState(Booking::BOOKED);
 		$this->apply($booking, $fields);
-		// Take it now books, then checks out, from the client: a start within the slack is the car
-		// taken. A car needed now waits for nobody, but kept past the day it is a booking ahead,
-		// and a driver the owner blocked asks for it like any booking.
 		$takenNow = $booking->getStartsAt() <= $this->time->getTime() + self::START_SLACK;
-		// Made for somebody else, it is approved by its maker even when taken now.
-		$skips = $takenNow && $booking->getEndsAt() <= $this->dayEnd($userId, $booking) && $this->access->mayTakeNow($userId, $vehicle) && $booker === $userId;
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
-		$written = $this->atomicRetry(function () use ($userId, $vehicle, $booking, $once, $skips): Booking {
+		$written = $this->atomicRetry(function () use ($userId, $booker, $vehicle, $booking, $once): Booking {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$once->check();
-			if (!$skips && $this->asksApproval($vehicle)) {
+			$this->mayStillBook($userId, $booker, $vehicle);
+			if ($this->asksApproval($vehicle) && !$this->takesNow($userId, $vehicle, $booking)) {
 				$this->approvalFor($userId, $vehicle, $booking);
 			}
 			$this->claim($booking);
 
 			return $this->bookings->insert($booking);
 		}, $this->db);
-		// After the booking stands, the reason NotificationService::sweep() gives. The list hears
-		// of a request once it is approved (answer()).
+		// After the booking stands: a notification out before a rollback would go out again. The
+		// list hears of a request once it is approved (answer()).
 		if ($written->waits()) {
 			$this->notices->tellRequested($vehicle, $written);
 		} else {
@@ -241,6 +270,7 @@ class BookingService {
 		/** @var array{Booking, bool, bool, bool, bool} $result */
 		$result = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, $fields): array {
 			$booking = $this->inState($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, Booking::BOOKED);
+			$this->refuseLapsed($booking, $vehicle);
 			$was = [$booking->getStartsAt(), $booking->getEndsAt()];
 			$wasPurpose = $booking->getPurpose();
 			[$heard, $waited] = [$booking->heard(), $booking->waits()];
@@ -250,7 +280,9 @@ class BookingService {
 			$replies = $booking->getApproval() === Booking::ASKED && $booking->getUserId() === $userId
 				&& ($moved || $booking->getPurpose() !== $wasPurpose);
 			// An answer was given to a span, so a new purpose keeps it, unless it is the booker's reply.
-			if (($moved || $replies) && $this->asksApproval($vehicle)) {
+			// Moved to a span a new booking would take now, it is taken now and keeps what it had
+			// been told. A request asked something, and an approver answers it.
+			if (($moved || $replies) && $this->asksApproval($vehicle) && ($waited || !$this->takesNow($userId, $vehicle, $booking))) {
 				// A booking from before the switch was heard of by its list when it was made.
 				$booking->setAnnounced($heard);
 				$this->approvalFor($userId, $vehicle, $booking);
@@ -296,7 +328,7 @@ class BookingService {
 
 			return $this->bookings->updateChecked($booking, $expectedUpdatedAt);
 		}, $this->db);
-		// After the cancel stands, the reason NotificationService::sweep() gives.
+		// After the cancel stands: a notification out before a rollback would go out again.
 		$told = [];
 		if ($cancelled->getUserId() !== $userId) {
 			$this->notices->tellCancelled($vehicle, $cancelled);
@@ -374,8 +406,14 @@ class BookingService {
 			}
 			$heard = $booking->heard();
 			if ($answer === Booking::APPROVED) {
-				$booking->approve($userId);
+				if (!$this->approve($userId, $booking, $this->vehicles->findAnyById((int)$vehicle->getId()))) {
+					throw new \InvalidArgumentException('the booker may no longer book this vehicle');
+				}
 			} else {
+				// A question would wait for a booker who cannot answer it: a decline is what is left.
+				if ($answer === Booking::ASKED) {
+					$this->refuseLapsed($booking, $vehicle);
+				}
 				$booking->setApproval($answer);
 				$booking->setApprovalBy($userId);
 			}
@@ -387,7 +425,7 @@ class BookingService {
 			return [$this->bookings->updateChecked($booking, $expectedUpdatedAt), $heard];
 		}, $this->db);
 		[$answered, $heard] = $result;
-		// After the answer stands, the reason NotificationService::sweep() gives.
+		// After the answer stands: a notification out before a rollback would go out again.
 		$this->notices->tellAnswered($vehicle, $answered, $userId);
 		$this->notices->tellSettled($vehicle, $answered, $heard, $userId);
 
@@ -441,31 +479,100 @@ class BookingService {
 	}
 
 	/**
+	 * Cancels each booking of the vehicle not yet taken and not yet over whose booker may no longer
+	 * book it: a booking stands on its booker's `log` (docs/architecture.md#bookings). Requests
+	 * too. A car `out` stays out: it is with the driver, and the owner or a manager checks it in.
+	 * Asks every booker, not only the one a write named: a group's members are not listed on its
+	 * grant. Asks of the vehicle read again here, not the caller's copy: a transfer that committed
+	 * before the hold moved who owns it. In the caller's transaction, under the vehicle's hold,
+	 * after the write that took `log`.
+	 *
+	 * @return list<array{Booking, bool}> each booking cancelled, and whether its list had heard of
+	 *                                    it, for tellLapsed() once the caller has committed
+	 */
+	public function lapse(Vehicle $vehicle): array {
+		$held = $this->vehicles->findAnyById((int)$vehicle->getId());
+
+		return $this->cancelLapsed($held, $this->bookings->findSpanning((int)$vehicle->getId(), $this->time->getTime(), null))[0];
+	}
+
+	/**
+	 * lapse()'s rule over the bookings given: each `booked` one whose booker may not book the
+	 * vehicle as held is cancelled, asked once per booker.
+	 *
+	 * @param list<Booking> $bookings
+	 * @return array{list<array{Booking, bool}>, list<Booking>} each booking cancelled, and whether
+	 *                                                          its list had heard of it; then the `booked` ones that stand
+	 */
+	private function cancelLapsed(Vehicle $held, array $bookings): array {
+		$lapsed = [];
+		$standing = [];
+		/** @var array<string, bool> $books by booker */
+		$books = [];
+		foreach ($bookings as $booking) {
+			if ($booking->getState() !== Booking::BOOKED) {
+				continue;
+			}
+			$booker = $booking->getUserId();
+			if ($books[$booker] ??= $this->access->may($booker, VehicleAccess::LOG, $held)) {
+				$standing[] = $booking;
+				continue;
+			}
+			$heard = $booking->heard();
+			$booking->setState(Booking::CANCELLED);
+			$lapsed[] = [$this->bookings->updateChecked($booking, $booking->getUpdatedAt()), $heard];
+		}
+
+		return [$lapsed, $standing];
+	}
+
+	/**
+	 * Tells of what lapse() cancelled, after the caller's commit: a notification out before a
+	 * rollback would go out again. The booker hears why while their account exists, also when
+	 * they left the vehicle themselves: leaving did not name the bookings it ended. The list hears
+	 * of a cancel by its rule.
+	 *
+	 * @param list<array{Booking, bool}> $lapsed what lapse() answered
+	 * @param string $actor who wrote, or '' for a job or the shell
+	 */
+	public function tellLapsed(Vehicle $vehicle, array $lapsed, string $actor): void {
+		foreach ($lapsed as [$booking, $heard]) {
+			if ($this->users->userExists($booking->getUserId())) {
+				$this->notices->tellLapsed($vehicle, $booking);
+			}
+			$this->notices->tellSettled($vehicle, $booking, $heard, $actor);
+		}
+	}
+
+	/**
 	 * Hands the car over to the booker (CONTEXT.md, Pool): the moment is the server's, the counter,
 	 * level and note the booker's. Writes no Reading - the trip the check-in prompts is the evidence.
 	 *
 	 * @param array<string, mixed> $fields
+	 * @param ?int $expectedUpdatedAt the `updated_at` the client read, or null to let the state alone decide
 	 * @return NextFleetBooking the booking, `out`, in its wire form
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if it is not the user's to take
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
+	 * @throws StaleUpdateException if the booking changed since the token
 	 * @throws \InvalidArgumentException if a field is not what its column holds, or the booking is
 	 *                                   not `booked` or is over
 	 * @throws BookingConflictException if another booking of the vehicle is `out`, or holds the
 	 *                                  hours before an early start
 	 */
-	public function checkOut(string $userId, string $vehicleUuid, string $bookingUuid, array $fields): array {
+	public function checkOut(string $userId, string $vehicleUuid, string $bookingUuid, array $fields, ?int $expectedUpdatedAt = null): array {
 		$vehicle = $this->bookable($userId, $vehicleUuid);
 		[$odo, $level, $notes, $atOff] = self::handover($fields);
 		$now = $this->time->getTime();
 
-		$out = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields): Booking {
-			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::BOOKED, $fields);
+		$out = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields, $expectedUpdatedAt): Booking {
+			$booking = $this->inState($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, Booking::BOOKED, $fields);
 			if ($now >= $booking->getEndsAt()) {
 				throw new \InvalidArgumentException('the booking is over, so the car is no longer taken under it');
 			}
 			if ($booking->waits()) {
 				throw new \InvalidArgumentException('the booking waits for an answer, so the car is not taken under it yet');
 			}
+			$this->refuseLapsed($booking, $vehicle);
 			$taken = $this->bookings->findOut((int)$vehicle->getId());
 			if ($taken !== null) {
 				throw $this->conflict('the vehicle is still out', $taken);
@@ -480,9 +587,11 @@ class BookingService {
 			$booking->setState(Booking::OUT);
 			$booking->setOutAt($now);
 			$booking->setOutAtOff($atOff);
+			$booking->setOutAtTz(Field::momentZone('at_tz', $fields, null, $now, $atOff));
 			$booking->setOutOdo($odo);
 			$booking->setOutLevel($level);
 			$booking->setOutNotes($notes);
+			$booking->setOutBy($userId);
 
 			return $this->bookings->updateChecked($booking, $booking->getUpdatedAt());
 		}, $this->db);
@@ -496,24 +605,28 @@ class BookingService {
 	 * driver knows. Any vehicle, since a car laid up while out still comes back.
 	 *
 	 * @param array<string, mixed> $fields
+	 * @param ?int $expectedUpdatedAt as checkOut() takes it
 	 * @return NextFleetBooking the booking, `returned`, in its wire form, its `trip_draft` set
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if it is not the user's to give back
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
+	 * @throws StaleUpdateException if the booking changed since the token
 	 * @throws \InvalidArgumentException if a field is not what its column holds, or the car is not out
 	 */
-	public function checkIn(string $userId, string $vehicleUuid, string $bookingUuid, array $fields): array {
+	public function checkIn(string $userId, string $vehicleUuid, string $bookingUuid, array $fields, ?int $expectedUpdatedAt = null): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::LOG, $vehicleUuid);
 		[$odo, $level, $notes, $atOff] = self::handover($fields);
 		$now = $this->time->getTime();
 
-		$in = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields): Booking {
-			$booking = $this->inState($userId, $vehicle, $bookingUuid, null, Booking::OUT, $fields);
+		$in = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $odo, $level, $notes, $atOff, $now, $fields, $expectedUpdatedAt): Booking {
+			$booking = $this->inState($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, Booking::OUT, $fields);
 			$booking->setState(Booking::RETURNED);
 			$booking->setInAt($now);
 			$booking->setInAtOff($atOff);
+			$booking->setInAtTz(Field::momentZone('at_tz', $fields, null, $now, $atOff));
 			$booking->setInOdo($odo);
 			$booking->setInLevel($level);
 			$booking->setInNotes($notes);
+			$booking->setInBy($userId);
 
 			return $this->bookings->updateChecked($booking, $booking->getUpdatedAt());
 		}, $this->db);
@@ -547,14 +660,16 @@ class BookingService {
 	 * The trip a returned booking describes: out to in, counter to counter, and the vehicle's
 	 * default cost centre. No category: only the driver knows whether the drive was business.
 	 *
-	 * @return array{started_at: ?int, started_at_off: ?int, ended_at: ?int, ended_at_off: ?int, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string}
+	 * @return array{started_at: ?int, started_at_off: ?int, started_at_tz: ?string, ended_at: ?int, ended_at_off: ?int, ended_at_tz: ?string, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string}
 	 */
 	private static function draft(Booking $booking, ?string $centre): array {
 		return [
 			'started_at' => $booking->getOutAt(),
 			'started_at_off' => $booking->getOutAtOff(),
+			'started_at_tz' => $booking->getOutAtTz(),
 			'ended_at' => $booking->getInAt(),
 			'ended_at_off' => $booking->getInAtOff(),
+			'ended_at_tz' => $booking->getInAtTz(),
 			'start_odo' => $booking->getOutOdo(),
 			'end_odo' => $booking->getInOdo(),
 			'purpose' => $booking->getPurpose(),
@@ -563,8 +678,8 @@ class BookingService {
 	}
 
 	/**
-	 * The vehicle, for a booking to be made, moved or taken on it: `log`, and in service - a laid-up or
-	 * sold car is not in the pool.
+	 * The vehicle, for a booking to be moved or taken on it: `log`, and in service. book() asks the
+	 * same once it knows the request is no retry, and again under its hold (mayStillBook()).
 	 *
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
@@ -572,19 +687,29 @@ class BookingService {
 	 */
 	private function bookable(string $userId, string $vehicleUuid): Vehicle {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::LOG, $vehicleUuid);
-		if ($vehicle->getLifecycle() !== Vehicle::ACTIVE) {
-			throw new \InvalidArgumentException('the vehicle is not in service, so it takes no booking');
-		}
+		self::inService($vehicle);
 
 		return $vehicle;
 	}
 
 	/**
+	 * A laid-up or sold car is not in the pool.
+	 *
+	 * @throws \InvalidArgumentException
+	 */
+	private static function inService(Vehicle $vehicle): void {
+		if ($vehicle->getLifecycle() !== Vehicle::ACTIVE) {
+			throw new \InvalidArgumentException('the vehicle is not in service, so it takes no booking');
+		}
+	}
+
+	/**
 	 * One booking of the vehicle, under its hold, that is the user's to act on and in `state`.
 	 * The token is checked here as well as by the write, so a stale client hears 412 rather than
-	 * a refusal of a span or state it never saw. A handover sends none: what counts is the state
-	 * the car is in when it is taken, not the one the screen showed. Its counter is checked against
-	 * the units the sheet showed, though (ShownUnits).
+	 * a refusal of a span or state it never saw. A handover's token is optional: without it, what
+	 * counts is the state the car is in when it is taken. With it, the retry of a handover whose
+	 * answer was lost hears 412 and reads back whether `out_by` or `in_by` names its writer. Its
+	 * counter is checked against the units the sheet showed (ShownUnits).
 	 *
 	 * @param array<string, mixed> $fields a handover's request
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException
@@ -656,6 +781,24 @@ class BookingService {
 	}
 
 	/**
+	 * Whether the user's booking is Take it now, which waits for nobody: their own, starting
+	 * within the slack, back by the end of their day (docs/architecture.md#booking-approval).
+	 * Take it now books, then checks out, from the client, so a start within the slack is the car
+	 * taken. Kept past the day it is a booking ahead, and a driver the owner blocked asks like
+	 * anybody. Made for somebody else, it is approved by its maker.
+	 *
+	 * A moved booking's start may lie further behind only as it stood already: apply() lets no
+	 * new one, so what a move adds lies between now and midnight, as a new Take it now's would.
+	 * Under the vehicle's hold, which the owner's block of a driver takes too (GrantService::change()).
+	 */
+	private function takesNow(string $userId, Vehicle $vehicle, Booking $booking): bool {
+		return $booking->getUserId() === $userId
+			&& $booking->getStartsAt() <= $this->time->getTime() + self::START_SLACK
+			&& $booking->getEndsAt() <= $this->dayEnd($userId, $booking)
+			&& $this->access->may($userId, VehicleAccess::TAKE_NOW, $this->vehicles->findAnyById((int)$vehicle->getId()));
+	}
+
+	/**
 	 * Whether the vehicle's bookings wait for an answer, read again under its hold: the vehicle
 	 * the caller reached was read before it, and turning approval off, the vehicle's or the
 	 * owner's default, approves what waits under the same row (VehicleService::update(),
@@ -670,6 +813,67 @@ class BookingService {
 		$this->vehicles->refreshOwnerApproval($held);
 
 		return $held->needsApproval();
+	}
+
+	/**
+	 * Approves every booking of the vehicle that waits for an answer, as the user, once nobody
+	 * needs to give one (VehicleService::update(), approveByDefault(), restore()). A question asked
+	 * back is moot then. One whose booker may no longer book is cancelled instead, by lapse()'s
+	 * rule: with nobody to answer it, it would wait on for an approval the server refuses. Only
+	 * what waits: VehicleService::update() calls this on every edit while approval is off, and an
+	 * edit cancels no booking that stands. One over already is past answering:
+	 * declineUnanswered() declines it. In the caller's transaction, under the vehicle's hold, with
+	 * the vehicle as written there.
+	 *
+	 * Answers each booking approved, and whether its list had heard of it before (Booking::heard());
+	 * then each one cancelled, the same way, for tellLapsed() once the caller has committed.
+	 *
+	 * @return array{list<array{Booking, bool}>, list<array{Booking, bool}>}
+	 */
+	public function approveWaiting(string $userId, Vehicle $held): array {
+		[$lapsed, $standing] = $this->cancelLapsed($held, $this->bookings->findWaiting((int)$held->getId(), $this->time->getTime()));
+		$approved = [];
+		foreach ($standing as $booking) {
+			$heard = $booking->heard();
+			$booking->approve($userId);
+			$booking->setApprovalComment(null);
+			$approved[] = [$this->bookings->updateChecked($booking, $booking->getUpdatedAt()), $heard];
+		}
+
+		return [$approved, $lapsed];
+	}
+
+	/**
+	 * Approves the booking as the user, unless its booker may no longer book the vehicle as it
+	 * stands under the hold: a booking stands on its booker's `log` (docs/architecture.md#bookings).
+	 * lapse() cancels a request with it, but one left from before 1.1.0, or one whose booker left a
+	 * group before ForgetMemberJob ran, still waits: an approver declines it, or nobody, and
+	 * declineUnanswered() does at its end. approvalFor() needs no such step: book() and change()
+	 * asked the booker first; nor does approveWaiting(), whose cancelLapsed() did.
+	 *
+	 * @return bool whether it approved
+	 */
+	private function approve(string $userId, Booking $booking, Vehicle $held): bool {
+		if (!$this->access->may($booking->getUserId(), VehicleAccess::LOG, $held)) {
+			return false;
+		}
+		$booking->approve($userId);
+
+		return true;
+	}
+
+	/**
+	 * Refuses to move, take or ask back a booking whose booker may no longer book the vehicle as it
+	 * stands under the hold. Such a booking is only cancelled, or declined (approve()): moved or
+	 * taken, it would stand again without its booker's `log`, and a question would wait for a
+	 * booker who cannot answer it.
+	 *
+	 * @throws \InvalidArgumentException
+	 */
+	private function refuseLapsed(Booking $booking, Vehicle $vehicle): void {
+		if (!$this->access->may($booking->getUserId(), VehicleAccess::LOG, $this->vehicles->findAnyById((int)$vehicle->getId()))) {
+			throw new \InvalidArgumentException('the booker may no longer book this vehicle, so the booking is only cancelled');
+		}
 	}
 
 	/**
@@ -732,6 +936,8 @@ class BookingService {
 		$booking->setStartsAtOff(self::required('starts_at_off', 'offset', $fields));
 		$booking->setEndsAt(self::required('ends_at', 'count', $fields, Field::MOMENT));
 		$booking->setEndsAtOff(self::required('ends_at_off', 'offset', $fields));
+		$booking->setStartsAtTz(Field::momentZone('starts_at_tz', $fields, $booking->getStartsAtTz(), $booking->getStartsAt(), $booking->getStartsAtOff()));
+		$booking->setEndsAtTz(Field::momentZone('ends_at_tz', $fields, $booking->getEndsAtTz(), $booking->getEndsAt(), $booking->getEndsAtOff()));
 		$purpose = Field::read('purpose', 'text', 255, $fields['purpose'] ?? null);
 		$booking->setPurpose(is_string($purpose) ? $purpose : null);
 
@@ -822,11 +1028,13 @@ class BookingService {
 		$counters = $this->bookings->findCountersAtOut($bookings);
 		$now = $this->time->getTime();
 		$names = [];
+		/** @var array<string, bool> $books whether each booker may still book, asked once per booker */
+		$books = [];
 		$approves = $this->access->mayApprove($userId, $vehicle);
 		// What a trip logged from a returned booking takes, as any new trip does.
 		$centre = $this->costCentres->defaultOf($vehicle)?->getUuid();
 
-		return array_map(function (Booking $booking) use ($userId, $vehicle, $trips, $counters, $now, $approves, $centre, &$names): array {
+		return array_map(function (Booking $booking) use ($userId, $vehicle, $trips, $counters, $now, $approves, $centre, &$names, &$books): array {
 			$booker = $booking->getUserId();
 			$names[$booker] ??= $this->nameOf($booker);
 			$maker = $booking->getCreatedBy();
@@ -836,10 +1044,17 @@ class BookingService {
 			$untripped = $state === Booking::RETURNED && $booking->getTripId() === null;
 			// bookable()'s rule: a laid-up car keeps its bookings but moves none and is not taken.
 			$active = $vehicle->getLifecycle() === Vehicle::ACTIVE;
-			$may = $this->access->mayBooking($userId, $vehicle, $booker) ? array_keys(array_filter([
-				'edit' => $state === Booking::BOOKED && $active,
+			$mine = $this->access->mayBooking($userId, $vehicle, $booker);
+			$answers = $state === Booking::BOOKED && $booking->waits() && $approves && $now < $booking->getEndsAt();
+			// refuseLapsed()'s rule: a booking whose booker may no longer book is only cancelled or
+			// declined. Asked only where it hides something, and of a caller acting on their own
+			// booking never: the gate gave them `log` to act on it at all.
+			$hides = ($mine && $state === Booking::BOOKED) || $answers;
+			$stands = !$hides || $booker === $userId || ($books[$booker] ??= $this->access->may($booker, VehicleAccess::LOG, $vehicle));
+			$may = $mine ? array_keys(array_filter([
+				'edit' => $state === Booking::BOOKED && $active && $stands,
 				'cancel' => $state === Booking::BOOKED,
-				'check_out' => $state === Booking::BOOKED && $active && $now < $booking->getEndsAt() && !$booking->waits(),
+				'check_out' => $state === Booking::BOOKED && $active && $now < $booking->getEndsAt() && !$booking->waits() && $stands,
 				'check_in' => $state === Booking::OUT,
 				'log_trip' => $untripped,
 				// Handover photos. DocumentService takes a paper on any booking by the same rule;
@@ -852,8 +1067,8 @@ class BookingService {
 				$may[] = 'open_trip';
 			}
 			// answer()'s rule, one word for each answer.
-			if ($state === Booking::BOOKED && $booking->waits() && $approves && $now < $booking->getEndsAt()) {
-				array_push($may, 'approve', 'ask', 'decline');
+			if ($answers) {
+				array_push($may, ...($stands ? ['approve', 'ask', 'decline'] : ['decline']));
 			}
 
 			return [
@@ -864,18 +1079,24 @@ class BookingService {
 				'starts_at_off' => $booking->getStartsAtOff(),
 				'ends_at' => $booking->getEndsAt(),
 				'ends_at_off' => $booking->getEndsAtOff(),
+				'starts_at_tz' => $booking->getStartsAtTz(),
+				'ends_at_tz' => $booking->getEndsAtTz(),
 				'purpose' => $booking->getPurpose(),
 				'state' => $state,
 				'out_at' => $booking->getOutAt(),
 				'out_at_off' => $booking->getOutAtOff(),
+				'out_at_tz' => $booking->getOutAtTz(),
 				'out_odo' => $booking->getOutOdo(),
 				'out_level' => $booking->getOutLevel(),
 				'out_notes' => $booking->getOutNotes(),
+				'out_by' => $booking->getOutBy(),
 				'in_at' => $booking->getInAt(),
 				'in_at_off' => $booking->getInAtOff(),
+				'in_at_tz' => $booking->getInAtTz(),
 				'in_odo' => $booking->getInOdo(),
 				'in_level' => $booking->getInLevel(),
 				'in_notes' => $booking->getInNotes(),
+				'in_by' => $booking->getInBy(),
 				'trip_uuid' => $trip?->getUuid(),
 				// The trip stays tied when voided: the booking was driven, whatever became of its log.
 				'trip_voided' => $trip?->getDeletedAt() !== null,

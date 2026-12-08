@@ -18,7 +18,7 @@ use OCP\Security\ISecureRandom;
  */
 class ReminderMapper extends BaseMapper {
 	/** What a maintenance record's close or its take-back moves on a reminder. */
-	public const COURSE = ['dueDate', 'dueOdo', 'occurrence', 'snoozedUntil', 'state'];
+	public const COURSE = ['dueDate', 'dueOdo', 'occurrence', 'snoozedUntil', 'snoozedOff', 'state'];
 	/** The columns that hold a value on the counter. */
 	private const COUNTED = ['due_odo', 'lead_odo', 'recur_odo'];
 
@@ -63,6 +63,42 @@ class ReminderMapper extends BaseMapper {
 		}
 
 		return $byVehicle;
+	}
+
+	/**
+	 * The vehicles with a reminder from one of these templates, live or deleted (InspectionMonthEnds).
+	 *
+	 * @param non-empty-list<string> $templateKeys
+	 * @return list<int>
+	 */
+	public function findVehicleIdsByTemplates(array $templateKeys): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->selectDistinct('vehicle_id')
+			->from($this->tableName)
+			->where(InList::in($qb, 'template_key', $templateKeys, IQueryBuilder::PARAM_STR_ARRAY))
+			->orderBy('vehicle_id');
+		$result = $qb->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+
+		return $ids;
+	}
+
+	/**
+	 * One vehicle's reminders from one of these templates, live or deleted.
+	 *
+	 * @param non-empty-list<string> $templateKeys
+	 * @return list<Reminder>
+	 */
+	public function findAnyByTemplates(int $vehicleId, array $templateKeys): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->tableName)
+			->where($qb->expr()->eq('vehicle_id', $qb->createNamedParameter($vehicleId, IQueryBuilder::PARAM_INT)))
+			->andWhere(InList::in($qb, 'template_key', $templateKeys, IQueryBuilder::PARAM_STR_ARRAY))
+			->orderBy('id');
+
+		return $this->findEntities($qb);
 	}
 
 	/**

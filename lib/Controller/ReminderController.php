@@ -33,6 +33,11 @@ class ReminderController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** ReminderService does not say whether the vehicle or its reminder is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reminder';
+	}
+
 	#[NoAdminRequired]
 	public function index(string $uuid): DataResponse {
 		return $this->answer(fn (): DataResponse => new DataResponse($this->service->list($this->userId(), $uuid)));
@@ -90,7 +95,9 @@ class ReminderController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function snooze(string $uuid, string $reminder): DataResponse {
-		return $this->checked(fn (int $token): array => $this->service->snooze($this->userId(), $uuid, $reminder, $token, $this->request->getParams()['until'] ?? null));
+		$params = $this->request->getParams();
+
+		return $this->checked(fn (int $token): array => $this->service->snooze($this->userId(), $uuid, $reminder, $token, $params['until'] ?? null, $params['off'] ?? null));
 	}
 
 	/**

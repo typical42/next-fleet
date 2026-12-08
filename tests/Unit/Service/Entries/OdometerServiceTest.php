@@ -310,7 +310,7 @@ class OdometerServiceTest extends TestCase {
 			return [];
 		});
 
-		$this->service()->followEntry($this->vehicle(), self::OWNER, OdoReading::ENERGY, 3, 1750000000, 120, 120450, 5000, false, fresh: true);
+		$this->service()->followEntry($this->vehicle(), self::OWNER, self::OWNER, OdoReading::ENERGY, 3, 1750000000, 120, 120450, 5000, false, fresh: true);
 
 		$this->assertNotContains('source read', $this->calls);
 		$this->assertSame([120450, 5000], array_map(static fn (OdoReading $reading): int => $reading->getValue(), $this->rows));

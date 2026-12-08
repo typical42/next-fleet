@@ -90,7 +90,7 @@ class TakeNowDayTest extends TestCase {
 			return $this->written = $booking;
 		});
 		$access = $this->createMock(VehicleAccess::class);
-		$access->method('mayTakeNow')->willReturn(true);
+		$access->method('may')->willReturn(true);
 		$time = $this->createMock(ITimeFactory::class);
 		$time->method('getTime')->willReturn($now);
 		$config = $this->createMock(IConfig::class);

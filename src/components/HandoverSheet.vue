@@ -12,15 +12,17 @@ import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 
-import { BookingConflictError, checkIn, checkOut, createBooking, UnitsChangedError } from '../services/api.js'
+import { BookingConflictError, changeBooking, checkIn, checkOut, ConflictError, createBooking, listBookings, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
-import { formatSpan } from '../utils/dates.js'
+import { formatSpan, fromPicker } from '../utils/dates.js'
 import { parseWhole } from '../utils/numbers.js'
 import { counterUnitSymbol, formatCounter } from '../utils/unitWords.js'
 import { t } from '../utils/l10n.js'
-import { refusalWords, spanFault, waiting } from '../utils/pool.js'
+import { cameBackAt, refusalWords, spanFault, waiting } from '../utils/pool.js'
+import { retriedCreate, retriedEdit } from '../utils/retried.js'
 import { shownUnits } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -61,11 +63,24 @@ const soon = new Date()
 soon.setMinutes(60, 0, 0)
 const end = ref(new Date(soon.getTime() + 2 * HOUR))
 
-// Taking it, the furthest counter known is the best guess and the dashboard corrects it - the one
-// BookingService's `odo_below` measures against. Giving it back, a prefilled counter would be saved
-// unread, so the field starts empty.
-const known = [props.vehicle.odo_value, props.lastIn].filter((one) => one !== null && one !== undefined)
-const odo = ref(returning.value || known.length === 0 ? '' : String(Math.max(...known)))
+/**
+ * Taking it, the furthest counter known is the best guess and the dashboard corrects it - the one
+ * BookingService's `odo_below` measures against. Giving it back, a prefilled counter would be saved
+ * unread, so the field starts empty.
+ *
+ * @param {import('../services/api.types.js').Vehicle} vehicle - as read
+ * @param {number|null} lastIn - the counter the car last came back at
+ * @return {string} what the counter field starts as
+ */
+function prefilled(vehicle, lastIn) {
+	const known = [vehicle.odo_value, lastIn].filter((one) => one !== null && one !== undefined)
+
+	return returning.value || known.length === 0 ? '' : String(Math.max(...known))
+}
+
+const odo = ref(prefilled(props.vehicle, props.lastIn))
+/** What the sheet filled the counter with: while the field holds it, nobody typed it. */
+let filled = odo.value
 const level = ref('')
 const notes = ref('')
 
@@ -87,18 +102,30 @@ const outdated = ref(false)
  */
 const clash = ref(null)
 /**
- * The booking the car is taken under: the prop, or the one taking it now made. Kept across a failed
- * check-out, so trying again does not book twice.
+ * The booking the car is taken or given back under: the prop, or the one taking it now made, as
+ * last read. Kept across a failed check-out, so trying again does not book twice.
  */
 const held = ref(props.booking)
+/** The booking taking it now makes, one uuid however often it is sent (docs/api.md#retried-creates). */
+const creation = retriedCreate()
+/**
+ * Each side's handover, which knows its own try whose answer was lost: the booking read back
+ * stands handed over under the reader's name (docs/ui.md#the-bookings-section). Not by its values,
+ * which a unit change between the tries converts.
+ */
+const editions = {
+	out: retriedEdit((row) => row?.state === 'out' && row.out_by === getCurrentUser()?.uid),
+	in: retriedEdit((row) => row?.state === 'returned' && row.in_by === getCurrentUser()?.uid),
+}
 
 /** The owner blocked the user's take-now, back by midnight or not. */
 const blocked = computed(() => !may(props.vehicle, 'take_now'))
 
 /**
  * On a vehicle that wants answers, a take-now is a request when it is blocked or kept past
- * midnight, unless the user answers requests: the rule BookingService::insert() applies. The server
- * takes midnight in the user's Nextcloud time zone, which is the browser's unless they travel.
+ * midnight, unless the user answers requests: the rules of BookingService::takesNow() and
+ * approvalFor(). The server takes midnight in the user's Nextcloud time zone, which is the
+ * browser's unless they travel.
  */
 const asks = computed(() => {
 	if (props.booking !== null || props.vehicle.booking_approval !== true || may(props.vehicle, 'edit')) {
@@ -143,10 +170,11 @@ const action = computed(() => {
 })
 
 const taken = computed(() => returning.value && !outdated.value
-	? t('nextfleet', 'Taken at {counter}', { counter: formatCounter(props.booking?.out_odo ?? 0, props.vehicle.odo_unit) })
+	? t('nextfleet', 'Taken at {counter}', { counter: formatCounter(props.booking?.out_odo ?? 0, shown.value.odo_unit) })
 	: '')
 
-const note = computed(() => {
+/** What the note says about the last save, before what a create that landed adds. */
+const said = computed(() => {
 	if (clash.value !== null) {
 		const name = clash.value.user_name
 		const span = formatSpan(clash.value.starts_at, clash.value.starts_at_off, clash.value.ends_at, clash.value.ends_at_off)
@@ -163,6 +191,11 @@ const note = computed(() => {
 	return failure.value
 })
 
+// A refused change after the retry, whatever refused it, leaves the booking the lost try made standing.
+const note = computed(() => (said.value !== '' && held.value === null && creation.behind.value
+	? `${said.value} ${t('nextfleet', 'This was saved already, without your last changes.')}`
+	: said.value))
+
 /**
  * What the sheet states about the car. An empty level or note is left out: not stated is not zero.
  *
@@ -173,8 +206,10 @@ function handover() {
 	if (counter === null) {
 		throw new Error(t('nextfleet', 'That is not a counter reading.'))
 	}
+	// The server takes the moment; the sheet says where it is, as for any new moment.
+	const here = fromPicker(new Date(), null)
 	/** @type {import('../services/api.types.js').Handover} */
-	const stated = { odo: counter, at_off: -new Date().getTimezoneOffset(), ...shownUnits(shown.value, ['odo_unit']) }
+	const stated = { odo: counter, at_off: here.off, at_tz: here.tz, ...shownUnits(shown.value, ['odo_unit']) }
 	if (level.value.trim() !== '') {
 		const percent = parseWhole(level.value)
 		if (percent === null || percent > 100) {
@@ -212,12 +247,58 @@ async function bookNow() {
 		throw new Error(fault)
 	}
 
-	return createBooking(props.vehicle.uuid, {
-		starts_at: Math.floor(now.getTime() / 1000),
-		starts_at_off: -now.getTimezoneOffset(),
-		ends_at: Math.floor(until.getTime() / 1000),
-		ends_at_off: -until.getTimezoneOffset(),
-	})
+	// The start is each try's own moment, so it is not compared: a retry of a booking that landed
+	// keeps the start it was made with, which a change takes though it lies behind. Nor are the
+	// zones, which the server keeps only where it knows them.
+	const from = fromPicker(now, null)
+	const back = fromPicker(until, null)
+	return creation.send(
+		{ ends_at: back.at, ends_at_off: back.off },
+		(sent) => createBooking(props.vehicle.uuid, { starts_at: from.at, starts_at_off: from.off, starts_at_tz: from.tz, ends_at_tz: back.tz, ...sent }),
+		(row, corrected) => changeBooking(props.vehicle.uuid, row, { starts_at: row.starts_at, starts_at_off: row.starts_at_off, ...corrected }),
+	)
+}
+
+/**
+ * The car taken or given back under the booking, under its token. After a lost answer, the
+ * retry's 412, or the refusal by the state the lost try left, reads the booking back to see
+ * whether that try landed (retriedEdit()).
+ *
+ * @param {'in'|'out'} side - given back or taken
+ * @param {import('../services/api.types.js').Booking} booking - the booking it is handed over under, as last read
+ * @param {import('../services/api.types.js').Handover} stated - what this try states
+ * @return {Promise<import('../services/api.types.js').Booking>} the booking as handed over
+ */
+async function hand(side, booking, stated) {
+	return editions[side].send(
+		stated,
+		booking,
+		(row, sent) => (side === 'in' ? checkIn : checkOut)(props.vehicle.uuid, row, sent),
+		() => readBack(booking),
+		(error) => error instanceof RefusedError,
+	)
+}
+
+/**
+ * The booking as stored now. The list starts a week back by default, and a booking that runs
+ * longer started before that.
+ *
+ * @param {import('../services/api.types.js').Booking} booking - as last read
+ * @return {Promise<import('../services/api.types.js').Booking|null>} the booking, or null when it is not listed
+ */
+async function readBack(booking) {
+	return (await listBookings(props.vehicle.uuid, { from: booking.starts_at })).find((one) => one.uuid === booking.uuid) ?? null
+}
+
+/**
+ * The booking read again after a 412, so the next try goes under the token that is current. A read
+ * that fails keeps the old one, and the next try hears 412 again.
+ */
+async function readHeld() {
+	if (held.value === null) {
+		return
+	}
+	held.value = await readBack(held.value).catch(() => null) ?? held.value
 }
 
 /**
@@ -232,14 +313,14 @@ async function save() {
 	unitsMoved.value = false
 	try {
 		if (returning.value) {
-			const returned = await checkIn(props.vehicle.uuid, props.booking, handover())
+			const returned = await hand('in', held.value, handover())
 			store.measured(props.vehicle.uuid)
 			emit('saved', returned)
 			return
 		}
 		const stated = stating.value ? handover() : null
 		held.value ??= await bookNow()
-		// The server has the last word on a request (BookingService::insert()), either way round.
+		// The server has the last word on a request (BookingService::takesNow()), either way round.
 		if (waiting(held.value)) {
 			requested.value = true
 			return
@@ -248,23 +329,51 @@ async function save() {
 			freed.value = true
 			return
 		}
-		const out = await checkOut(props.vehicle.uuid, held.value, stated)
+		const out = await hand('out', held.value, stated)
 		store.measured(props.vehicle.uuid)
 		emit('saved', out)
 	} catch (error) {
 		if (error instanceof BookingConflictError) {
 			clash.value = error.booking
 		} else if (error instanceof UnitsChangedError) {
-			// The counter stays as typed for the driver to check; the label follows the vehicle read.
 			unitsMoved.value = true
-			outdated.value = true
-			await store.refresh(props.vehicle.uuid)
-			shown.value = store.byUuid.get(props.vehicle.uuid) ?? shown.value
+			await reread()
+		} else if (error instanceof ConflictError) {
+			failure.value = failureWords(error)
+			await readHeld()
 		} else {
-			failure.value = refusalWords(error.message) ?? error.message
+			failure.value = refusalWords(error.message) ?? failureWords(error)
 		}
 	} finally {
 		saving.value = false
+	}
+}
+
+/**
+ * The vehicle read again after the server said its units changed, and the last return, whose
+ * counter the conversion moved too. A counter typed stays for the driver to check; the one the
+ * sheet filled in and nobody changed takes the counter read again. The label follows the vehicle
+ * read. A read that fails leaves the old units, so the next save is refused for them again.
+ * A car out has its counter converted too, which moved the booking's token: it is read again.
+ */
+async function reread() {
+	const vehicle = await store.refresh(props.vehicle.uuid)
+	if (vehicle === null) {
+		return
+	}
+	if (returning.value) {
+		await readHeld()
+	}
+	try {
+		const again = prefilled(vehicle, returning.value ? null : cameBackAt(await listBookings(props.vehicle.uuid)))
+		if (odo.value === filled) {
+			odo.value = again
+		}
+		filled = again
+		shown.value = vehicle
+		outdated.value = true
+	} catch {
+		// See above.
 	}
 }
 
@@ -311,7 +420,7 @@ function requestClose() {
 				@keydown.esc.stop="keepPicker" />
 			<template v-if="stating">
 				<NcTextField v-model="odo"
-					:label="t('nextfleet', 'Counter reading ({unit})', { unit: counterUnitSymbol(vehicle.odo_unit) })"
+					:label="t('nextfleet', 'Counter reading ({unit})', { unit: counterUnitSymbol(shown.odo_unit) })"
 					:helper-text="taken"
 					:disabled="saving"
 					inputmode="numeric" />

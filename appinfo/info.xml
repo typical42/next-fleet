@@ -146,6 +146,9 @@ Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
       <step>OCA\NextFleet\Repair\ErasedPseudonyms</step>
       <step>OCA\NextFleet\Repair\StrangerRecipients</step>
       <step>OCA\NextFleet\Repair\UnlinkedPartners</step>
+      <step>OCA\NextFleet\Repair\LapsedBookings</step>
+      <step>OCA\NextFleet\Repair\ReadingAuthors</step>
+      <step>OCA\NextFleet\Repair\InspectionMonthEnds</step>
     </post-migration>
   </repair-steps>
   <commands>

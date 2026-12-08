@@ -177,6 +177,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'filled_at' => self::noon('2026-03-14'),
 			'filled_at_off' => 60,
+			'filled_at_tz' => 'Europe/Berlin',
 			'energy' => 'diesel',
 			'odo' => 52000,
 			'amount' => 42150,
@@ -407,6 +408,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'spent_at' => self::noon('2026-01-15'),
 			'spent_at_off' => 60,
+			'spent_at_tz' => 'Europe/Berlin',
 			'category' => 'tax',
 			'amount' => 12000,
 			'notes' => 'Kfz-Steuer',
@@ -415,6 +417,7 @@ class SpritmonitorImporterTest extends TestCase {
 		$this->assertSame([
 			'done_at' => self::noon('2026-02-10'),
 			'done_at_off' => 60,
+			'done_at_tz' => 'Europe/Berlin',
 			'type' => 'service',
 			'title' => 'Inspektion',
 			'odo' => 51200,

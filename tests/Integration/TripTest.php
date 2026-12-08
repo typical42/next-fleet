@@ -12,6 +12,7 @@ use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
+use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -39,6 +40,7 @@ class TripTest extends TestCase {
 	private const OTHER = 'nextfleet-test-bob';
 	/** Granted `manager` where a case needs one: edits and voids anybody's trip. */
 	private const MANAGER = 'nextfleet-test-carol';
+	private const PSEUDONYM = 'erased:nextfleettestbob0000';
 	/** No vehicle row is needed - neither table carries a foreign key into one. */
 	private const VEHICLE = 424242;
 
@@ -74,7 +76,7 @@ class TripTest extends TestCase {
 		];
 		foreach ($tables as $table => $column) {
 			$qb = $db->getQueryBuilder();
-			$qb->delete($table)->where($qb->expr()->in($column, $qb->createNamedParameter([self::AUTHOR, self::OTHER, self::MANAGER], IQueryBuilder::PARAM_STR_ARRAY)));
+			$qb->delete($table)->where($qb->expr()->in($column, $qb->createNamedParameter([self::AUTHOR, self::OTHER, self::MANAGER, self::PSEUDONYM], IQueryBuilder::PARAM_STR_ARRAY)));
 			$qb->executeStatement();
 		}
 	}
@@ -532,6 +534,46 @@ class TripTest extends TestCase {
 			array_map(static fn (Audit $row): array => [$row->getDiffJson()['change'], $row->getCreatedBy()], $trail),
 		);
 		$this->assertSame(self::OTHER, $this->trips->findAnyByUuid($trip->getUuid())->getCreatedBy(), 'the trip is still the driver\'s');
+	}
+
+	/**
+	 * An erased author answers nothing, so the Reading an edit or an undo writes again on their
+	 * trip is the writer's, as on a fill-up (EnergyTest). The trip stays the author's.
+	 */
+	public function testATripReadingWrittenAgainOnAnErasedAuthorsTripIsTheWriters(): void {
+		$vehicle = $this->vehicles->create(self::AUTHOR, ['plate' => 'B-XY 134']);
+		$uuid = $vehicle->getUuid();
+		$grant = new Access();
+		$grant->setVehicleId((int)$vehicle->getId());
+		$grant->setGrantee(self::OTHER);
+		$grant->setGranteeType(Access::USER);
+		$grant->setRole('driver');
+		$grant->setCreatedBy(self::AUTHOR);
+		\OCP\Server::get(AccessMapper::class)->insert($grant);
+		$body = static fn (int $at, int $odo): array => [
+			'started_at' => $at,
+			'started_at_off' => 0,
+			'ended_at' => $at + 5400,
+			'ended_at_off' => 0,
+			'end_odo' => $odo,
+			'category' => Trip::BUSINESS,
+		];
+		$edited = $this->service->record(self::OTHER, $uuid, $body(1750000000, 120450));
+		$restored = $this->service->record(self::OTHER, $uuid, $body(1750100000, 120600));
+		foreach ([TripMapper::class, OdoReadingMapper::class, AccessMapper::class] as $mapper) {
+			\OCP\Server::get($mapper)->pseudonymise(self::OTHER, self::PSEUDONYM);
+		}
+
+		$this->service->update(self::AUTHOR, $uuid, $edited->getUuid(), $edited->getUpdatedAt(), $body(1750000000, 120500));
+		$voided = $this->service->delete(self::AUTHOR, $uuid, $restored->getUuid(), $restored->getUpdatedAt());
+		$this->service->restore(self::AUTHOR, $uuid, $restored->getUuid(), $voided->getUpdatedAt());
+
+		$owners = [];
+		foreach ($this->odometer->list(self::AUTHOR, $uuid) as $reading) {
+			$owners[$reading->getSourceUuid()] = $reading->getCreatedBy();
+		}
+		$this->assertSame([$edited->getUuid() => self::AUTHOR, $restored->getUuid() => self::AUTHOR], $owners);
+		$this->assertSame(self::PSEUDONYM, $this->trips->findAnyByUuid($edited->getUuid())->getCreatedBy());
 	}
 
 	/**

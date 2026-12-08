@@ -37,6 +37,7 @@ Importing it restores nothing.
 - **Account deletion keeps the rows.**
   NextFleet takes the account off the reminder lists and replaces its name everywhere else with a random name ([ADR 0008](../adr/0008-erasing-a-driver-pseudonymises.md)).
   The account's own vehicles lose all access and go to the trash.
+  Fifteen minutes later a background job does it once more, for anything saved in the account's name while it was being deleted.
   This works only while the app is enabled.
 - **Interrupted work completes.**
   If an error stops an account or group deletion, an hourly job finishes it.
@@ -68,6 +69,15 @@ Importing it restores nothing.
    - `UnlinkedPartners` links each trip whose partner name has no record yet, as a trip saved in the app is linked.
      It runs on each upgrade after 1.0.0; on the upgrade to 1.0.0 the migration did this already.
      With nothing to link, it changes nothing.
+   - `LapsedBookings` cancels the bookings, not taken yet, of drivers who may no longer book the vehicle, and notifies them.
+     Since 1.1.0 the change that takes the right cancels them, so it runs only on an upgrade from before 1.1.0.
+   - `ReadingAuthors` gives each counter reading of an energy or maintenance entry to the entry's author, unless that account was deleted.
+     Before 1.1.0, an edit that added or changed the counter saved it under whoever edited.
+     It runs only on an upgrade from before 1.1.0.
+   - `InspectionMonthEnds` moves each HU/AU due date that a maintenance entry counted to the end of its month, as a maintenance entry counts it since 1.1.0.
+     It finds such a date where an entry stored it, and moves it there too, so deleting or undoing an entry still works.
+     A date that was typed stays, and so does one that a skip counted: no entry stored it.
+     It runs only on an upgrade from before 1.1.0.
 
 Each release is installed over the one before it in a test.
 The test fails if a row is lost, or if the schema differs from a fresh install ([release](../development.md#release)).

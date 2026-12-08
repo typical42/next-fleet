@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Service\Reminders;
 
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\Reminder;
+use OCA\NextFleet\Jurisdiction\Jurisdictions;
 
 /**
  * A Reminder at one day and one reading of the main chain (docs/architecture.md#reminder-engine).
@@ -35,20 +36,23 @@ final class ReminderEngine {
 	 * The state the reminder is in, and the newest point it has reached — the one a notification
 	 * for this state is receipted under. Null when it has reached none, or is silenced.
 	 *
-	 * @param string $today a plain day, YYYY-MM-DD
+	 * A due is a plain day read on the server's day, which is UTC: a reminder has recipients in many
+	 * zones. A snooze ends at midnight where its snoozer was (Snooze).
+	 *
 	 * @param ?int $odo the main chain's value, null when it has no Reading
 	 * @return array{state: string, point: ?string}
 	 */
-	public static function evaluate(Reminder $reminder, string $today, ?int $odo): array {
+	public static function evaluate(Reminder $reminder, \DateTimeImmutable $now, ?int $odo): array {
 		$state = $reminder->getState();
 		if ($state === Reminder::DONE || $state === Reminder::DISMISSED) {
 			return ['state' => $state, 'point' => null];
 		}
-		$until = $reminder->getSnoozedUntil()?->format('Y-m-d');
-		if ($until !== null && $today < $until) {
+		$snooze = Snooze::of($reminder);
+		if ($snooze !== null && $now->getTimestamp() < $snooze->endsAt()) {
 			return ['state' => Reminder::SNOOZED, 'point' => null];
 		}
 
+		$today = gmdate('Y-m-d', $now->getTimestamp());
 		$mode = $reminder->getMode();
 		$byDate = $mode !== Reminder::ODO ? self::byDate($reminder, $today) : null;
 		$byOdo = $mode !== Reminder::DATE ? self::byOdo($reminder, $odo) : null;
@@ -74,7 +78,7 @@ final class ReminderEngine {
 
 		self::setDue($reminder, ...self::nextDue($reminder, $fromDay, $fromOdo));
 		$reminder->setOccurrence($reminder->getOccurrence() + 1);
-		$reminder->setSnoozedUntil(null);
+		Snooze::put(null, $reminder);
 
 		return true;
 	}
@@ -124,9 +128,7 @@ final class ReminderEngine {
 		}
 
 		self::setDue($reminder, ...self::putBack($reminder, $fromDay, $fromOdo, $closed));
-		// Plain days sort as strings; null sorts first, so it counts as no snooze.
-		$snoozed = max($closed->snoozedUntil, $reminder->getSnoozedUntil()?->format('Y-m-d'));
-		$reminder->setSnoozedUntil($snoozed === null ? null : new \DateTime($snoozed));
+		Snooze::put(Snooze::later($closed->snooze(), Snooze::of($reminder)), $reminder);
 		$reminder->setOccurrence($closed->returnsTo() ?? $reminder->getOccurrence() - 1);
 
 		return true;
@@ -159,7 +161,7 @@ final class ReminderEngine {
 
 		self::setDue($reminder, ...self::stored($reminder, $closed));
 		$reminder->setOccurrence($closed->occurrence + 1);
-		$reminder->setSnoozedUntil(null);
+		Snooze::put(null, $reminder);
 
 		return true;
 	}
@@ -200,6 +202,7 @@ final class ReminderEngine {
 			$closed->day, $closed->odo, $closed->snoozedUntil, $closed->occurrence, $closed->keptOccurrence,
 			$closed->nextDay === null ? null : ($day ?? $closed->nextDay),
 			$closed->nextOdo === null ? null : ($odo ?? $closed->nextOdo),
+			$closed->snoozedOff,
 		);
 	}
 
@@ -220,7 +223,15 @@ final class ReminderEngine {
 			return false;
 		}
 
-		return ($closed->occurrence === null || self::tells($reminder, $closed)) && self::holds($reminder, ...self::gave($reminder, $fromDay, $fromOdo, $closed));
+		if ($closed->occurrence === null) {
+			// Such a record closed an inspection on the day of the work, as every close did before
+			// 1.1.0. The upgrade moved that due to its month's end (InspectionMonthEnds), but a
+			// vehicle it failed on keeps the day, and the step never runs again.
+			return self::holds($reminder, ...self::gave($reminder, $fromDay, $fromOdo, $closed))
+				|| self::holds($reminder, ...self::counted($reminder, $fromDay, $fromOdo, false));
+		}
+
+		return self::tells($reminder, $closed) && self::holds($reminder, ...self::stored($reminder, $closed));
 	}
 
 	/**
@@ -249,6 +260,7 @@ final class ReminderEngine {
 			$closed->day, $closed->odo, $closed->snoozedUntil, $closed->occurrence, $closed->keptOccurrence,
 			$closed->nextDay ?? ($closed->day === null ? null : $day),
 			$closed->nextOdo ?? ($closed->odo === null ? null : $odo),
+			$closed->snoozedOff,
 		);
 	}
 
@@ -291,7 +303,7 @@ final class ReminderEngine {
 		return new ClosedDue(
 			$above->day === null ? null : $closed->nextDay ?? $above->day,
 			$above->odo === null ? null : $closed->nextOdo ?? $above->odo,
-			$above->snoozedUntil, $above->occurrence, $above->keptOccurrence, $above->nextDay, $above->nextOdo,
+			$above->snoozedUntil, $above->occurrence, $above->keptOccurrence, $above->nextDay, $above->nextOdo, $above->snoozedOff,
 		);
 	}
 
@@ -319,19 +331,51 @@ final class ReminderEngine {
 
 	/**
 	 * The due advance() from that base gives, on each axis the reminder recurs by. Null on an
-	 * axis it does not recur by, or has no base for.
+	 * axis it does not recur by, or has no base for. A template due by a month's end
+	 * (Jurisdictions::endsMonth()) lands on the end of the month the interval reaches, so an
+	 * inspection done mid-month is due when its new sticker runs out.
 	 *
 	 * @param ?string $fromDay a plain day, YYYY-MM-DD
 	 * @return array{?string, ?int} a plain day, YYYY-MM-DD, and a km
 	 */
 	public static function nextDue(Reminder $reminder, ?string $fromDay, ?int $fromOdo): array {
+		return self::counted($reminder, $fromDay, $fromOdo, Jurisdictions::endsMonth($reminder->getTemplateKey()));
+	}
+
+	/**
+	 * The due date a close counted from that day before 1.1.0, when no due took its month's end:
+	 * the day of the month the work was done. Null when the reminder does not recur by date.
+	 *
+	 * @param string $fromDay a plain day, YYYY-MM-DD
+	 * @return ?string a plain day, YYYY-MM-DD
+	 */
+	public static function countedToTheDay(Reminder $reminder, string $fromDay): ?string {
+		return self::counted($reminder, $fromDay, null, false)[0];
+	}
+
+	/**
+	 * @param ?string $fromDay a plain day, YYYY-MM-DD
+	 * @return array{?string, ?int} a plain day, YYYY-MM-DD, and a km
+	 */
+	private static function counted(Reminder $reminder, ?string $fromDay, ?int $fromOdo, bool $toMonthEnd): array {
 		$months = $reminder->getRecurMonths();
 		$km = $reminder->getRecurOdo();
+		$day = $months !== null && $fromDay !== null ? self::addMonths($fromDay, $months) : null;
+		if ($day !== null && $toMonthEnd) {
+			$day = self::monthEnd($day);
+		}
 
-		return [
-			$months !== null && $fromDay !== null ? self::addMonths($fromDay, $months) : null,
-			$km !== null && $fromOdo !== null ? $fromOdo + $km : null,
-		];
+		return [$day, $km !== null && $fromOdo !== null ? $fromOdo + $km : null];
+	}
+
+	/**
+	 * @param string $day a plain day, YYYY-MM-DD
+	 * @return string the last day of its month, YYYY-MM-DD
+	 */
+	public static function monthEnd(string $day): string {
+		[$year, $month] = array_map('intval', explode('-', $day));
+
+		return sprintf('%04d-%02d-%02d', $year, $month, self::length($year, $month));
 	}
 
 	/**
@@ -492,8 +536,8 @@ final class ReminderEngine {
 
 	/**
 	 * Calendar months on a plain day. A day past the target month's end clamps to it, and the last
-	 * day of a month lands on the last day of the target: a HU/AU is due at a month's end, and
-	 * would otherwise creep back from the 31st to the 28th.
+	 * day of a month lands on the last day of the target: a due at a month's end would otherwise
+	 * creep back from the 31st to the 28th.
 	 */
 	private static function addMonths(string $day, int $months): string {
 		[$year, $month, $date] = array_map('intval', explode('-', $day));

@@ -122,14 +122,15 @@ class VehicleMapper extends BaseMapper {
 	/**
 	 * hold(), then the vehicle's units and tank read again onto `$vehicle`: the copy read before
 	 * the hold misses a unit change that committed in between, and a value written in its units
-	 * would mean another (docs/architecture.md#the-unit-change).
+	 * would mean another (docs/architecture.md#the-unit-change). `second_unit` too: an edit keeps
+	 * hours the vehicle no longer counts (OdometerService::entryCounters()).
 	 *
 	 * @throws DoesNotExistException
 	 */
 	public function holdUnits(Vehicle $vehicle): void {
 		$this->hold((int)$vehicle->getId());
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('odo_unit', 'volume_unit', 'gas_unit', 'tank_ml')
+		$qb->select('odo_unit', 'volume_unit', 'gas_unit', 'second_unit', 'tank_ml')
 			->from($this->tableName)
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($vehicle->getId(), IQueryBuilder::PARAM_INT)));
 		$result = $qb->executeQuery();
@@ -141,6 +142,7 @@ class VehicleMapper extends BaseMapper {
 		$vehicle->setOdoUnit((string)$row['odo_unit']);
 		$vehicle->setVolumeUnit((string)$row['volume_unit']);
 		$vehicle->setGasUnit((string)$row['gas_unit']);
+		$vehicle->setSecondUnit($row['second_unit'] === null ? null : (string)$row['second_unit']);
 		$vehicle->setTankMl($row['tank_ml'] === null ? null : (int)$row['tank_ml']);
 	}
 

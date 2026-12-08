@@ -40,6 +40,7 @@ use PHPUnit\Framework\TestCase;
  */
 class RecipientTest extends TestCase {
 	use Accounts;
+	use Installed;
 	use SharingRules;
 
 	/** Not Nextcloud accounts: `user_id` and `grantee` are string columns with no key on them. */
@@ -198,6 +199,7 @@ class RecipientTest extends TestCase {
 			return $user;
 		});
 		$users->method('userExists')->willReturnCallback(static fn (string $uid): bool => $real->userExists($uid));
+		$users->method('getBackends')->willReturnCallback(static fn (): array => $real->getBackends());
 		$users->method('getDisplayName')->willReturnCallback(static fn (string $uid): ?string => $real->getDisplayName($uid));
 		$racing = new RecipientService(
 			\OCP\Server::get(ReminderRecipientMapper::class),
@@ -206,7 +208,7 @@ class RecipientTest extends TestCase {
 			\OCP\Server::get(VehicleMapper::class),
 			$users,
 			\OCP\Server::get(IGroupManager::class),
-			new Names($users, \OCP\Server::get(IGroupManager::class)),
+			new Names($users, \OCP\Server::get(IGroupManager::class), \OCP\Server::get(IDBConnection::class)),
 			\OCP\Server::get(Sharable::class),
 			\OCP\Server::get(VehicleAccess::class),
 			\OCP\Server::get(NotificationService::class),
@@ -339,31 +341,6 @@ class RecipientTest extends TestCase {
 		$row->setUserId($uid);
 		$row->setCreatedBy($by ?? $vehicle->getUserId());
 		\OCP\Server::get(ReminderRecipientMapper::class)->insert($row);
-	}
-
-	/** Runs `$test` as the upgrade from `$version` would, then puts back the version the instance had. */
-	private function asInstalled(string $version, \Closure $test): void {
-		$before = \OCP\Server::get(IAppConfig::class)->getValueString(Application::APP_ID, 'installed_version');
-		$this->writeInstalledVersion($version);
-		try {
-			$test();
-		} finally {
-			$this->writeInstalledVersion($before);
-		}
-	}
-
-	/**
-	 * Written to the row, not through IAppConfig: its typed setters retype the key core stores
-	 * untyped, and core's own write in the next `occ upgrade` then throws a type conflict.
-	 */
-	private function writeInstalledVersion(string $version): void {
-		$qb = \OCP\Server::get(IDBConnection::class)->getQueryBuilder();
-		$qb->update('appconfig')
-			->set('configvalue', $qb->createNamedParameter($version))
-			->where($qb->expr()->eq('appid', $qb->createNamedParameter(Application::APP_ID)))
-			->andWhere($qb->expr()->eq('configkey', $qb->createNamedParameter('installed_version')))
-			->executeStatement();
-		\OCP\Server::get(IAppConfig::class)->clearCache();
 	}
 
 	/** @return list<string> */

@@ -59,7 +59,7 @@ class LogbookExport {
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 */
 	public function year(string $userId, string $vehicleUuid, int $year): ?string {
-		$vehicle = $this->gate->reach($userId, VehicleAccess::VIEW, $vehicleUuid);
+		$vehicle = $this->modePeriods->ofYear($this->gate->reach($userId, VehicleAccess::VIEW, $vehicleUuid), $year);
 		$jurisdiction = $this->jurisdictions->get($vehicle->getJurisdiction());
 		$renderer = $jurisdiction->logbookRenderer();
 		if ($renderer === null) {
@@ -74,9 +74,12 @@ class LogbookExport {
 			'year' => $year,
 		]);
 
+		$zone = $this->zone->getTimeZone();
 		[$start, $end] = LocalYear::window($year);
-		$periods = $this->periods($vehicle, $start, $end);
-		$lines = $this->lines($vehicle, $year, $start, $end, $periods);
+		// One reading of the plates, so a line lacks the plate exactly where its period names none.
+		$plates = $this->modePeriods->plates($vehicle);
+		$periods = $this->periods($vehicle, $start, $end, $plates);
+		$lines = $this->lines($vehicle, $year, $start, $end, $periods, $plates);
 
 		return $renderer->render(new LogbookReport(
 			$vehicle,
@@ -85,8 +88,8 @@ class LogbookExport {
 			$periods,
 			$jurisdiction->logbookRules()?->sourceUrl(),
 			$this->enteredBy->names($vehicle, array_map(static fn (array $line): string => $line['trip']->getCreatedBy(), $lines)),
-			$this->zone->getTimeZone(),
-			LogbookPeriods::onPage($this->modePeriods->counterUnits($vehicle), $year, $this->zone->getTimeZone(), array_map(static fn (array $line): Trip => $line['trip'], $lines)),
+			$zone,
+			LogbookPeriods::onPage($this->modePeriods->counterUnits($vehicle), $year, $zone, array_map(static fn (array $line): Trip => $line['trip'], $lines)),
 		));
 	}
 
@@ -96,21 +99,24 @@ class LogbookExport {
 	 * it was changed by something that left no row (docs/architecture.md#the-fahrtenbuch-export).
 	 *
 	 * @param list<array{from: int, to: ?int, plates: list<array{plate: ?string, from: int}>}> $periods
+	 * @param non-empty-list<array{plate: ?string, from: int}> $plates
 	 * @return list<array{trip: Trip, missing: list<string>, late: list<LateChange>, unlogged: ?int}>
 	 */
-	private function lines(Vehicle $vehicle, int $year, int $start, int $end, array $periods): array {
+	private function lines(Vehicle $vehicle, int $year, int $start, int $end, array $periods, array $plates): array {
 		$trips = array_values(array_filter(
 			$this->trips->findAnyStartedBetween((int)$vehicle->getId(), $start, $end),
 			static fn (Trip $trip): bool => LocalYear::holds($year, $trip->getStartedAt(), $trip->getStartedAtOff()),
 		));
 		[$late, $logged] = $this->trails($trips, $this->jurisdictions->get($vehicle->getJurisdiction())->logbookRules()?->lockDelayDays());
 
-		return array_map(function (Trip $trip) use ($vehicle, $periods, $late, $logged): array {
+		$missing = $this->completeness->missing($vehicle, $plates);
+
+		return array_map(function (Trip $trip) use ($missing, $periods, $late, $logged): array {
 			$period = LogbookPeriods::covering($periods, $trip->getStartedAt());
 
 			return [
 				'trip' => $trip,
-				'missing' => $period !== null ? $this->completeness->missing($vehicle, $trip) : [],
+				'missing' => $period !== null ? $missing($trip) : [],
 				'late' => $late[(int)$trip->getId()] ?? [],
 				'unlogged' => $period !== null && self::unlogged($trip, $period['from'], $logged) ? $trip->getUpdatedAt() : null,
 			];
@@ -137,7 +143,7 @@ class LogbookExport {
 	 * Each late row carries the offsets in force before it, read back from the trip as it is now
 	 * through every row on the trail, newest first - and so is `ended_at`. Late is decided here
 	 * (docs/architecture.md#the-fahrtenbuch-export), not read off the row's stored flag, which
-	 * answered the rules of its day. A day is 86 400 seconds, as TripService counts.
+	 * answered the rules of its day. LockDelay decides, as it does for TripService's flag.
 	 *
 	 * @param list<Trip> $trips
 	 * @param ?int $delayDays the ruleset's lock delay, or null where it has none and nothing is late
@@ -177,17 +183,21 @@ class LogbookExport {
 			if (isset($fields['ended_at'][0])) {
 				$ended[$id] = (int)$fields['ended_at'][0];
 			}
-			$changes[] = [$id, (string)($diff['change'] ?? ''), $row->getCreatedAt(), $fields, $offsets[$id], min($ended[$id], $after)];
+			// The ends the row recorded count too, as TripService counts them: a change that left no
+			// row breaks the chain read back from the trip.
+			$around = [$ended[$id], $after, ...array_filter($fields['ended_at'] ?? [], 'is_int')];
+			$changes[] = [$id, (string)($diff['change'] ?? ''), $row->getCreatedAt(), $fields, $offsets[$id], $around];
 		}
 
 		// Oldest first, so each change is measured against what the trail had said by then.
 		$late = [];
-		$earliest = $entered;
-		foreach (array_reverse($changes) as [$id, $change, $at, $fields, $before, $endedBy]) {
-			$earliest[$id] = min($earliest[$id], $endedBy);
-			// A link is no logbook field (ADR 0013), so a merge over a locked year changes no line.
-			$printed = array_diff_key($fields, array_flip(Trip::LINKS));
-			if ($delayDays !== null && !in_array($change, self::NOT_LATE, true) && $printed !== [] && $at > $earliest[$id] + $delayDays * 86400) {
+		$ends = [];
+		foreach (array_reverse($changes) as [$id, $change, $at, $fields, $before, $around]) {
+			$ends[$id] = [...($ends[$id] ?? []), ...$around];
+			// Neither a link (ADR 0013) nor a zone is a logbook field (Trip::UNPRINTED), so a merge
+			// over a locked year changes no line.
+			$printed = array_diff_key($fields, array_flip(Trip::UNPRINTED));
+			if ($delayDays !== null && !in_array($change, self::NOT_LATE, true) && $printed !== [] && LockDelay::passed($delayDays, $at, $entered[$id], $ends[$id])) {
 				$late[$id][] = ['change' => $change, 'at' => $at, 'fields' => $printed, 'offsets' => $before];
 			}
 		}
@@ -200,19 +210,15 @@ class LogbookExport {
 	 * could have set off in - with the plates the vehicle carried in each. The instants are the
 	 * server's and carry no offset, so the bounds here are UTC ones.
 	 *
+	 * @param non-empty-list<array{plate: ?string, from: int}> $plates
 	 * @return list<array{from: int, to: ?int, plates: list<array{plate: ?string, from: int}>}>
 	 */
-	private function periods(Vehicle $vehicle, int $start, int $end): array {
+	private function periods(Vehicle $vehicle, int $start, int $end, array $plates): array {
 		$periods = array_values(array_filter(
 			$this->modePeriods->of($vehicle),
 			static fn (array $period): bool => $period['from'] < $end
 				&& ($period['to'] === null || $period['to'] > $start),
 		));
-		if ($periods === []) {
-			return [];
-		}
-
-		$plates = $this->modePeriods->plates($vehicle);
 
 		return array_map(
 			static fn (array $period): array => $period + ['plates' => LogbookPeriods::within($plates, $period)],

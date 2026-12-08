@@ -45,6 +45,35 @@ describe('the header period', () => {
 		})
 	})
 
+	/**
+	 * A year before 29 February is the 28th, so the twelve months start on 1 March, and each
+	 * period compared with ends where its follower starts.
+	 */
+	it('starts a year back on 29 February at 1 March, and leaves no day between the two periods', () => {
+		const leap = new Date(2028, 1, 29, 15, 30)
+
+		expect(periodOf('last-12', leap)).toEqual({
+			from: at(2027, 3, 1),
+			to: at(2028, 3, 1),
+			before: { from: at(2026, 3, 1), to: at(2027, 3, 1) },
+		})
+		expect(periodOf('this-year', leap).before).toEqual({ from: at(2027, 1, 1), to: at(2027, 3, 1) })
+	})
+
+	/** Twelve months back from tomorrow, on the days around 29 February too: no day in both periods. */
+	it('meets the period it is compared with on the days around 29 February', () => {
+		expect(periodOf('last-12', new Date(2028, 1, 28, 12))).toEqual({
+			from: at(2027, 3, 1),
+			to: at(2028, 2, 29),
+			before: { from: at(2026, 3, 1), to: at(2027, 3, 1) },
+		})
+		expect(periodOf('last-12', new Date(2029, 1, 28, 12))).toEqual({
+			from: at(2028, 3, 1),
+			to: at(2029, 3, 1),
+			before: { from: at(2027, 3, 1), to: at(2028, 3, 1) },
+		})
+	})
+
 	it('takes this month when no month was picked', () => {
 		expect(periodOf('month', NOW).from).toBe(at(2026, 9, 1))
 	})

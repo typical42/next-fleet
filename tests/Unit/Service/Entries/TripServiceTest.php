@@ -12,6 +12,7 @@ use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\BaseEntity;
+use OCA\NextFleet\Db\CostCentre;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Partner;
@@ -184,7 +185,10 @@ class TripServiceTest extends TestCase {
 			return $row;
 		});
 		$this->auditMapper->method('findForEntity')->willReturnCallback(
-			fn (string $entity): array => $entity === Audit::VEHICLE ? $this->flips : [],
+			fn (string $entity, int $id): array => $entity === Audit::VEHICLE ? $this->flips : array_values(array_filter(
+				$this->audits,
+				static fn (Audit $row): bool => $row->getEntity() === $entity && $row->getEntityId() === $id,
+			)),
 		);
 
 		$this->readingMapper = $this->createMock(OdoReadingMapper::class);
@@ -371,8 +375,23 @@ class TripServiceTest extends TestCase {
 			$this->db,
 			new LogbookPeriods($this->auditMapper),
 			$this->partners(),
-			$this->createMock(CostCentreLinks::class),
+			$this->centres(),
 		);
+	}
+
+	/** The owner's cost centres: each uuid a field names is one record. */
+	private function centres(): CostCentreLinks {
+		$centres = $this->createMock(CostCentreLinks::class);
+		$centres->method('apply')->willReturnCallback(static function (Trip $trip, Vehicle $vehicle, array $fields): void {
+			if (is_string($fields['cost_centre_uuid'] ?? null)) {
+				$centre = new CostCentre();
+				$centre->setId(crc32($fields['cost_centre_uuid']));
+				$centre->setUuid($fields['cost_centre_uuid']);
+				$trip->linkCostCentre($centre);
+			}
+		});
+
+		return $centres;
 	}
 
 	/** The owner's list: each name is one record, its uuid made of the name. */
@@ -1589,6 +1608,70 @@ class TripServiceTest extends TestCase {
 		);
 
 		$this->assertTrue($this->audits[1]->getDiffJson()['late']);
+	}
+
+	/**
+	 * The flag each change stores, against the matrix LogbookExportTest prints from: the two must
+	 * find the same changes late.
+	 *
+	 * @param list<array{int, ?int}> $changes
+	 * @param list<bool> $late
+	 * @dataProvider \OCA\NextFleet\Tests\Unit\Service\Figures\LockDelayCases::cases
+	 */
+	public function testTheStoredFlagFollowsTheLockDelayMatrix(int $ran, int $entered, array $changes, array $late): void {
+		$this->logbookMode = true;
+		$service = $this->service();
+		$set = 1750000000;
+		$this->now = $set + $entered;
+		$journey = static fn (int $shift): array => [
+			'started_at' => $set + $shift,
+			'started_at_off' => 120,
+			'ended_at' => $set + $shift + $ran,
+			'ended_at_off' => 120,
+			'end_odo' => 120450,
+			'category' => Trip::BUSINESS,
+		];
+		$trip = $service->record(self::OWNER, self::VEHICLE, $journey(0));
+		// The fake mapper stamps every trip ENTERED_AT, and hands this same object to the edits.
+		$trip->setCreatedAt($set + $entered);
+
+		$shift = 0;
+		foreach ($changes as $i => [$at, $moved]) {
+			$this->now = $set + $at;
+			$shift += $moved ?? 0;
+			$trip = $service->update(self::OWNER, self::VEHICLE, $trip->getUuid(), $trip->getUpdatedAt(), $journey($shift) + ['purpose' => 'Change ' . $i]);
+		}
+
+		$this->assertSame($late, array_map(static fn (Audit $row): bool => $row->getDiffJson()['late'], array_slice($this->audits, 1)));
+	}
+
+	/**
+	 * A link is no logbook field (ADR 0013), so an edit past the delay that moves only the cost
+	 * centre is not late, as the export prints no line for it.
+	 */
+	public function testALateEditOfALinkAloneIsNotLate(): void {
+		$this->logbookMode = true;
+		$service = $this->service();
+		$trip = $service->record(self::OWNER, self::VEHICLE, $this->drove(1750000000, 120450));
+		$this->now = $trip->getEndedAt() + 30 * 86400;
+
+		$service->update(self::OWNER, self::VEHICLE, $trip->getUuid(), $trip->getUpdatedAt(), $this->drove(1750000000, 120450) + ['cost_centre_uuid' => '0195e2f1-cccc-4000-8000-000000000001']);
+
+		$this->assertSame(['cost_centre_uuid'], array_keys($this->audits[1]->getDiffJson()['fields']));
+		$this->assertFalse($this->audits[1]->getDiffJson()['late']);
+	}
+
+	/** Nor is the zone a moment names: the logbook prints the offset, which stays. */
+	public function testALateEditOfAZoneAloneIsNotLate(): void {
+		$this->logbookMode = true;
+		$service = $this->service();
+		$trip = $service->record(self::OWNER, self::VEHICLE, $this->drove(1750000000, 120450));
+		$this->now = $trip->getEndedAt() + 30 * 86400;
+
+		$service->update(self::OWNER, self::VEHICLE, $trip->getUuid(), $trip->getUpdatedAt(), $this->drove(1750000000, 120450) + ['started_at_tz' => 'Europe/Berlin', 'ended_at_tz' => 'Europe/Berlin']);
+
+		$this->assertSame(['started_at_tz', 'ended_at_tz'], array_keys($this->audits[1]->getDiffJson()['fields']));
+		$this->assertFalse($this->audits[1]->getDiffJson()['late']);
 	}
 
 	/**

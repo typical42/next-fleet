@@ -332,8 +332,8 @@ class CheckCommandTest extends TestCase {
 		try {
 			$this->command->execute(['--vehicle' => $vehicle->getUuid(), '--output' => 'json']);
 		} finally {
-			$pending->end(Pending::ERASURE, self::ERASING);
-			$pending->end(Pending::GROUP, self::ERASING);
+			$pending->end($pending->begin(Pending::ERASURE, self::ERASING));
+			$pending->end($pending->begin(Pending::GROUP, self::ERASING));
 		}
 
 		$found = $this->found('grantee');
@@ -364,7 +364,7 @@ class CheckCommandTest extends TestCase {
 				$cases[$owner] = [$finding, $vehicle, $this->found('owner')];
 			}
 		} finally {
-			$pending->end(Pending::ERASURE, self::ERASING);
+			$pending->end($pending->begin(Pending::ERASURE, self::ERASING));
 			foreach ($cases as [, $vehicle]) {
 				$this->update('fleet_vehicles', (int)$vehicle->getId(), ['user_id' => self::OWNER]);
 			}

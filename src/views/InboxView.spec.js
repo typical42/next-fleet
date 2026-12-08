@@ -208,7 +208,7 @@ describe('the inbox screen', () => {
 			/** @type {any} */
 			const note = wrapper.findComponent(NcNoteCard)
 			expect(note.props('type')).toBe('error')
-			expect(note.props('text')).toContain('is saved, but IMG_0815.jpg could not')
+			expect(note.props('text')).toContain('is saved. Tap IMG_0815.jpg')
 			expect(note.props('text')).toContain('The file\'s storage is full')
 			expect(tiles(wrapper)).toEqual(['IMG_0815.jpg', 'Werkstatt.pdf'])
 
@@ -218,6 +218,20 @@ describe('the inbox screen', () => {
 			await flushPromises()
 
 			expect(wrapper.findComponent(NcNoteCard).exists()).toBe(false)
+		})
+
+		/** A reason in words is a whole sentence: the line ends with it, so no period follows it. */
+		it('ends the line with a reason that is a sentence of its own', async () => {
+			vi.mocked(attachDocument).mockRejectedValue(new Error('The file\'s storage is full.'))
+			const wrapper = await logging()
+
+			await wrapper.findComponent(EntrySheet).vm.$emit('saved', { uuid: 'e-9' })
+			await wrapper.findComponent(EntrySheet).vm.$emit('close')
+			await flushPromises()
+
+			/** @type {any} */
+			const note = wrapper.findComponent(NcNoteCard)
+			expect(note.props('text')).toBe('The entry is saved. Tap IMG_0815.jpg to attach it again. It could not be attached: The file\'s storage is full.')
 		})
 
 		it('files nothing when the entry sheet is closed unsaved', async () => {

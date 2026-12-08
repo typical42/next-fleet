@@ -58,6 +58,7 @@ class ReminderService {
 		private ITimeFactory $time,
 		private IDBConnection $db,
 		private NotificationService $notifications,
+		private UserZone $zones,
 	) {
 	}
 
@@ -182,13 +183,12 @@ class ReminderService {
 	 * @return list<NextFleetListedReminder>
 	 */
 	private function wiredAt(Vehicle $vehicle, array $reminders, array $pace, \DateTimeImmutable $now): array {
-		$today = $now->format('Y-m-d');
 		// The newest value, flagged or not, as the odometer caches it on every write.
 		$odo = $vehicle->getOdoValue();
 
 		return array_map(
 			static fn (Reminder $reminder): array => [
-				'state' => ReminderEngine::evaluate($reminder, $today, $odo)['state'],
+				'state' => ReminderEngine::evaluate($reminder, $now, $odo)['state'],
 				'estimate' => ReminderEngine::estimate($reminder, $pace, $now),
 			] + $reminder->jsonSerialize(),
 			$reminders,
@@ -323,9 +323,9 @@ class ReminderService {
 
 		$deleted = $this->atomicRetry(function () use ($vehicle, $reminderUuid, $expectedUpdatedAt): Reminder {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$reminder = $this->reminders->findOnVehicle((int)$vehicle->getId(), $reminderUuid);
+			$reminder = $this->reminders->findAnyOnVehicle((int)$vehicle->getId(), $reminderUuid);
 
-			return $this->reminders->softDelete($reminder, $expectedUpdatedAt);
+			return $reminder->getDeletedAt() !== null ? $reminder : $this->reminders->softDelete($reminder, $expectedUpdatedAt);
 		}, $this->db);
 		// The job reads live reminders only, so it would never take this one's back.
 		$this->notifications->withdraw($deleted);
@@ -353,27 +353,29 @@ class ReminderService {
 	}
 
 	/**
-	 * Silences every channel until that day, when the reminder is back where it stands. The due
-	 * date stays (rule 6).
+	 * Silences every channel until that day starts where the user is (snoozeOf()), when the
+	 * reminder is back where it stands. The due date stays (rule 6).
 	 *
-	 * @param mixed $until a plain day after today, YYYY-MM-DD
+	 * @param mixed $until a plain day, YYYY-MM-DD
+	 * @param mixed $off the caller's UTC offset in minutes where that day starts; null from a client that sends none
 	 * @return NextFleetReminder the row as it now stands, in its wire form
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user may not write this vehicle
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException if the reminder has changed since
-	 * @throws \InvalidArgumentException if the day is not to come, or the occurrence is over
+	 * @throws \InvalidArgumentException if the day is not to come, the offset is none, or the
+	 *                                   occurrence is over
 	 */
-	public function snooze(string $userId, string $vehicleUuid, string $reminderUuid, int $expectedUpdatedAt, mixed $until): array {
+	public function snooze(string $userId, string $vehicleUuid, string $reminderUuid, int $expectedUpdatedAt, mixed $until, mixed $off = null): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::EDIT, $vehicleUuid);
-		$day = Field::day('until', $until);
-		if ($day->format('Y-m-d') <= $this->today()) {
+		$snooze = $this->snoozeOf($userId, Field::day('until', $until)->format('Y-m-d'), $off === null ? null : Field::offset('off', $off));
+		if ($snooze->endsAt() <= $this->time->getTime()) {
 			throw new \InvalidArgumentException('until is a day still to come');
 		}
 
-		$snoozed = $this->atomicRetry(function () use ($vehicle, $reminderUuid, $expectedUpdatedAt, $day): Reminder {
+		$snoozed = $this->atomicRetry(function () use ($vehicle, $reminderUuid, $expectedUpdatedAt, $snooze): Reminder {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$reminder = $this->findOpen((int)$vehicle->getId(), $reminderUuid);
-			$reminder->setSnoozedUntil($day);
+			Snooze::put($snooze, $reminder);
 			$reminder->setState(Reminder::SNOOZED);
 
 			return $this->reminders->updateChecked($reminder, $expectedUpdatedAt);
@@ -404,7 +406,7 @@ class ReminderService {
 			if (ReminderEngine::advance($reminder, $reminder->getDueDate()?->format('Y-m-d'), $reminder->getDueOdo())) {
 				$this->reevaluate($reminder);
 			} else {
-				$reminder->setSnoozedUntil(null);
+				Snooze::put(null, $reminder);
 				$reminder->setState(Reminder::DISMISSED);
 			}
 
@@ -423,7 +425,7 @@ class ReminderService {
 	public function reevaluate(Reminder $reminder): void {
 		$reminder->setState(Reminder::PLANNED);
 		$odo = $this->readings->findNewestAtOrBefore($reminder->getVehicleId(), OdoReading::MAIN, $this->time->getTime())?->getValue();
-		$reminder->setState(ReminderEngine::evaluate($reminder, $this->today(), $odo)['state']);
+		$reminder->setState(ReminderEngine::evaluate($reminder, $this->time->now(), $odo)['state']);
 	}
 
 	/**
@@ -443,11 +445,21 @@ class ReminderService {
 	}
 
 	/**
-	 * The server's day. A due date is a plain day with no zone (docs/architecture.md#time), so
-	 * this is the one place a zone is chosen.
+	 * A snooze until a day the user picked in their own calendar, ending at its midnight where they
+	 * are: in their Nextcloud zone, or at the offset their client sent, else in UTC, the server's
+	 * day. With both, the later of the two midnights, unlike Take it now (BookingService::dayEnd()):
+	 * away from their zone the sheet offers the browser's tomorrow, and a snooze to either day ends
+	 * none in the past.
+	 *
+	 * @param string $until a plain day, YYYY-MM-DD
 	 */
-	private function today(): string {
-		return $this->time->now()->format('Y-m-d');
+	private function snoozeOf(string $userId, string $until, ?int $off): Snooze {
+		$zone = $this->zones->own($userId);
+		$inZone = $zone === null ? null : Snooze::inZone($until, $zone);
+
+		$sent = $off === null ? null : new Snooze($until, $off);
+
+		return Snooze::later($inZone, $sent) ?? new Snooze($until);
 	}
 
 	/**

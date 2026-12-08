@@ -37,6 +37,8 @@ use OCP\DB\Types;
  * @method void setState(string $state)
  * @method \DateTime|null getSnoozedUntil()
  * @method void setSnoozedUntil(\DateTime|string|null $snoozedUntil)
+ * @method int|null getSnoozedOff()
+ * @method void setSnoozedOff(?int $snoozedOff)
  * @method int getOccurrence()
  * @method void setOccurrence(int $occurrence)
  *
@@ -71,6 +73,8 @@ class Reminder extends BaseEntity implements \JsonSerializable {
 	protected ?int $recurOdo = null;
 	protected string $state = '';
 	protected ?\DateTime $snoozedUntil = null;
+	/** Where the snooze ends at midnight (Snooze); null for one from before it was stored. */
+	protected ?int $snoozedOff = null;
 	protected int $occurrence = 1;
 
 	public function __construct() {
@@ -89,6 +93,7 @@ class Reminder extends BaseEntity implements \JsonSerializable {
 		$this->addType('recurOdo', Types::BIGINT);
 		$this->addType('state', Types::STRING);
 		$this->addType('snoozedUntil', Types::DATE);
+		$this->addType('snoozedOff', Types::INTEGER);
 		$this->addType('occurrence', Types::INTEGER);
 	}
 

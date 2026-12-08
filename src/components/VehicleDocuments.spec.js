@@ -465,7 +465,22 @@ describe('adding a document', () => {
 		await flushPromises()
 
 		expect(wrapper.find('.dialog').exists()).toBe(true)
-		expect(wrapper.find('.dialog').findComponent(NcNoteCard).props('text')).toContain('your own')
+		expect(wrapper.find('.dialog').findComponent(NcNoteCard).props('text')).toBe('Only a file of your own can be attached, not one shared with you. If it is yours, the file or the vehicle was deleted meanwhile.')
+	})
+
+	/** The server answers a deleted entry with the same 404 as a file not the person's own. */
+	it('names what it belongs to among what may be gone', async () => {
+		vi.mocked(attachDocument).mockRejectedValue(new NotFoundError('No such vehicle'))
+		const wrapper = await section()
+		await pick(wrapper, 42)
+
+		const belongs = select(wrapper, 'Belongs to')
+		await choose(wrapper, 'receipt')
+		await belongs.vm.$emit('update:modelValue', belongs.props('options')[0])
+		await button(wrapper, 'Attach').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.find('.dialog').findComponent(NcNoteCard).props('text')).toBe('Only a file of your own can be attached, not one shared with you. If it is yours, the file, the vehicle or what it belongs to was deleted meanwhile.')
 	})
 })
 

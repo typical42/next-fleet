@@ -72,18 +72,20 @@ class BudgetController extends OCSController {
 	 * @param int|null $year required: the calendar year, in the owner's time zone
 	 * @param int|null $amount required: cents, above 0
 	 * @param bool|null $net required: whether the amount is net of VAT; the costs are counted the same way
-	 * @return DataResponse<Http::STATUS_CREATED, NextFleetBudget, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
+	 * @param string|null $client_uuid a uuid of the client's for the new budget: a retry under it answers that budget
+	 * @return DataResponse<Http::STATUS_CREATED, NextFleetBudget, array{}>|DataResponse<Http::STATUS_OK, NextFleetBudget, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>
 	 * @throws OCSForbiddenException the caller does not own the vehicle
 	 * @throws OCSNotFoundException no such vehicle
 	 *
 	 * 201: the budget
+	 * 200: the budget an earlier create under the same `client_uuid` wrote
 	 * 400: a field is not what it holds, the vehicle has no currency (`reason` `no_currency`), or it has a budget for the year (`year_taken`)
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
-	public function create(string $uuid, mixed $year = null, mixed $amount = null, mixed $net = null): DataResponse {
-		return $this->read(fn (): DataResponse => new DataResponse(
-			$this->service->create($this->userId(), $uuid, $this->request->getParams()),
+	public function create(string $uuid, mixed $year = null, mixed $amount = null, mixed $net = null, mixed $client_uuid = null): DataResponse {
+		return $this->read(fn (): DataResponse => $this->created(
+			fn (): array => $this->service->create($this->userId(), $uuid, $this->request->getParams()),
 			Http::STATUS_CREATED,
 		));
 	}

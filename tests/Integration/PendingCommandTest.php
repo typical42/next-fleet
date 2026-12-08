@@ -37,9 +37,10 @@ class PendingCommandTest extends TestCase {
 		$this->forget();
 	}
 
+	/** A pass that ends clears every mark it found at its begin (Pending). */
 	private function forget(): void {
-		$this->pending->end(Pending::ERASURE, self::GHOST);
-		$this->pending->end(Pending::GROUP, self::GONE);
+		$this->pending->end($this->pending->begin(Pending::ERASURE, self::GHOST));
+		$this->pending->end($this->pending->begin(Pending::GROUP, self::GONE));
 	}
 
 	public function testItListsEachMarkWithWhenItWasMarked(): void {
@@ -70,6 +71,15 @@ class PendingCommandTest extends TestCase {
 		$this->assertSame([], $this->ours());
 		$this->assertNotContains(self::GHOST, array_column($this->pending->of(Pending::ERASURE), 'id'));
 		$this->assertNotContains(self::GONE, array_column($this->pending->of(Pending::GROUP), 'id'));
+	}
+
+	/** Two marks of one id are one row, at the earlier time. */
+	public function testTwoMarksOfOneIdAreOneRow(): void {
+		$this->pending->begin(Pending::GROUP, self::GONE, 2 * 86400);
+		$this->pending->begin(Pending::GROUP, self::GONE, 86400);
+
+		$this->assertSame(0, $this->command->execute(['--output' => 'json']), $this->command->getDisplay());
+		$this->assertSame([['kind' => Pending::GROUP, 'id' => self::GONE, 'marked_at' => '1970-01-02T00:00:00Z']], $this->ours());
 	}
 
 	public function testPlainIsATable(): void {

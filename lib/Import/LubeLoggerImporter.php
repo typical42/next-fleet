@@ -232,6 +232,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'spent_at' => $at['at'],
 					'spent_at_off' => $at['off'],
+					'spent_at_tz' => $at['tz'],
 					'category' => 'tax',
 					'amount' => $cells->must('Cost', $cells->money('Cost')),
 					'notes' => $cells->notes('Notes', $cells->text('Description'), $cells->text('Notes'), $cells->text('Tags')),
@@ -246,6 +247,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'spent_at' => $at['at'],
 					'spent_at_off' => $at['off'],
+					'spent_at_tz' => $at['tz'],
 					'category' => 'other',
 					'amount' => $cells->must('Cost', $cells->money('Cost')),
 					'notes' => $cells->notes(
@@ -277,6 +279,7 @@ final class LubeLoggerImporter implements IImporter {
 				return [
 					'done_at' => $at['at'],
 					'done_at_off' => $at['off'],
+					'done_at_tz' => $at['tz'],
 					'type' => $recordType,
 					'title' => $cells->must('Description', $cells->text('Description', self::TITLE_LENGTH)),
 					'odo' => $cells->count('Odometer', 'distance', $distance),
@@ -309,6 +312,7 @@ final class LubeLoggerImporter implements IImporter {
 			return [
 				'filled_at' => $at['at'],
 				'filled_at_off' => $at['off'],
+				'filled_at_tz' => $at['tz'],
 				'energy' => $energy,
 				'odo' => $cells->count('Odometer', 'distance', $distance),
 				'amount' => $cells->must('FuelConsumed', $cells->count('FuelConsumed', $dimension, $unit)),

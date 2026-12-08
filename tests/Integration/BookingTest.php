@@ -389,6 +389,62 @@ class BookingTest extends TestCase {
 		$this->assertSame(Booking::OUT, $this->listed(self::OWNER)[$booking['uuid']]['state']);
 	}
 
+	/**
+	 * Each handover names who gave it, so a retry after a lost answer knows its own: the owner
+	 * hands the driver's car over, the driver gives it back.
+	 */
+	public function testAHandoverNamesWhoGaveIt(): void {
+		$uuid = $this->vehicle->getUuid();
+		$booking = $this->bookings->book(self::DRIVER, $uuid, $this->span($this->justNow(), 3));
+		$this->assertSame([null, null], [$booking['out_by'], $booking['in_by']]);
+
+		$out = $this->bookings->checkOut(self::OWNER, $uuid, $booking['uuid'], self::HANDOVER);
+		$this->assertSame([self::OWNER, null], [$out['out_by'], $out['in_by']]);
+
+		$in = $this->bookings->checkIn(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER);
+		$this->assertSame([self::OWNER, self::DRIVER], [$in['out_by'], $in['in_by']]);
+		$listed = $this->listed(self::OWNER)[$booking['uuid']];
+		$this->assertSame([self::OWNER, self::DRIVER], [$listed['out_by'], $listed['in_by']]);
+	}
+
+	/**
+	 * A handover with the token it read is checked against it before the state: the retry of one
+	 * whose answer was lost hears 412, as a retried edit does, and reads the booking back.
+	 * Without a token the state alone decides.
+	 */
+	public function testAHandoverUnderAStaleTokenIsStaleBeforeTheStateRefusesIt(): void {
+		$uuid = $this->vehicle->getUuid();
+		$booking = $this->bookings->book(self::DRIVER, $uuid, $this->span($this->justNow(), 3));
+		$read = $booking['updated_at'];
+		$this->pushBack($booking['uuid'], 60);
+
+		try {
+			$this->bookings->checkOut(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER, $read);
+			$this->fail('a check-out under a stale token went through');
+		} catch (StaleUpdateException) {
+		}
+		$fresh = $this->listed(self::DRIVER)[$booking['uuid']];
+		$this->assertSame(Booking::BOOKED, $fresh['state']);
+
+		$this->assertSame(Booking::OUT, $this->bookings->checkOut(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER, $fresh['updated_at'])['state']);
+		try {
+			$this->bookings->checkOut(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER, $fresh['updated_at']);
+			$this->fail('a check-out retried under the token it moved went through');
+		} catch (StaleUpdateException) {
+		}
+		try {
+			$this->bookings->checkIn(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER, $fresh['updated_at']);
+			$this->fail('a check-in under a stale token went through');
+		} catch (StaleUpdateException) {
+		}
+		try {
+			$this->bookings->checkOut(self::DRIVER, $uuid, $booking['uuid'], self::HANDOVER);
+			$this->fail('a booking out was checked out again');
+		} catch (\InvalidArgumentException $e) {
+			$this->assertSame('only a booking not yet taken changes, is cancelled or is checked out', $e->getMessage());
+		}
+	}
+
 	/** Early is allowed; while the car is still with somebody else it is not - "still with Erin". */
 	public function testNobodyChecksOutWhileTheCarIsOutWithSomebodyElse(): void {
 		$uuid = $this->vehicle->getUuid();
@@ -424,8 +480,10 @@ class BookingTest extends TestCase {
 		$this->assertSame([
 			'started_at' => $out['out_at'],
 			'started_at_off' => 120,
+			'started_at_tz' => null,
 			'ended_at' => $in['in_at'],
 			'ended_at_off' => 60,
+			'ended_at_tz' => null,
 			'start_odo' => 52000,
 			'end_odo' => 52140,
 			'purpose' => 'Customer visit',
@@ -554,6 +612,25 @@ class BookingTest extends TestCase {
 		}
 
 		$five = self::queriesOf(fn () => $this->bookings->list(self::OWNER, $this->vehicle->getUuid(), []));
+
+		$this->assertSame($two, $five);
+	}
+
+	/**
+	 * Whether a booker may still book is asked once per booker, not per booking: an approver's list
+	 * of many bookings by one driver costs what a list of two does.
+	 */
+	public function testTheBookersRightIsAskedOncePerBooker(): void {
+		$uuid = $this->vehicle->getUuid();
+		for ($i = 0; $i < 2; $i++) {
+			$this->bookings->book(self::DRIVER, $uuid, $this->span($this->tomorrow + 2 * $i * self::HOUR, 1));
+		}
+		$two = self::queriesOf(fn () => $this->bookings->list(self::OWNER, $uuid, []));
+		for ($i = 2; $i < 5; $i++) {
+			$this->bookings->book(self::DRIVER, $uuid, $this->span($this->tomorrow + 2 * $i * self::HOUR, 1));
+		}
+
+		$five = self::queriesOf(fn () => $this->bookings->list(self::OWNER, $uuid, []));
 
 		$this->assertSame($two, $five);
 	}

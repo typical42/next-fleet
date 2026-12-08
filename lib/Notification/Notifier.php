@@ -26,12 +26,11 @@ use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\BudgetWarnings;
 use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
-use OCP\IConfig;
 use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
-use OCP\L10N\IFactory;
 use OCP\Notification\AlreadyProcessedException;
 use OCP\Notification\INotification;
 use OCP\Notification\INotifier;
@@ -69,8 +68,7 @@ class Notifier implements INotifier {
 	private array $granted = [];
 
 	public function __construct(
-		private IFactory $l10n,
-		private IConfig $config,
+		private Catalogues $catalogues,
 		private IURLGenerator $urls,
 		private VehicleMapper $vehicles,
 		private VehicleAccess $access,
@@ -101,8 +99,7 @@ class Notifier implements INotifier {
 			throw new UnknownNotificationException();
 		}
 		$user = $notification->getUser();
-		$locale = $this->config->getUserValue($user, 'core', 'locale', '');
-		$l = $this->l10n->get(Application::APP_ID, $languageCode, $locale === '' ? null : $locale);
+		$l = $this->catalogues->ofLanguage($languageCode, $user);
 		$icon = $this->urls->getAbsoluteURL($this->urls->imagePath(Application::APP_ID, 'app-dark.svg'));
 		// The one notice about an account rather than a vehicle (LookalikeNotices).
 		if ($notification->getObjectType() === LookalikeNotices::OBJECT) {
@@ -121,7 +118,9 @@ class Notifier implements INotifier {
 
 		$subject = match ($notification->getObjectType()) {
 			GrantNotices::OBJECT => $this->granted($l, $user, $vehicle, $notification->getObjectId()),
-			BookingNotices::OBJECT => $this->cancelled($l, $user, $vehicle, $notification->getObjectId()),
+			BookingNotices::OBJECT => $notification->getSubject() === BookingNotices::LAPSED
+				? $this->lapsed($l, $vehicle, $notification->getObjectId(), $notification->getSubjectParameters())
+				: $this->cancelled($l, $user, $vehicle, $notification->getObjectId()),
 			BookingNotices::EVENT => $this->bookingEvent($l, $user, $vehicle, $notification->getObjectId(), $notification->getSubject(), $p),
 			BookingNotices::APPROVAL => $this->approval($l, $user, $vehicle, $notification, $p),
 			BookingNotices::MADE_FOR => $this->madeFor($l, $user, $vehicle, $notification, $p),
@@ -288,6 +287,33 @@ class Notifier implements INotifier {
 
 		return $l->t('Your booking of %1$s on %2$s at %3$s was cancelled', [
 			VehicleWords::name($l, $vehicle),
+			(string)$l->l('date', $start, ['width' => 'medium']),
+			(string)$l->l('time', $start, ['width' => 'short']),
+		]);
+	}
+
+	/**
+	 * Which booking ended with the booker's right to book (BookingNotices::tellLapsed()), by the
+	 * name the vehicle had then: the reader may no longer see it, so it is never named as it stands
+	 * now. Shown only while the booking stays cancelled, as cancelled() is.
+	 *
+	 * @param array<array-key, mixed> $p
+	 * @throws AlreadyProcessedException if the booking is gone or no longer cancelled
+	 */
+	private function lapsed(IL10N $l, Vehicle $vehicle, string $bookingUuid, array $p): string {
+		try {
+			$booking = $this->bookings->findOnVehicle((int)$vehicle->getId(), $bookingUuid);
+		} catch (DoesNotExistException) {
+			throw new AlreadyProcessedException();
+		}
+		if ($booking->getState() !== Booking::CANCELLED) {
+			throw new AlreadyProcessedException();
+		}
+		$start = \DateTime::createFromImmutable(Jurisdictions::localTime($booking->getStartsAt(), $booking->getStartsAtOff()));
+		$name = is_string($p['name'] ?? null) && $p['name'] !== '' ? $p['name'] : $l->t('Unnamed vehicle');
+
+		return $l->t('Your booking of %1$s on %2$s at %3$s was cancelled, as you may no longer book this vehicle', [
+			$name,
 			(string)$l->l('date', $start, ['width' => 'medium']),
 			(string)$l->l('time', $start, ['width' => 'short']),
 		]);

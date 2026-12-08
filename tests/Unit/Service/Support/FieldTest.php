@@ -148,4 +148,41 @@ class FieldTest extends TestCase {
 		$this->expectExceptionObject(new \InvalidArgumentException('off is a UTC offset in minutes'));
 		Field::prefillMoment(['at' => 1_750_000_000, 'off' => 900]);
 	}
+
+	/** 10 July 2026, 10:00 UTC: summer time in Berlin, +120, and in Lisbon, +60. */
+	private const JULY = 1_783_677_600;
+
+	/** @return array<string, array{array<string, mixed>, ?string, int, ?string}> */
+	public static function zones(): array {
+		return [
+			'sent, giving the offset' => [['done_at_tz' => 'Europe/Berlin'], null, 120, 'Europe/Berlin'],
+			'sent, giving another offset' => [['done_at_tz' => 'Europe/Berlin'], null, 60, null],
+			'sent, unknown here' => [['done_at_tz' => 'Etc/Unknown'], null, 120, null],
+			'sent empty' => [['done_at_tz' => ''], 'Europe/Berlin', 120, null],
+			'sent as null' => [['done_at_tz' => null], 'Europe/Berlin', 120, null],
+			'left out, the stored one still giving the offset' => [[], 'Europe/Lisbon', 60, 'Europe/Lisbon'],
+			'left out, the stored one giving another offset' => [[], 'Europe/Lisbon', 0, null],
+			'left out, none stored' => [[], null, 120, null],
+		];
+	}
+
+	/** @param array<string, mixed> $fields */
+	#[DataProvider('zones')]
+	public function testAMomentsZoneIsKeptOnlyWhereItGivesTheOffset(array $fields, ?string $stored, int $off, ?string $expected): void {
+		$this->assertSame($expected, Field::momentZone('done_at_tz', $fields, $stored, self::JULY, $off));
+	}
+
+	/** Monrovia was at -0:44:30 until 1972: an offset in minutes, rounded either way, is its. */
+	public function testAZoneWhoseOffsetHadSecondsGivesItInWholeMinutes(): void {
+		$june1970 = 13_046_400;
+
+		$this->assertSame('Africa/Monrovia', Field::momentZone('done_at_tz', ['done_at_tz' => 'Africa/Monrovia'], null, $june1970, -44));
+		$this->assertSame('Africa/Monrovia', Field::momentZone('done_at_tz', ['done_at_tz' => 'Africa/Monrovia'], null, $june1970, -45));
+		$this->assertNull(Field::momentZone('done_at_tz', ['done_at_tz' => 'Africa/Monrovia'], null, $june1970, -46));
+	}
+
+	public function testAMomentsZoneIsAName(): void {
+		$this->expectExceptionObject(new \InvalidArgumentException('done_at_tz is an IANA time zone'));
+		Field::momentZone('done_at_tz', ['done_at_tz' => 120], null, self::JULY, 120);
+	}
 }

@@ -7,7 +7,8 @@ import { ref } from 'vue'
 
 import { t } from '../../utils/l10n.js'
 import { formatDecimal } from '../../utils/numbers.js'
-import { decimal, decimalText, offset, seconds, text, whole } from './fields.js'
+import { fromPicker, toPicker } from '../../utils/dates.js'
+import { decimal, decimalText, requireMoment, text, whole } from './fields.js'
 
 /**
  * What a cost kind asks the server to prefill it with, and what it takes from the answer.
@@ -41,30 +42,51 @@ export function useCostFields({ props, editing, twoCounters }) {
 	// person's word, so a later prefill may overwrite it.
 	const prefilledVat = ref('')
 	let asked = 0
+	/** @type {{at: number, off: number, tz: string|null}|null} The stored moment an edit opened on. */
+	let heldAt = null
 
 	/**
-	 * What a fill-up and a Maintenance Record send alike: the VAT rate and the counters, each null
+	 * @param {string} complaint - what to say when the date field holds no moment
+	 * @return {{at: number, off: number, tz: string|null}} the moment, at the offset its zone gives (fromPicker())
+	 * @throws {Error} when the field holds no moment
+	 */
+	function stated(complaint) {
+		return fromPicker(requireMoment(costAt.value, complaint), heldAt)
+	}
+
+	/**
+	 * What a fill-up and a Maintenance Record send alike: the VAT rate and the counter, each null
 	 * where the field was left empty.
 	 *
 	 * @return {Record<string, number|null>} the fields, for omitted()
 	 * @throws {Error} when a field cannot be read
 	 */
 	function sharedFields() {
-		const complaint = t('nextfleet', 'That is not a counter reading.')
-
 		return {
 			vat_rate: decimal(vatRate, 2, t('nextfleet', 'That is not a VAT rate.')),
-			odo: whole(entryOdo, complaint),
-			second_odo: twoCounters.value ? whole(entrySecond, complaint) : null,
+			odo: whole(entryOdo, t('nextfleet', 'That is not a counter reading.')),
 		}
 	}
 
 	/**
+	 * The engine hours, only while the field shows: the server keeps hours left out, as the
+	 * vehicle may count them again by the time this saves (docs/api.md#writes-and-tokens). Shown
+	 * and empty, they go out as null.
+	 *
+	 * @return {{second_odo?: number|null}} the field, or nothing
+	 * @throws {Error} when the field cannot be read
+	 */
+	function hours() {
+		return twoCounters.value ? { second_odo: whole(entrySecond, t('nextfleet', 'That is not a counter reading.')) } : {}
+	}
+
+	/**
 	 * @param {any} row - the cost the sheet was opened on
-	 * @param {Date} at - when it happened
+	 * @param {{at: number, off: number, tz: string|null}} at - when it happened, the offset it happened at and its zone
 	 */
 	function seed(row, at) {
-		costAt.value = at
+		heldAt = at
+		costAt.value = toPicker(at.at, at.off)
 		vatRate.value = decimalText(row.vat_rate, 2)
 		entryOdo.value = text(row.odo)
 		entrySecond.value = text(row.second_odo)
@@ -79,8 +101,13 @@ export function useCostFields({ props, editing, twoCounters }) {
 	 * @param {CostPrefill|undefined} of - the kind the sheet is on; none for one that is no cost
 	 */
 	async function prefill(of) {
-		const moment = costAt.value
-		if (of === undefined || !(moment instanceof Date) || Number.isNaN(moment.getTime())) {
+		if (of === undefined) {
+			return
+		}
+		let moment
+		try {
+			moment = stated('')
+		} catch {
 			return
 		}
 
@@ -88,7 +115,7 @@ export function useCostFields({ props, editing, twoCounters }) {
 		const question = ++asked
 		let answer
 		try {
-			answer = await of.ask(props.vehicle.uuid, seconds(moment), offset(moment))
+			answer = await of.ask(props.vehicle.uuid, moment.at, moment.off)
 			if (question !== asked) {
 				return
 			}
@@ -106,5 +133,5 @@ export function useCostFields({ props, editing, twoCounters }) {
 		prefilledVat.value = rate
 	}
 
-	return { costAt, vatRate, entryOdo, entrySecond, twoCounters, notes, sharedFields, seed, prefill }
+	return { costAt, vatRate, entryOdo, entrySecond, twoCounters, notes, stated, sharedFields, hours, seed, prefill }
 }

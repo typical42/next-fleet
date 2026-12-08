@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The vehicle's one timeline. Every rule is TimelineService's, so this tests request to answer
- * only, as OdometerControllerTest does.
+ * only.
  */
 class TimelineControllerTest extends TestCase {
 	private const UUID = '0195e2f1-0000-4000-8000-000000000001';

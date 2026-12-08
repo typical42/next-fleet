@@ -24,6 +24,7 @@ use OCA\NextFleet\Migration\Version000011Date20261104000000;
 use OCA\NextFleet\Migration\Version000012Date20261106000000;
 use OCA\NextFleet\Migration\Version000013Date20261125000000;
 use OCA\NextFleet\Migration\Version000014Date20261204000000;
+use OCA\NextFleet\Migration\Version000015Date20261207000000;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
@@ -60,6 +61,7 @@ final class MigrationSteps {
 			new Version000012Date20261106000000(),
 			new Version000013Date20261125000000($db, $partners),
 			new Version000014Date20261204000000($config, $time),
+			new Version000015Date20261207000000(),
 		];
 	}
 

@@ -44,6 +44,11 @@ class ReminderController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** ReminderService does not say whether the vehicle or its reminder is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reminder';
+	}
+
 	/**
 	 * List a vehicle's reminders
 	 *
@@ -259,20 +264,23 @@ class ReminderController extends OCSController {
 	 * @param string $uuid the vehicle's uuid
 	 * @param string $reminder the reminder's uuid
 	 * @param int|null $updated_at required: the reminder's `updated_at` as the caller read it
-	 * @param string|null $until required: the day it speaks again, YYYY-MM-DD, after today
+	 * @param string|null $until required: the day it speaks again, YYYY-MM-DD, after today where the caller is
+	 * @param int|null $off the caller's UTC offset in minutes where `until` starts: the snooze ends at that midnight there. Where the user has a Nextcloud time zone, the later of the two midnights counts, and midnight UTC where neither is known
 	 * @return DataResponse<Http::STATUS_OK, NextFleetReminder, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not edit this vehicle
 	 * @throws OCSNotFoundException no such vehicle or reminder
 	 *
 	 * 200: the reminder, snoozed
-	 * 400: `until` is not a day after today, or `updated_at` is missing
+	 * 400: `until` is not a day after today, `off` is no offset, or `updated_at` is missing
 	 * 412: the reminder changed since `updated_at`; read it again
 	 */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
-	public function snooze(string $uuid, string $reminder, mixed $updated_at = null, mixed $until = null): DataResponse {
+	public function snooze(string $uuid, string $reminder, mixed $updated_at = null, mixed $until = null, mixed $off = null): DataResponse {
+		$params = $this->request->getParams();
+
 		return $this->write(fn (): DataResponse => new DataResponse(
-			$this->service->snooze($this->userId(), $uuid, $reminder, $this->token(), $this->request->getParams()['until'] ?? null),
+			$this->service->snooze($this->userId(), $uuid, $reminder, $this->token(), $params['until'] ?? null, $params['off'] ?? null),
 		));
 	}
 

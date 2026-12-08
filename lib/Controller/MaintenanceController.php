@@ -33,6 +33,11 @@ class MaintenanceController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** MaintenanceService does not say whether the vehicle or its maintenance record is gone. */
+	private function missing(): string {
+		return 'No such vehicle or maintenance record';
+	}
+
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	public function create(string $uuid): DataResponse {

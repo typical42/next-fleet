@@ -16,6 +16,7 @@ import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { DISTANCE, hasFactor } from '../utils/units.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/**
@@ -81,7 +82,7 @@ onMounted(async () => {
 		claiming.value = settings.jurisdictions.filter((one) => one.mileage_claim).map((one) => one.key)
 		loaded.value = true
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	}
 })
 </script>

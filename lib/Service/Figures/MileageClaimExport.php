@@ -47,7 +47,7 @@ class MileageClaimExport {
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
 	 */
 	public function year(string $userId, string $vehicleUuid, int $year): ?string {
-		$vehicle = $this->gate->reach($userId, VehicleAccess::COSTS, $vehicleUuid);
+		$vehicle = $this->modePeriods->ofYear($this->gate->reach($userId, VehicleAccess::COSTS, $vehicleUuid), $year);
 		$jurisdiction = $this->jurisdictions->get($vehicle->getJurisdiction());
 		$rates = $jurisdiction->rates();
 		$renderer = $jurisdiction->claimRenderer();
@@ -79,6 +79,7 @@ class MileageClaimExport {
 		$total = null;
 		$sum = null;
 		$unit = $rates->mileageUnit();
+		$missingOf = $this->completeness->missing($vehicle);
 		foreach ($trips as $trip) {
 			$read = $trip->travelled();
 			$distance = $read === null ? null : Units::whole($read, Units::DISTANCE, $vehicle->getOdoUnit(), $unit);
@@ -87,7 +88,7 @@ class MileageClaimExport {
 			$amount = $distance === null || $rate === null ? null : self::cents($distance * $rate);
 			// The Finanzamt takes neither a trip that leaves a required field unstated nor one
 			// worked out from the counter rather than recorded as driven: listed, never summed.
-			$missing = $this->completeness->missing($vehicle, $trip);
+			$missing = $missingOf($trip);
 			$reconciled = $trip->getReconciled();
 			if ($amount !== null && $missing === [] && !$reconciled) {
 				$total = ($total ?? 0) + $amount;

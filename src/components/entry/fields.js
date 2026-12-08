@@ -136,23 +136,6 @@ export function requireMoment(moment, complaint) {
 }
 
 /**
- * @param {Date} moment - what a picker holds
- * @return {number} the instant, in seconds
- */
-export function seconds(moment) {
-	return Math.floor(moment.getTime() / 1000)
-}
-
-/**
- * @param {Date} moment - what a picker holds
- * @return {number} the UTC offset that moment is at, in minutes - the offset of the moment itself
- *   and not of now, so a trip entered in July and dated in January is stated as it was driven
- */
-export function offset(moment) {
-	return -moment.getTimezoneOffset()
-}
-
-/**
  * @param {unknown} value - a column as the API stated it
  * @return {string} it as a field holds it; an absent column is an empty field
  */

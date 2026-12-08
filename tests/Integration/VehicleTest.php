@@ -16,6 +16,7 @@ use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
+use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UnitInUseException;
@@ -52,10 +53,12 @@ class VehicleTest extends TestCase {
 
 	private VehicleService $service;
 	private AuditMapper $audit;
+	private VehicleMapper $mapper;
 
 	protected function setUp(): void {
 		$this->service = \OCP\Server::get(VehicleService::class);
 		$this->audit = \OCP\Server::get(AuditMapper::class);
+		$this->mapper = \OCP\Server::get(VehicleMapper::class);
 		$this->forgetTestVehicles();
 	}
 
@@ -664,6 +667,20 @@ class VehicleTest extends TestCase {
 		$this->assertTrue($response->getData()['conflict']);
 		$this->expectException(DoesNotExistException::class);
 		$this->service->find(self::OWNER, $vehicle->getUuid());
+	}
+
+	/**
+	 * An edit that read the vehicle live while a delete committed before its write: what it writes
+	 * to is gone, a 404 as for an edit read after the delete, not a 412 that says it changed.
+	 */
+	public function testAnEditWhoseVehicleWasTrashedBeforeItsWriteFindsNoSuchVehicle(): void {
+		$vehicle = $this->service->create(self::OWNER, ['plate' => 'B-XY 123']);
+		$read = $this->mapper->findByUuid($vehicle->getUuid());
+		$this->service->delete(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt());
+		$read->setPlate('B-XY 999');
+
+		$this->expectException(DoesNotExistException::class);
+		$this->mapper->updateChecked($read, $vehicle->getUpdatedAt());
 	}
 
 	/**

@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Service\Figures;
 
 use OCA\NextFleet\Db\AccessMapper;
+use OCA\NextFleet\Db\Audit;
+use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\CostCentreMapper;
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
@@ -16,6 +18,7 @@ use OCA\NextFleet\Db\Expense;
 use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
+use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Service\Entries\CostsShown;
@@ -23,6 +26,7 @@ use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Figures\EnteredBy;
 use OCA\NextFleet\Service\Figures\ExportService;
+use OCA\NextFleet\Service\Figures\LogbookPeriods;
 use OCA\NextFleet\Tests\Stub\SpyLogger;
 use OCP\IGroupManager;
 use OCP\IUserManager;
@@ -80,6 +84,29 @@ class ExportServiceTest extends TestCase {
 		$file = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger(), $vehicle)->csv('alice', self::VEHICLE, 2026, 'expenses');
 
 		$this->assertSame($name, $file['name']);
+	}
+
+	/**
+	 * A past year's file is called by the plates the vehicle carried then, not by today's. A plate
+	 * changed at 23:30 UTC on New Year's Eve names both years: a row of 2026 in New York and one
+	 * of 2027 in Berlin can both fall then.
+	 */
+	public function testAPastYearsFileIsCalledByThePlateOfItsYear(): void {
+		$trail = [Audit::fromRow([
+			'id' => 1,
+			'entity' => Audit::VEHICLE,
+			'entity_id' => 7,
+			'diff_json' => json_encode(['change' => 'edited', 'fields' => ['plate' => ['B-XY 123', 'K-ZZ 9']]]),
+			'created_at' => gmmktime(23, 30, 0, 12, 31, 2026),
+			'created_by' => 'alice',
+		])];
+
+		$service = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger(), ['plate' => 'K-ZZ 9'], trail: $trail);
+
+		$this->assertSame('B-XY_123-2025-expenses.csv', $service->csv('alice', self::VEHICLE, 2025, 'expenses')['name']);
+		$this->assertSame('B-XY_123_K-ZZ_9-2026-expenses.csv', $service->csv('alice', self::VEHICLE, 2026, 'expenses')['name']);
+		$this->assertSame('B-XY_123_K-ZZ_9-2027-expenses.csv', $service->csv('alice', self::VEHICLE, 2027, 'expenses')['name']);
+		$this->assertSame('K-ZZ_9-2028-expenses.csv', $service->csv('alice', self::VEHICLE, 2028, 'expenses')['name']);
 	}
 
 	/** @return array<string, array{array<string, string>, string}> */
@@ -141,6 +168,35 @@ class ExportServiceTest extends TestCase {
 		);
 	}
 
+	/** Each file with a counter names what the vehicle's counter counts, hours as well as distance. */
+	#[DataProvider('counters')]
+	public function testEachFileWithACounterNamesItsUnit(string $unit): void {
+		$at = gmmktime(10, 0, 0, 3, 1, 2026);
+		$trips = $this->createMock(TripMapper::class);
+		$trips->method('findAnyStartedBetween')->willReturn([
+			Trip::fromRow(['id' => 1, 'uuid' => 't1', 'vehicle_id' => 7, 'started_at' => $at, 'started_at_off' => 60, 'ended_at' => $at + 3600, 'ended_at_off' => 60, 'start_odo' => 1200, 'end_odo' => 1206, 'category' => 'business', 'created_at' => $at, 'created_by' => 'alice']),
+		]);
+		$energy = $this->createMock(EnergyMapper::class);
+		$energy->method('findBetween')->willReturn([
+			Energy::fromRow(['id' => 1, 'uuid' => 'f1', 'vehicle_id' => 7, 'filled_at' => $at, 'filled_at_off' => 60, 'odo' => 1206, 'energy' => 'diesel', 'amount' => 42000, 'created_by' => 'alice']),
+		]);
+		$maintenance = $this->createMock(MaintenanceMapper::class);
+		$maintenance->method('findBetween')->willReturn([
+			Maintenance::fromRow(['id' => 1, 'uuid' => 'm1', 'vehicle_id' => 7, 'done_at' => $at, 'done_at_off' => 60, 'odo' => 1206, 'title' => 'Oil', 'created_by' => 'alice']),
+		]);
+		$service = $this->service($this->createMock(ExpenseMapper::class), new SpyLogger(), ['plate' => 'B-TR 1', 'odo_unit' => $unit], energy: $energy, maintenance: $maintenance, trips: $trips);
+
+		foreach (['trips', 'energy', 'maintenance'] as $table) {
+			[$head, $line] = array_map('str_getcsv', explode("\r\n", trim($service->csv('alice', self::VEHICLE, 2026, $table)['body'], "\u{FEFF}\r\n")));
+			$this->assertSame($unit, array_combine(array_map('strval', $head), $line)['odo_unit'], $table);
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function counters(): array {
+		return ['kilometres' => ['km'], 'miles' => ['mi'], 'engine hours' => ['h']];
+	}
+
 	/** A CNG fill-up counts the gas unit, which the file names after the volume unit. */
 	public function testAFillUpFileNamesTheGasItsCngAmountsCount(): void {
 		$energy = $this->createMock(EnergyMapper::class);
@@ -171,15 +227,17 @@ class ExportServiceTest extends TestCase {
 	 * @param array<string, string> $vehicle
 	 * @param list<string> $may what the gate leaves on the vehicle
 	 */
-	private function service(ExpenseMapper $expenses, SpyLogger $logger, array $vehicle = ['plate' => 'B-XY 123'], array $may = ['view', 'costs'], ?EnergyMapper $energy = null, ?MaintenanceMapper $maintenance = null): ExportService {
-		$reached = Vehicle::fromRow($vehicle + ['id' => 7, 'uuid' => self::VEHICLE, 'currency' => 'EUR']);
+	private function service(ExpenseMapper $expenses, SpyLogger $logger, array $vehicle = ['plate' => 'B-XY 123'], array $may = ['view', 'costs'], ?EnergyMapper $energy = null, ?MaintenanceMapper $maintenance = null, ?TripMapper $trips = null, array $trail = []): ExportService {
+		$reached = Vehicle::fromRow($vehicle + ['id' => 7, 'uuid' => self::VEHICLE, 'currency' => 'EUR', 'vehicle_type' => 'car', 'jurisdiction' => 'de']);
 		$reached->setMay($may);
 		$gate = $this->createMock(VehicleGate::class);
 		$gate->method('reach')->willReturn($reached);
+		$audit = $this->createMock(AuditMapper::class);
+		$audit->method('findForEntity')->willReturn($trail);
 
 		return new ExportService(
 			$gate,
-			$this->createMock(TripMapper::class),
+			$trips ?? $this->createMock(TripMapper::class),
 			$energy ?? $this->createMock(EnergyMapper::class),
 			$maintenance ?? $this->createMock(MaintenanceMapper::class),
 			$expenses,
@@ -187,6 +245,7 @@ class ExportServiceTest extends TestCase {
 			$logger,
 			new CostsShown(new VehicleAccess($this->createMock(AccessMapper::class), $this->createMock(IUserManager::class), $this->createMock(IGroupManager::class))),
 			$this->createMock(CostCentreMapper::class),
+			new LogbookPeriods($audit),
 		);
 	}
 

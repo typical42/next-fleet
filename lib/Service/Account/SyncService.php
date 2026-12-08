@@ -401,12 +401,8 @@ class SyncService {
 	 */
 	private function wire(string $table, string $userId, Vehicle $vehicle, array $rows): array {
 		return match ($table) {
-			// Flagged as the row is, as the timeline flags it: a priced fill-up is not unpriced.
 			'energy' => array_map(
-				fn (Energy $energy): array => array_merge(
-					EnergyService::wire($vehicle, $this->costs->amounts($userId, $vehicle, $energy)),
-					['flags' => EnergyService::flags($vehicle, $energy)],
-				),
+				fn (Energy $energy): array => EnergyService::shown($this->costs, $userId, $vehicle, $energy),
 				self::only(Energy::class, $rows),
 			),
 			'maintenance' => $this->maintenance($vehicle, $this->costs->entries($userId, $vehicle, self::only(Maintenance::class, $rows))),

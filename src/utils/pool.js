@@ -82,6 +82,26 @@ export function waiting(booking) {
 }
 
 /**
+ * The counter the car last came back at, which the handover sheet prefills: the newest return's
+ * whose trip is not logged yet, which no Reading holds - a logged trip is the record.
+ *
+ * @param {import('../services/api.types.js').Booking[]} bookings - as listed
+ * @return {number|null} the counter, or null
+ */
+export function cameBackAt(bookings) {
+	/** @type {{at: number, odo: number}|null} */
+	let newest = null
+	for (const one of bookings) {
+		if (one.state === 'returned' && one.trip_uuid === null && one.in_odo !== null && one.in_at !== null
+			&& (newest === null || one.in_at > newest.at)) {
+			newest = { at: one.in_at, odo: one.in_odo }
+		}
+	}
+
+	return newest?.odo ?? null
+}
+
+/**
  * What is wrong with a span before it is sent, as BookingService::apply() would refuse it.
  *
  * @param {Date} start - when it starts
@@ -112,6 +132,20 @@ export function spanFault(start, end, was = null) {
 }
 
 /**
+ * A handover's note or an answer's comment as the server stores it (Field::read()), to tell
+ * whether a write whose answer was lost stands. PHP's trim() strips only ASCII whitespace and NUL,
+ * where String.prototype.trim() strips every Unicode space.
+ *
+ * @param {string|null|undefined} text - as sent
+ * @return {string|null} as stored, null for none
+ */
+export function storedText(text) {
+	const kept = (text ?? '').replace(/^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g, '')
+
+	return kept === '' ? null : kept
+}
+
+/**
  * A booking refusal in the reader's words. BookingService answers in English that names columns,
  * so the refusals a person can run into are matched by those words; the caller shows the rest.
  *
@@ -138,6 +172,8 @@ export function refusalWords(message) {
 		'level is 100 at most': () => t('nextfleet', 'The tank or battery is a percentage, 0 to 100.'),
 		'purpose is longer than 255 characters': () => t('nextfleet', 'The purpose is longer than 255 characters.'),
 		'user_id names nobody who may book this vehicle': () => t('nextfleet', 'This person may no longer book this vehicle.'),
+		'the booker may no longer book this vehicle': () => t('nextfleet', 'The booker may no longer book this vehicle, so the request cannot be approved.'),
+		'the booker may no longer book this vehicle, so the booking is only cancelled': () => t('nextfleet', 'The booker may no longer book this vehicle, so the booking can only be cancelled.'),
 	}
 
 	return words[message]?.() ?? null

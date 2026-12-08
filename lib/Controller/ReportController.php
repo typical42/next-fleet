@@ -104,8 +104,7 @@ class ReportController extends Controller {
 	/**
 	 * One table of one vehicle's year as a CSV file to save (docs/architecture.md#csv-export). No
 	 * CSRF token, since a download is a navigation and carries none; rate-limited like every export
-	 * (docs/security.md). An unknown table is a path this
-	 * route never handed out.
+	 * (docs/security.md). An unknown table is a path this route never handed out.
 	 */
 	#[NoAdminRequired]
 	#[NoCSRFRequired]

@@ -46,37 +46,32 @@ describe('preferences store', () => {
 		expect(store.isDismissed('b')).toBe(false)
 	})
 
-	it('adds a dismissal to the ones already stored', async () => {
+	/**
+	 * The server adds what is sent to what it stores, so this tab sends only the vehicle it adds:
+	 * a dismissal another tab stored after this one read the list stays (the answer holds both).
+	 */
+	it('sends only the dismissal it adds, and holds the list the server answers', async () => {
 		vi.mocked(getPreferences).mockResolvedValue(settings(['a']))
-		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'b']))
+		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'c', 'b']))
 		const store = usePreferencesStore()
 		await store.load()
 
 		await store.dismiss('b')
 
-		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['a', 'b'] })
-		expect(store.isDismissed('b')).toBe(true)
-	})
-
-	it('reads the stored list before writing to it', async () => {
-		vi.mocked(getPreferences).mockResolvedValue(settings(['a']))
-		vi.mocked(savePreferences).mockResolvedValue(settings(['a', 'b']))
-
-		await usePreferencesStore().dismiss('b')
-
-		expect(getPreferences).toHaveBeenCalled()
-		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['a', 'b'] })
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_hints: ['b'] })
+		expect(['a', 'b', 'c'].map(store.isDismissed)).toEqual([true, true, true])
 	})
 
 	it('does not lose a dismissal to the one clicked right after it', async () => {
 		vi.mocked(getPreferences).mockResolvedValue(settings([]))
-		vi.mocked(savePreferences).mockImplementation(async (fields) => settings(fields.dismissed_hints ?? []))
+		let stored = /** @type {string[]} */ ([])
+		vi.mocked(savePreferences).mockImplementation(async (fields) => settings(stored = [...stored, ...(fields.dismissed_hints ?? [])]))
 		const store = usePreferencesStore()
 		await store.load()
 
 		await Promise.all([store.dismiss('a'), store.dismiss('b')])
 
-		expect(savePreferences).toHaveBeenLastCalledWith({ dismissed_hints: ['a', 'b'] })
+		expect(savePreferences).toHaveBeenLastCalledWith({ dismissed_hints: ['b'] })
 		expect(store.isDismissed('a')).toBe(true)
 		expect(store.isDismissed('b')).toBe(true)
 	})
@@ -171,7 +166,7 @@ describe('preferences store', () => {
 
 		await store.dismissUnits('b')
 
-		expect(savePreferences).toHaveBeenCalledWith({ dismissed_unit_hints: ['a', 'b'] })
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_unit_hints: ['b'] })
 		expect(store.isUnitsDismissed('b')).toBe(true)
 	})
 

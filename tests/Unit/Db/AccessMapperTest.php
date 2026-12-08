@@ -114,7 +114,7 @@ class AccessMapperTest extends TestCase {
 
 	/**
 	 * No role covers the operation, so no grant can. Asking anyway would build `role IN ()`, which
-	 * none of the three databases parses - the same reason grantedTo() drops an empty group list.
+	 * none of the three databases parses. grantedTo() drops an empty group list for that reason too.
 	 */
 	public function testAnEmptyRoleListReachesNoVehicleAndNoDatabase(): void {
 		$this->rows = [['vehicle_id' => 7, 'role' => 'viewer']];

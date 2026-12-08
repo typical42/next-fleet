@@ -311,8 +311,7 @@ class CiWorkflowTest extends TestCase {
 	}
 
 	/**
-	 * The import's remembered answer and the names of a vehicle's files live in the distributed
-	 * cache. Without a memcache that is a NullCache, which remembers nothing. The dev stack's
+	 * The names of a vehicle's files live in the distributed cache. Without a memcache that is a NullCache, which remembers nothing. The dev stack's
 	 * image sets APCu, which the integration suite reaches from the command line.
 	 */
 	public function testTheServerJobCachesInApcuAsTheDevStackDoes(): void {

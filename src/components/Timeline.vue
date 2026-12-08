@@ -19,6 +19,7 @@ import { formatMonth, fullMoment, monthKey } from '../utils/dates.js'
 import { formatCounter } from '../utils/unitWords.js'
 import TimelineRow from './TimelineRow.vue'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -354,7 +355,7 @@ async function page(question) {
 		}
 	} catch (error) {
 		if (question === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	} finally {
 		// A superseded page leaves these to the one that replaced it, which is still reading.
@@ -400,7 +401,7 @@ async function confirm() {
 			closingFailure.value = t('nextfleet', 'This gap has changed since it was read. The timeline shows it as it is now.')
 			await reload()
 		} else {
-			closingFailure.value = error.message
+			closingFailure.value = failureWords(error)
 		}
 	} finally {
 		writing.value = false
@@ -417,14 +418,14 @@ const rowFailure = ref('')
  * @param {import('../services/api.types.js').Entry} entry - the row
  * @return {Promise<void>} when it is voided and the list read again, or the refusal is on screen
  */
-async function strike(entry) {
+async function voidTrip(entry) {
 	rowFailure.value = ''
 	try {
 		await store.deleteEntry(props.vehicle.uuid, 'trip', entry.trip)
 	} catch (error) {
 		rowFailure.value = error instanceof ConflictError
 			? t('nextfleet', 'This trip has changed since it was read. The timeline shows it as it is now.')
-			: error.message
+			: failureWords(error)
 	}
 	await reload()
 }
@@ -446,7 +447,7 @@ async function answerReplaced(reading) {
 		} else if (error instanceof RefusedError && error.reason === 'not_in_question') {
 			rowFailure.value = t('nextfleet', 'This reading is no longer in question. The timeline shows it as it is now.')
 		} else {
-			rowFailure.value = error.message
+			rowFailure.value = failureWords(error)
 		}
 	}
 	await reload()
@@ -512,7 +513,7 @@ defineExpose({ reload })
 					@close-gap="ask"
 					@open="$emit('open', $event)"
 					@reset="answerReplaced"
-					@void="strike" />
+					@void="voidTrip" />
 			</ul>
 		</div>
 

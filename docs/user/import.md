@@ -36,10 +36,15 @@ NextFleet does not import trips.
 NextFleet skips the rows already there.
 To import them too, turn on **Import the rows already there as well**.
 
+If the file or the units of the vehicle changed after the preview, NextFleet shows the new preview and imports nothing.
+Examine it and click **Import** again.
+If somebody saves the file at that moment, or another change to the vehicle comes at the same moment, nothing is imported either: try again.
+
 ## Undo an import
 
 Click **Undo** in the message after the import.
 It removes all entries of that import, or none.
+If another change comes at the same moment, nothing is removed: click **Undo** again.
 
 > [!NOTE]
 > After you delete one entry of the import, the undo is gone.

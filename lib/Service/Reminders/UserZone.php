@@ -12,8 +12,10 @@ use OCP\IConfig;
 
 /**
  * Where a user lives, for work done without their browser to ask: the reminder mail's hour, a day
- * an import reads without a time. Or where the browser's word is not enough: the midnight a take-now
- * is back by, which a client could stretch with any offset.
+ * an import reads without a time. Or where the zone the user set counts over the browser's offset
+ * (docs/architecture.md#time): the midnight a take-now is back by, which a client could stretch
+ * with any offset. A snooze takes the later of its midnight and the browser's: it is the snoozer's
+ * own quiet, which they may stretch to any day anyway.
  */
 class UserZone {
 	public function __construct(

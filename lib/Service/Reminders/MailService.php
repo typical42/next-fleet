@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Service\Reminders;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Db\HeldPreferences;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Reminder;
@@ -21,16 +22,15 @@ use OCA\NextFleet\Notification\BudgetWords;
 use OCA\NextFleet\Notification\ReminderWords;
 use OCA\NextFleet\Notification\VehicleWords;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\TTransactional;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
-use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUser;
 use OCP\IUserManager;
-use OCP\L10N\IFactory;
 use OCP\Mail\IEMailTemplate;
 use OCP\Mail\IMailer;
 use Psr\Log\LoggerInterface;
@@ -53,6 +53,19 @@ class MailService {
 	 */
 	public const CHECKED = 'digest_checked';
 
+	/**
+	 * The user value naming the run that checks the recipient's digest now: when it began, and a
+	 * random part, so no two runs write the same one (docs/architecture.md#reminder-engine).
+	 */
+	public const CLAIMED = 'digest_claimed';
+
+	/**
+	 * How long a claim stands, in seconds, either side of the reader's clock: two runs read the
+	 * time before they meet at the lock, and two servers' clocks differ. Far longer than a check
+	 * takes, so only a run that died leaves one this old.
+	 */
+	public const CLAIM_LASTS = 900;
+
 	public function __construct(
 		private VehicleMapper $vehicles,
 		private ReminderMapper $reminders,
@@ -61,13 +74,14 @@ class MailService {
 		private VehicleAccess $access,
 		private IMailer $mailer,
 		private IUserManager $users,
-		private IFactory $l10n,
+		private Catalogues $catalogues,
 		private IConfig $config,
 		private UserZone $zones,
 		private IURLGenerator $urls,
 		private ITimeFactory $time,
 		private IDBConnection $db,
 		private LoggerInterface $logger,
+		private HeldPreferences $held,
 	) {
 	}
 
@@ -121,13 +135,13 @@ class MailService {
 		}
 
 		// In the language the digest would use, so the test mail looks like the mail it stands for.
-		[$l, $language] = $this->l10nOf($user);
+		$l = $this->catalogues->of($user);
 		$template = $this->mailer->createEMailTemplate('nextfleet.testMail');
 		$template->setSubject($l->t('NextFleet test mail'));
 		$template->addHeader();
 		$template->addHeading($l->t('NextFleet test mail'));
 		$template->addBodyText($l->t('Your administrator sent this to check that NextFleet can mail you. NextFleet sends its reminder mails to this address.'));
-		$template->addFooter('', $language);
+		$template->addFooter('', $l->getLanguageCode());
 		$this->deliver($user, $address, $template);
 
 		return $address;
@@ -146,7 +160,7 @@ class MailService {
 		if ($user === null || !$user->isEnabled() || $address === null) {
 			return;
 		}
-		[$l, $language] = $this->l10nOf($user);
+		$l = $this->catalogues->of($user);
 		$name = VehicleWords::name($l, $vehicle);
 
 		$template = $this->mailer->createEMailTemplate('nextfleet.budgetWarning');
@@ -160,7 +174,7 @@ class MailService {
 		} else {
 			$template->addBodyText($line);
 		}
-		$template->addFooter('', $language);
+		$template->addFooter('', $l->getLanguageCode());
 		$this->deliver($user, $address, $template);
 	}
 
@@ -188,9 +202,28 @@ class MailService {
 		if ((int)$local->format('G') < self::HOUR || $checked === $mark) {
 			return;
 		}
-		$this->check($user, $address, $vehicles, $now, $local);
+		$claim = $now->getTimestamp() . ' ' . bin2hex(random_bytes(8));
+		$held = $this->held->change($userId, self::CLAIMED, static fn (string $stored): string => self::stands($stored, $now) ? $stored : $claim);
+		if ($held !== $claim) {
+			return;
+		}
+		try {
+			$this->check($user, $address, $vehicles, $now, $local, $claim);
+		} finally {
+			try {
+				$this->held->change($userId, self::CLAIMED, static fn (string $stored): string => $stored === $claim ? '' : $stored);
+			} catch (\Throwable $e) {
+				// Logged here, so a failed check's own cause reaches digest(); the claim lapses.
+				$this->logger->error('The reminder digest claim of ' . $userId . ' was not given back', ['exception' => $e]);
+			}
+		}
 		// After the check went through: one that failed is tried again within the hour.
 		$this->config->setUserValue($userId, Application::APP_ID, self::CHECKED, $mark);
+	}
+
+	/** Whether the stored CLAIMED value is a run's that may still be checking. */
+	private static function stands(string $stored, \DateTimeImmutable $now): bool {
+		return $stored !== '' && abs($now->getTimestamp() - (int)explode(' ', $stored)[0]) < self::CLAIM_LASTS;
 	}
 
 	/**
@@ -209,7 +242,7 @@ class MailService {
 	 * @param list<Vehicle> $vehicles
 	 * @throws \Exception
 	 */
-	private function check(IUser $user, string $address, array $vehicles, \DateTimeImmutable $now, \DateTimeImmutable $local): void {
+	private function check(IUser $user, string $address, array $vehicles, \DateTimeImmutable $now, \DateTimeImmutable $local, string $claim): void {
 		$userId = $user->getUID();
 		if (($this->receipts->lastSent($userId, ReminderReceipt::MAIL, $now->getTimestamp()) ?? PHP_INT_MIN) >= $local->setTime(0, 0)->getTimestamp()) {
 			return;
@@ -232,6 +265,11 @@ class MailService {
 				}
 			}
 			if ($news !== []) {
+				// A check that outlasted CLAIM_LASTS lost its claim, and the run that took it over
+				// mails what this one did not claim: this one's points go with the next mail.
+				if (($this->held->read($userId, [self::CLAIMED])[self::CLAIMED] ?? '') !== $claim) {
+					throw new \RuntimeException('Another run took over the claim on the reminder digest of ' . $userId);
+				}
 				$this->send($user, $address, $news);
 			}
 		} catch (\Throwable $e) {
@@ -272,7 +310,7 @@ class MailService {
 
 		$points = [];
 		foreach ($this->reminders->findByVehicle($vehicleId) as $reminder) {
-			$point = ReminderEngine::evaluate($reminder, $now->format('Y-m-d'), $odo)['point'];
+			$point = ReminderEngine::evaluate($reminder, $now, $odo)['point'];
 			$receipt = $point === null ? null : $this->receipts->claim($reminder, $point, ReminderReceipt::MAIL, $userId, $now->getTimestamp());
 			if ($receipt !== null) {
 				$points[] = [$reminder, (string)$point, $receipt];
@@ -290,7 +328,7 @@ class MailService {
 	 * @throws \RuntimeException when the mail server refused it
 	 */
 	private function send(IUser $user, string $address, array $news): void {
-		[$l, $language] = $this->l10nOf($user);
+		$l = $this->catalogues->of($user);
 
 		$template = $this->mailer->createEMailTemplate('nextfleet.reminderDigest');
 		$template->setSubject($l->t('Reminders for your vehicles'));
@@ -314,20 +352,8 @@ class MailService {
 				], $vehicle->getOdoUnit()), '', '', '', false);
 			}
 		}
-		$template->addFooter('', $language);
+		$template->addFooter('', $l->getLanguageCode());
 		$this->deliver($user, $address, $template);
-	}
-
-	/**
-	 * The recipient's language and locale.
-	 *
-	 * @return array{IL10N, string} the catalogue, and the language the footer takes
-	 */
-	private function l10nOf(IUser $user): array {
-		$language = $this->l10n->getUserLanguage($user);
-		$locale = $this->config->getUserValue($user->getUID(), 'core', 'locale', '');
-
-		return [$this->l10n->get(Application::APP_ID, $language, $locale === '' ? null : $locale), $language];
 	}
 
 	/** @throws \RuntimeException when the mail server refused it */

@@ -8,11 +8,13 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Figures;
 
+use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
+use OCA\NextFleet\Jurisdiction\De\Profile as GermanProfile;
 use OCA\NextFleet\Jurisdiction\IClaimRenderer;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
 use OCA\NextFleet\Jurisdiction\ILogbookRules;
@@ -44,6 +46,14 @@ class MileageClaimExportTest extends TestCase {
 	private array $tripRows = [];
 	private int $nextId = 1;
 	private string $odoUnit = 'km';
+	/** The plate the vehicle carries today. */
+	private ?string $plate = 'B-XY 123';
+	/** The type the vehicle has today. */
+	private string $type = 'car';
+	/** The vehicle's jurisdiction today. */
+	private string $jurisdiction = 'somewhere';
+	/** @var list<Audit> the vehicle's trail */
+	private array $trail = [];
 	/** The distance the rate pays for. */
 	private string $rateUnit = 'km';
 	private bool $hasRates = true;
@@ -77,10 +87,10 @@ class MileageClaimExportTest extends TestCase {
 				return Vehicle::fromRow([
 					'id' => self::VEHICLE_ID,
 					'uuid' => self::VEHICLE,
-					'plate' => 'B-XY 123',
-					'vehicle_type' => 'car',
+					'plate' => $this->plate,
+					'vehicle_type' => $this->type,
 					'odo_unit' => $this->odoUnit,
-					'jurisdiction' => 'somewhere',
+					'jurisdiction' => $this->jurisdiction,
 				]);
 			},
 		);
@@ -111,19 +121,23 @@ class MileageClaimExportTest extends TestCase {
 			return '<!DOCTYPE html>printed';
 		});
 
-		// A business trip must state its purpose and nothing else, so the other tests' trips are
-		// complete.
+		// A business trip must state the plate and its purpose and nothing else, so the other
+		// tests' trips are complete.
 		$rules = $this->createMock(ILogbookRules::class);
 		$rules->method('mandatoryFields')->willReturnCallback(
-			static fn (string $category): array => $category === Trip::BUSINESS ? ['purpose'] : [],
+			static fn (string $category): array => $category === Trip::BUSINESS ? ['plate', 'purpose'] : [],
 		);
 
 		$profile = $this->createMock(IJurisdiction::class);
 		$profile->method('logbookRules')->willReturn($rules);
 		$profile->method('rates')->willReturnCallback(fn (): ?IRateProvider => $this->hasRates ? $rates : null);
 		$profile->method('claimRenderer')->willReturnCallback(fn (): ?IClaimRenderer => $this->hasRenderer ? $renderer : null);
+		// Germany's key stands for a country with no rates here, so a page can tell the two apart.
+		$none = $this->createMock(IJurisdiction::class);
 		$container = $this->createMock(ContainerInterface::class);
-		$container->method('get')->willReturn($profile);
+		$container->method('get')->willReturnCallback(
+			static fn (string $class): IJurisdiction => $class === GermanProfile::class ? $none : $profile,
+		);
 
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->method('info')->willReturnCallback(function (string|\Stringable $message, array $context = []): void {
@@ -133,11 +147,11 @@ class MileageClaimExportTest extends TestCase {
 		$jurisdictions = new Jurisdictions($container);
 
 		$audit = $this->createMock(AuditMapper::class);
-		$audit->method('findForEntity')->willReturn([]);
+		$audit->method('findForEntity')->willReturnCallback(fn (): array => $this->trail);
 		$zone = $this->createMock(IDateTimeZone::class);
 		$zone->method('getTimeZone')->willReturn(new \DateTimeZone('UTC'));
 
-		return new MileageClaimExport($gate, $trips, $jurisdictions, new Completeness($jurisdictions), $logger, new LogbookPeriods($audit), $zone);
+		return new MileageClaimExport($gate, $trips, $jurisdictions, new Completeness($jurisdictions, new LogbookPeriods($audit)), $logger, new LogbookPeriods($audit), $zone);
 	}
 
 	/** @param array<string, mixed> $row */
@@ -167,6 +181,95 @@ class MileageClaimExportTest extends TestCase {
 		$this->assertNotNull($this->printed);
 
 		return $this->printed;
+	}
+
+	/**
+	 * A plate cleared after the year, as a car deregistered: the trail says the year's trips ran
+	 * under it, so each is complete and summed, though the vehicle carries none today.
+	 */
+	public function testATripCountsByThePlateItRanUnderNotTodays(): void {
+		$this->plate = null;
+		$this->trail[] = Audit::fromRow([
+			'id' => 1,
+			'entity' => Audit::VEHICLE,
+			'entity_id' => self::VEHICLE_ID,
+			'diff_json' => json_encode(['change' => 'edited', 'fields' => ['plate' => ['B-XY 123', null]]]),
+			'created_at' => (new \DateTimeImmutable('2027-03-01T00:00:00Z'))->getTimestamp(),
+			'created_by' => self::OWNER,
+		]);
+		$this->trip('2026-06-10T08:00:00');
+
+		$claim = $this->claim();
+
+		$this->assertSame([], $claim->lines[0]['missing']);
+		// 100 km × 30,0 ct.
+		$this->assertSame(3000, $claim->total);
+		$this->assertSame(100, $claim->distance);
+	}
+
+	/** One row of the vehicle's trail, changing `$column` at `$at`. */
+	private function changed(string $column, mixed $before, mixed $after, string $at): void {
+		$this->trail[] = Audit::fromRow([
+			'id' => count($this->trail) + 1,
+			'entity' => Audit::VEHICLE,
+			'entity_id' => self::VEHICLE_ID,
+			'diff_json' => json_encode(['change' => 'edited', 'fields' => [$column => [$before, $after]]]),
+			'created_at' => (new \DateTimeImmutable($at))->getTimestamp(),
+			'created_by' => self::OWNER,
+		]);
+	}
+
+	/**
+	 * A type changed after the year does not reach back into it: its trips are valued as the
+	 * vehicle stood when the year ended, so a change inside the year counts for all of it.
+	 */
+	public function testAPastYearIsValuedByTheTypeItEndedWith(): void {
+		$this->type = 'motorcycle';
+		$this->changed('vehicle_type', 'van', 'car', '2026-05-01T00:00:00Z');
+		$this->changed('vehicle_type', 'car', 'motorcycle', '2027-02-01T00:00:00Z');
+		$this->trip('2026-03-02T08:00:00');
+
+		$this->claim();
+
+		$this->assertSame(['car 2026-03-02'], $this->asked);
+	}
+
+	/**
+	 * A vehicle moved after the year to a country with no claim still has the claim of the year it
+	 * was in one, with that country's rates and rules.
+	 */
+	public function testAPastYearIsReadUnderTheRulesetItEndedWith(): void {
+		$this->jurisdiction = 'de';
+		$this->changed('jurisdiction', 'somewhere', 'de', '2027-02-01T00:00:00Z');
+		$this->trip('2026-03-02T08:00:00', ['purpose' => null]);
+
+		$claim = $this->claim();
+
+		$this->assertSame(['purpose'], $claim->lines[0]['missing']);
+		$this->assertSame(self::SOURCE, $claim->sourceUrl);
+		$this->assertSame('somewhere', $claim->vehicle->getJurisdiction());
+	}
+
+	/**
+	 * The page names the vehicle by every plate it carried in the year, not by today's: one given
+	 * before the year and replaced inside it, the new one, and none of the plates after.
+	 */
+	public function testThePageNamesTheVehicleByThePlatesOfItsYear(): void {
+		$this->plate = 'K-ZZ 9';
+		$this->changed('plate', 'B-XY 123', 'M-AB 1', '2026-05-01T00:00:00Z');
+		$this->changed('plate', 'M-AB 1', null, '2027-01-01T00:00:00+01:00');
+		$this->changed('plate', null, 'K-ZZ 9', '2027-03-01T00:00:00Z');
+
+		$this->assertSame('B-XY 123, M-AB 1', $this->claim()->vehicle->getPlate());
+	}
+
+	/** A plate given back is named again, so the last plate named is the one the year ended with. */
+	public function testAPlateGivenBackInTheYearIsNamedAgain(): void {
+		$this->changed('plate', 'B-XY 123', 'M-AB 1', '2026-03-01T00:00:00Z');
+		$this->changed('plate', 'M-AB 1', null, '2026-05-01T00:00:00Z');
+		$this->changed('plate', null, 'B-XY 123', '2026-07-01T00:00:00Z');
+
+		$this->assertSame('B-XY 123, M-AB 1, B-XY 123', $this->claim()->vehicle->getPlate());
 	}
 
 	/** @return list<?int> */

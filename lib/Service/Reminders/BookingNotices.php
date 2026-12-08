@@ -9,10 +9,12 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Service\Reminders;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\BookingRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
+use OCA\NextFleet\Notification\VehicleWords;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Notification\IManager;
@@ -41,6 +43,8 @@ class BookingNotices {
 	public const BOOKED_FOR = 'booked_for';
 	/** MADE_FOR's subject to whoever made it, once the booker cancelled it. */
 	public const CANCELLED_BY_BOOKER = 'cancelled_by_booker';
+	/** OBJECT's subject when the booking ended with the booker's right to book (tellLapsed()). */
+	public const LAPSED = 'lapsed';
 
 	public function __construct(
 		private BookingMapper $bookings,
@@ -66,6 +70,26 @@ class BookingNotices {
 			->setObject(self::OBJECT, $booking->getUuid())
 			->setSubject(self::OBJECT, ['vehicle' => $vehicle->getUuid()]);
 		$this->notifications->notify($notification);
+	}
+
+	/**
+	 * Tells the booker that their booking was cancelled because they may no longer book the
+	 * vehicle (BookingService::lapse()). They may no longer see it either, so the notice keeps the
+	 * name the vehicle has now: one worded from the vehicle when read would tell a former driver
+	 * every later plate. For after the commit; a failure is logged, not thrown.
+	 */
+	public function tellLapsed(Vehicle $vehicle, Booking $booking): void {
+		try {
+			$notification = $this->notifications->createNotification();
+			$notification->setApp(Application::APP_ID)
+				->setUser($booking->getUserId())
+				->setDateTime(\DateTime::createFromImmutable($this->time->now()))
+				->setObject(self::OBJECT, $booking->getUuid())
+				->setSubject(self::LAPSED, ['vehicle' => $vehicle->getUuid(), 'name' => VehicleWords::nameOr($vehicle, '')]);
+			$this->notifications->notify($notification);
+		} catch (\Throwable $e) {
+			$this->logger->error('A notice of a booking that ended with its booker\'s access to vehicle ' . $vehicle->getUuid() . ' was not sent', ['exception' => $e]);
+		}
 	}
 
 	/**
@@ -156,9 +180,17 @@ class BookingNotices {
 		return $this->tellMadeFor($booking->getCreatedBy(), $vehicle, $booking, self::CANCELLED_BY_BOOKER);
 	}
 
-	/** @return list<string> */
+	/**
+	 * Nobody without an account is told, erased or deleted and not renamed yet: the erasure does
+	 * not reach the notification store, so a notice under the name would outlive it.
+	 *
+	 * @return list<string>
+	 */
 	private function tellMadeFor(string $uid, Vehicle $vehicle, Booking $booking, string $subject): array {
 		try {
+			if ($this->names->spelled(Access::USER, $uid) === null) {
+				return [];
+			}
 			$notification = $this->notifications->createNotification();
 			$notification->setApp(Application::APP_ID)
 				->setUser($uid)

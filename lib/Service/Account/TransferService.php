@@ -22,6 +22,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
@@ -29,7 +30,6 @@ use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\Names;
 use OCP\AppFramework\Db\TTransactional;
 use OCP\IDBConnection;
-use OCP\IUserManager;
 
 /**
  * An admin hands a vehicle to another account (`occ nextfleet:transfer`), so a pool outlives the
@@ -56,15 +56,16 @@ class TransferService {
 		private BookingNotices $bookingNotices,
 		private VehicleAccess $access,
 		private SyncEpoch $epoch,
-		private IUserManager $users,
 		private Names $names,
 		private IDBConnection $db,
+		private BookingService $pool,
 	) {
 	}
 
 	/**
 	 * Every grant stands but the new owner's own, which owning makes spent. The former owner keeps a
-	 * viewer grant while their account exists, so what they entered stays readable to them. The new
+	 * viewer grant while their account exists, so what they entered stays readable to them; their
+	 * bookings end unless a grant lets them book (BookingService::lapse()). The new
 	 * owner answers the bookings now, and is asked those that wait (BookingNotices::tellWaiting()).
 	 * Whether bookings wait stays as it was, pinned to always or never: the new owner's default is
 	 * not the one the drivers booked under.
@@ -78,7 +79,7 @@ class TransferService {
 		// would be one person twice.
 		$newOwner = $this->names->spelled(Access::USER, $newOwner) ?? throw new \InvalidArgumentException('No such user: ' . $newOwner);
 
-		/** @var array{vehicle: Vehicle, from: string, spent: list<string>, answered: bool} $done */
+		/** @var array{vehicle: Vehicle, from: string, spent: list<string>, answered: bool, lapsed: list<array{\OCA\NextFleet\Db\Booking, bool}>} $done */
 		$done = $this->atomicRetry(function () use ($vehicleUuid, $newOwner): array {
 			$id = (int)$this->vehicles->findByUuid($vehicleUuid)->getId();
 			// With the new owner's lists, which carryPartners() adds to.
@@ -88,6 +89,11 @@ class TransferService {
 			$from = $vehicle->getUserId();
 			if ($from === $newOwner) {
 				throw new \InvalidArgumentException($newOwner . ' owns this vehicle already');
+			}
+			// Asked again under the hold, as every write that names an account is
+			// (docs/architecture.md#deleting-and-erasing).
+			if (!$this->names->existsNow(Access::USER, $newOwner)) {
+				throw new \InvalidArgumentException('No such user: ' . $newOwner);
 			}
 			// A manager was asked of every request already.
 			$answered = $this->access->may($newOwner, VehicleAccess::EDIT, $vehicle);
@@ -105,7 +111,7 @@ class TransferService {
 			$this->carryCostCentres($vehicle, $newOwner);
 			$vehicle->setUserId($newOwner);
 			$vehicle = $this->vehicles->updateChecked($vehicle, $vehicle->getUpdatedAt());
-			if ($this->users->userExists($from)) {
+			if ($this->names->existsNow(Access::USER, $from)) {
 				$this->viewer($id, $from);
 			}
 			$this->remind($id, $newOwner);
@@ -118,17 +124,19 @@ class TransferService {
 			$row->setDiffJson(['change' => self::TRANSFERRED, 'fields' => ['user_id' => [$from, $newOwner]]]);
 			$this->audit->insert($row);
 
-			return ['vehicle' => $vehicle, 'from' => $from, 'spent' => $spent, 'answered' => $answered];
+			return ['vehicle' => $vehicle, 'from' => $from, 'spent' => $spent, 'answered' => $answered, 'lapsed' => $this->pool->lapse($vehicle)];
 		}, $this->db);
 
-		// After the commit, the reason GrantService::grant() gives. The new owner's client read no
-		// grants of a vehicle it did not own, and none of them moved.
+		// After the commit: a withdrawal before a rollback would take back a notice that still
+		// holds. The new owner's client read no grants of a vehicle it did not own, and none of
+		// them moved.
 		foreach ($done['spent'] as $grantUuid) {
 			$this->notices->withdraw($grantUuid);
 		}
 		if (!$done['answered']) {
 			$this->bookingNotices->tellWaiting($done['vehicle'], [$newOwner]);
 		}
+		$this->pool->tellLapsed($done['vehicle'], $done['lapsed'], '');
 		$this->epoch->reset();
 
 		return ['vehicle' => $done['vehicle'], 'from' => $done['from']];

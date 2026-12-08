@@ -14,7 +14,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ConflictError, RefusedError, createVehicle, deleteVehicle, getPreferences, getVehicle, listCostCentres, listReminders, recordReading, reminderTemplates, savePreferences, updateEntry, updateVehicle } from '../services/api.js'
+import { ConflictError, OfflineError, RefusedError, UnansweredError, createVehicle, deleteVehicle, getPreferences, getVehicle, listCostCentres, listReminders, recordReading, reminderTemplates, savePreferences, updateEntry, updateVehicle } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import { formatDay } from '../utils/dates.js'
@@ -1604,6 +1604,190 @@ describe('the vehicle sheet, editing', () => {
 		expect(emitted(wrapper, 'saved').updated_at).toBe(1700000900)
 	})
 
+	/** Its lost try moved the token the retry carried (docs/ui.md#the-entry-sheet-in-detail). */
+	it.each([
+		['takes the edit as saved when the vehicle read back holds it', 'green', true],
+		['still offers to save anyway when the vehicle read back holds somebody else\'s', 'red', false],
+	])('%s, after a lost answer', async (title, colour, saved) => {
+		vi.mocked(updateVehicle)
+			.mockRejectedValueOnce(new OfflineError('offline'))
+			.mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockImplementation(async () => /** @type {any} */ ({ ...(vi.mocked(updateVehicle).mock.calls[0]?.[0] ?? VEHICLE), color: colour, updated_at: 1700009999 }))
+		const wrapper = await sheet(VEHICLE)
+
+		await field(wrapper, 'Colour').vm.$emit('update:modelValue', 'green')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2)
+		expect(wrapper.emitted('saved')?.[0]?.[0]).toEqual(saved ? expect.objectContaining({ updated_at: 1700009999, color: 'green' }) : undefined)
+		expect(saveButton(wrapper).text()).toBe(saved ? 'Save' : 'Save anyway')
+	})
+
+	/**
+	 * A hidden fleet setting is nobody's choice on this screen: *Save anyway* writes it as re-read, not
+	 * as the sheet opened on, and it shows as re-read once the re-read says the vehicle is shared.
+	 */
+	it.each([
+		['still only its owner uses it', false],
+		['it was shared meanwhile', true],
+	])('saves the hidden fleet settings through the conflict as re-read when %s', async (_, shared) => {
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...SOLO, ever_granted: shared, updated_at: 1700009999, costs_shared: false, booking_approval_rule: 'always', booking_notices: ['returned'],
+		}))
+		const wrapper = await sheet({ ...SOLO, costs_shared: true, booking_approval_rule: 'default', booking_notices: [] })
+
+		await field(wrapper, 'Colour').vm.$emit('update:modelValue', 'green')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({
+			updated_at: 1700009999,
+			color: 'green',
+			costs_shared: false,
+			booking_approval_rule: 'always',
+			booking_notices: ['returned'],
+		}))
+		expect(headings(wrapper).includes('Bookings')).toBe(shared)
+		if (shared) {
+			expect(dropdown(wrapper, APPROVAL).props('modelValue')).toMatchObject({ id: 'always' })
+			expect(toggle(wrapper, 'Drivers and viewers see costs').props('modelValue')).toBe(false)
+		}
+	})
+
+	/** A hidden unit field the same: the gas unit without CNG, the consumption beside an hour counter. */
+	it.each([
+		['the gas unit of a vehicle without CNG as re-read', {}, { gas_unit: 'gge', consumption_unit: 'l_100km' }],
+		['the consumption of an hour counter as re-read', { odo_unit: 'h' }, { gas_unit: 'gge', consumption_unit: 'km_l' }],
+		['units on screen as shown', { energy_types: ['petrol', 'cng'] }, { gas_unit: 'kg', consumption_unit: 'l_100km' }],
+	])('saves %s through the conflict', async (_, opened, sent) => {
+		const vehicle = { ...VEHICLE, gas_unit: 'kg', consumption_unit: 'l_100km', ...opened }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, gas_unit: 'gge', consumption_unit: 'km_l' }))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 1700009999, ...sent }))
+	})
+
+	/** The consumption, hidden beside an hour counter that a conversion made a distance, shows as stored. */
+	it('shows the consumption as re-read once a frozen counter is no hour counter any more', async () => {
+		const frozen = { odo_unit: true, volume_unit: false, gas_unit: false }
+		const vehicle = { ...VEHICLE, odo_unit: 'h', consumption_unit: 'l_100km', units_frozen: frozen }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, odo_unit: 'km', consumption_unit: 'km_l' }))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ odo_unit: 'km', consumption_unit: 'km_l' }))
+	})
+
+	/** The other way round: the re-read makes the counter an hour counter, which hides the consumption. */
+	it('saves the consumption as re-read once a frozen counter became an hour counter', async () => {
+		const vehicle = { ...VEHICLE, odo_unit: 'km', consumption_unit: 'l_100km' }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...vehicle, updated_at: 1700009999, odo_unit: 'h', consumption_unit: 'km_l', units_frozen: { odo_unit: true, volume_unit: false, gas_unit: false },
+		}))
+		const wrapper = await sheet(vehicle)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ odo_unit: 'h', consumption_unit: 'km_l' }))
+	})
+
+	/** Picked while it showed, a unit is the person's choice, and a read does not take it back. */
+	it('keeps a gas unit picked before CNG was taken off', async () => {
+		const vehicle = { ...VEHICLE, energy_types: ['petrol', 'cng'], gas_unit: 'kg' }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...vehicle, updated_at: 1700009999, gas_unit: 'm3' }))
+		const wrapper = await sheet(vehicle)
+		await dropdown(wrapper, 'Gas unit').vm.$emit('update:modelValue', { id: 'gge', label: 'GGE' })
+		await dropdown(wrapper, 'Energy types').vm.$emit('update:modelValue', [{ id: 'petrol', label: 'Petrol' }])
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ energy_types: ['petrol'], gas_unit: 'gge' }))
+	})
+
+	/** A copy older than the one re-read, landing after it, is no news for a hidden field. */
+	it('keeps the hidden fleet settings as re-read when an older copy of the vehicle arrives after', async () => {
+		const opened = { ...SOLO, costs_shared: true }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...opened, updated_at: 1700009999, costs_shared: false }))
+		const wrapper = await sheet(opened)
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		vi.mocked(updateVehicle).mockClear()
+		await wrapper.setProps({ vehicle: { ...opened, updated_at: 1700000500 } })
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({ costs_shared: false }))
+	})
+
+	/** A hidden field that follows a read is nothing typed: the import still takes the sheet's place. */
+	it('still offers the import when a hidden field follows a new read', async () => {
+		const wrapper = await sheet({ ...SOLO, gas_unit: 'kg', booking_approval_rule: 'default' })
+
+		await wrapper.setProps({ vehicle: { ...SOLO, updated_at: 1700009999, gas_unit: 'gge', booking_approval_rule: 'always' } })
+
+		expect(button(wrapper, 'Import from a file…').props('disabled')).toBe(false)
+	})
+
+	/** On screen, a setting is the person's: the re-read does not overwrite it, as no field's value. */
+	it('saves a fleet setting on screen through the conflict as shown', async () => {
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({
+			...VEHICLE, updated_at: 1700009999, costs_shared: false, booking_approval_rule: 'always', booking_notices: ['returned'],
+		}))
+		const wrapper = await sheet({ ...VEHICLE, costs_shared: true, booking_approval_rule: 'default', booking_notices: [] })
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith(expect.objectContaining({
+			updated_at: 1700009999,
+			costs_shared: true,
+			booking_approval_rule: 'default',
+			booking_notices: [],
+		}))
+	})
+
+	/** The first grant from this sheet shows the booking rules; they show as that read has them. */
+	it('shows the fleet settings as the screen read them once the vehicle is shared', async () => {
+		const wrapper = await sheet({ ...SOLO, costs_shared: true, booking_approval_rule: 'default' })
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, costs_shared: false, booking_approval_rule: 'never' } })
+
+		expect(dropdown(wrapper, APPROVAL).props('modelValue')).toMatchObject({ id: 'never' })
+		expect(toggle(wrapper, 'Drivers and viewers see costs').props('modelValue')).toBe(false)
+	})
+
 	/**
 	 * A failed re-read leaves the token stale: the message is the failure, the button unchanged.
 	 */
@@ -1864,6 +2048,164 @@ describe('the vehicle sheet, creating', () => {
 		const reading = /** @type {{client_uuid: string}} */ (vi.mocked(recordReading).mock.calls[0][1]).client_uuid
 		expect(reading).toMatch(/^[0-9a-f-]{36}$/)
 		expect(reading).not.toBe(first.client_uuid)
+	})
+
+	/** The retry answers the vehicle the lost try wrote, so the sheet writes the correction over it. */
+	it('edits a vehicle whose plate was corrected after a lost answer', async () => {
+		const LANDED = { uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ (LANDED))
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(1)
+		expect(updateVehicle).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 8' }))
+		expect(vi.mocked(updateVehicle).mock.calls[0][0]).not.toHaveProperty('client_uuid')
+		expect(emitted(wrapper, 'created')).toMatchObject({ plate: 'M-EV 8', updated_at: 1700000900 })
+	})
+
+	/** The vehicle the lost try wrote stands; only the correction is not in it. */
+	it.each([
+		['is refused', new Error('plate is longer than 32 characters'), 'The field Registration plate takes 32 characters at most.'],
+		['meets a change made elsewhere', new ConflictError('stale'), 'This vehicle was changed somewhere else while you had it open. Saving again writes your values over that change.'],
+	])('says the vehicle is saved already when the correction %s', async (_, refusal, words) => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }))
+		vi.mocked(updateVehicle).mockRejectedValueOnce(refusal)
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe(`${words} This was saved already, without your last changes.`)
+	})
+
+	/** Each retry answers the row afresh, so a change made elsewhere says nothing about the try after it. */
+	it('offers no Save anyway once a later try is refused for another reason', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValue(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7' }))
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('stale'))
+			.mockRejectedValueOnce(new Error('plate is longer than 32 characters'))
+		const wrapper = await sheet()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 7')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await field(wrapper, 'Registration plate').vm.$emit('update:modelValue', 'M-EV 8')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		expect(saveButton(wrapper).text()).toBe('Save anyway')
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenCalledTimes(2)
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The field Registration plate takes 32 characters at most. This was saved already, without your last changes.')
+		expect(saveButton(wrapper).text()).toBe('Try again')
+	})
+
+	/** "Not added" would be untrue: the Reading the lost try wrote stands. */
+	it('says the first reading is saved already when its correction is refused', async () => {
+		vi.mocked(recordReading).mockRejectedValueOnce(new OfflineError('No connection to the server.'))
+			.mockResolvedValue(/** @type {any} */ ({ uuid: 'r-1', updated_at: 7, value: 148320, read_at: 1700000000, read_at_off: 60 }))
+		vi.mocked(updateEntry).mockRejectedValueOnce(new RefusedError('value is not a counter reading', 'invalid'))
+		const wrapper = await sheet()
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.330')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('The server refused this: value is not a counter reading This was saved already, without your last changes.')
+	})
+
+	/** An edit derives no energies from the engine, so the engine the lost try sent stays. */
+	it('keeps the engine after a lost answer, and says why', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+		const wrapper = await sheet()
+		await dropdown(wrapper, 'Engine').vm.$emit('update:modelValue', { id: 'petrol', label: 'Petrol' })
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(true)
+		expect(wrapper.text()).toContain('The last save may have gone through, so the engine stays until a save succeeds.')
+
+		// The vehicle lands; its first Reading does not, so the sheet stays open.
+		vi.mocked(recordReading).mockRejectedValueOnce(new RefusedError('value is not a counter reading', 'invalid'))
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(vi.mocked(createVehicle).mock.calls[1][0]).toMatchObject({ engine: 'petrol' })
+		expect(wrapper.text()).not.toContain('the engine stays')
+	})
+
+	/** A retry does not undo a delete (docs/api.md#retried-creates): the next save is a new vehicle. */
+	it('stays open when the vehicle the lost try wrote was deleted since, and says so', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new UnansweredError('The server answered 502'))
+			.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'v-new', updated_at: 5, plate: 'M-EV 7', deleted_at: 9 }))
+		const wrapper = await sheet()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.emitted('created')).toBeUndefined()
+		expect(updateVehicle).not.toHaveBeenCalled()
+		expect(wrapper.findComponent(NcNoteCard).props('text')).toBe('This is no longer there: it was deleted somewhere else, or your access to it ended.')
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(false)
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+		const sent = vi.mocked(createVehicle).mock.calls.map(([fields]) => /** @type {any} */ (fields).client_uuid)
+		expect(sent[1]).toBe(sent[0])
+		expect(sent[2]).not.toBe(sent[0])
+	})
+
+	it('leaves the engine open after a refusal', async () => {
+		vi.mocked(createVehicle).mockRejectedValueOnce(new RefusedError('plate is longer than 32 characters', 'invalid'))
+		const wrapper = await sheet()
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(dropdown(wrapper, 'Engine').props('disabled')).toBe(false)
+		expect(wrapper.text()).not.toContain('the engine stays')
+	})
+
+	it('edits a first reading corrected after a lost answer, and sends it at the moment first sent', async () => {
+		const LANDED = { uuid: 'r-1', updated_at: 7, value: 148320, read_at: 1700000000, read_at_off: 60 }
+		vi.mocked(recordReading).mockRejectedValueOnce(new OfflineError('No connection to the server.'))
+			.mockResolvedValue(/** @type {any} */ (LANDED))
+		vi.mocked(updateEntry).mockResolvedValue(/** @type {any} */ ({ ...LANDED, value: 148330, updated_at: 8 }))
+		const wrapper = await sheet()
+		await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.320')
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 0, 15, 8, 30) })
+		try {
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+			vi.setSystemTime(new Date(2026, 0, 15, 8, 35))
+			await field(wrapper, 'Counter reading').vm.$emit('update:modelValue', '148.330')
+			await saveButton(wrapper).vm.$emit('click')
+			await flushPromises()
+		} finally {
+			vi.useRealTimers()
+		}
+
+		const [first, second] = vi.mocked(recordReading).mock.calls.map(([, reading]) => /** @type {any} */ (reading))
+		expect(second.read_at).toBe(first.read_at)
+		expect(updateEntry).toHaveBeenCalledWith('v-new', 'odometer', LANDED, expect.objectContaining({ value: 148330, read_at: first.read_at }))
+		expect(emitted(wrapper, 'created').uuid).toBe('v-new')
 	})
 
 	it('writes nothing when the counter is not a counter', async () => {

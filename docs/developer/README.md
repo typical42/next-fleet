@@ -103,7 +103,8 @@ Report a security problem privately, as [SECURITY.md](../../SECURITY.md) says.
 ## The reading path
 
 Read these in order: the map first, then the rules.
-From Architecture on, each one ends with a link to the next.
+Each one ends with a link to the next.
+Between Components and Architecture the links follow the design pages: Domain, Data model, Flows and Lifecycles.
 
 1. [Components](../design/components.md): which part calls which, and one request through all of them.
 2. [Flows](../design/flows.md): the key requests and jobs, step by step.

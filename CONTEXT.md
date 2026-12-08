@@ -235,6 +235,8 @@ _Avoid_: Reservation, appointment, event
 
 **Booker**:
 The person a Booking is for (`user_id`): who takes the car and logs the Trip. Usually its Maker.
+A Booking stands on its Booker's `log`: a write that takes it cancels their `booked` ones, never an
+`out` one (`BookingService::lapse()`). One left without it is only cancelled or declined.
 
 **Maker**:
 Who wrote a Booking (`created_by`). An Approver may make one for a driver: it is the driver's, it
@@ -271,7 +273,7 @@ _Avoid_: Subscription, alert
 
 **Handover**:
 The two moments a Booking changes hands, Check-out and Check-in, each with the counter, the tank or
-battery level and a note. Columns of the Booking, not rows of their own.
+battery level, a note and who gave it. Columns of the Booking, not rows of their own.
 
 **Check-out**:
 Taking the car: the booker's Booking goes from `booked` to `out`, never while another Booking of
@@ -394,7 +396,7 @@ class that owns it.
   one gate every uuid-addressed route passes (`VehicleGate::reach()`).
 - **hold**: lock a row until the transaction ends, by an `UPDATE` that changes nothing, so a second
   writer waits ([concurrency](docs/architecture.md#concurrency); `VehicleMapper::hold()`,
-  `CostCentreLinks::hold()`). In the frontend, `hold()` keeps the settings the server answered.
+  `CostCentreMapper::hold()`, which `CostCentreLinks::hold()` calls for an entry's cost centre). In the frontend, `hold()` keeps the settings the server answered.
 - **settle**: read one counter's chain back, decide every Flag again, and cache the newest Value on
   the Vehicle (`OdometerService::settle()`). `settleAndFind()` also returns the Reading just written.
 - **trail**: write the audit row of a change (`TripService::trail()`, `VehicleService`,
@@ -416,10 +418,8 @@ class that owns it.
   until it is done, so `PendingJob` finishes a run cut short (`Pending`).
 - **on top**: a Close is on top while the Reminder stands where that Close left it and no later
   Close came; taking it back gives the Reminder what the record kept
-  ([reminder engine](docs/architecture.md#reminder-engine); `ReminderEngine::onTop()`).
+  ([reminder engine](docs/architecture.md#reminder-engine); `ReminderCloses::onTop()`, which asks
+  `ReminderEngine::onTop()` whether a recurring Reminder still stands there).
 - **the way back**: the undo the frontend offers after a delete, an import, a paper taken off, a
-  unit change or an edit: one `offer` at a time, taken by `undo()` (`src/store/index.js`).
-- **deleteEntry**: the store's delete of one Entry or Reminder, which keeps the way back
-  (`src/store/index.js`).
-- **runImport**: the store's import of a file, which keeps the way back (`src/store/index.js`).
-- **changeUnits**: the store's Unit Change, which keeps the way back (`src/store/index.js`).
+  unit change or an edit: one `offer` at a time, set by the store action that made the change
+  (`deleteEntry()`, `runImport()`, `changeUnits()`, …) and taken by `undo()` (`src/store/index.js`).

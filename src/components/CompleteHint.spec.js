@@ -9,7 +9,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPreferences, savePreferences, updateVehicle } from '../services/api.js'
+import { ConflictError, OfflineError, getPreferences, getVehicle, savePreferences, updateVehicle } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { usePreferencesStore } from '../store/preferences.js'
 import CompleteHint from './CompleteHint.vue'
@@ -18,6 +18,7 @@ import CompleteHint from './CompleteHint.vue'
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	getPreferences: vi.fn(),
+	getVehicle: vi.fn(),
 	savePreferences: vi.fn(),
 	updateVehicle: vi.fn(),
 }))
@@ -266,5 +267,89 @@ describe('the logbook question', () => {
 		expect(asking(wrapper)).toBeDefined()
 		expect(note(wrapper)?.props('text')).toBe('Changed since you read it')
 		expect(savePreferences).not.toHaveBeenCalled()
+	})
+
+	it('reads the vehicle again after a change made elsewhere, so the next tap carries its token', async () => {
+		const fleet = useVehiclesStore()
+		fleet.upsert(GERMAN)
+		const touched = { ...GERMAN, updated_at: 1700000005, notes: 'tyres' }
+		vi.mocked(updateVehicle).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue(touched)
+		vi.mocked(savePreferences).mockResolvedValue(settings([], [GERMAN.uuid]))
+		const wrapper = await hint(fleet.visible)
+
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+		// As src/App.vue hands the store's fleet down.
+		await wrapper.setProps({ vehicles: fleet.visible })
+
+		expect(getVehicle).toHaveBeenCalledWith(GERMAN.uuid)
+		expect(note(wrapper)?.props('text')).toBe('This vehicle was changed somewhere else meanwhile and has been read again. Switch it on again if you still want to.')
+
+		vi.mocked(updateVehicle).mockResolvedValue({ ...touched, logbook_mode: true, updated_at: 1700000006 })
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+
+		expect(updateVehicle).toHaveBeenLastCalledWith({ uuid: GERMAN.uuid, updated_at: 1700000005, logbook_mode: true })
+		expect(asking(wrapper)).toBeUndefined()
+	})
+
+	it.each([
+		['the mode switched on', { logbook_mode: true }],
+		['no right to edit', { may: ['view', 'log'] }],
+		['another country', { jurisdiction: 'generic' }],
+		['the vehicle sold', { lifecycle: 'disposed' }],
+	])('says nothing more when the read shows %s elsewhere', async (_, changed) => {
+		const fleet = useVehiclesStore()
+		// Still missing a detail, so the other card keeps the hint on screen.
+		const german = { ...GERMAN, vin: undefined }
+		fleet.upsert(german)
+		vi.mocked(updateVehicle).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...german, ...changed, updated_at: 1700000005 })
+		vi.mocked(savePreferences).mockResolvedValue(settings([], [GERMAN.uuid]))
+		const wrapper = await hint(fleet.visible)
+
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+		await wrapper.setProps({ vehicles: fleet.visible })
+
+		expect(asking(wrapper)).toBeUndefined()
+		expect(note(wrapper)).toBeUndefined()
+	})
+
+	it('counts a mode switched on elsewhere as the answer this tap gave', async () => {
+		useVehiclesStore().upsert(GERMAN)
+		vi.mocked(updateVehicle).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...GERMAN, logbook_mode: true, updated_at: 1700000005 })
+		vi.mocked(savePreferences).mockResolvedValue(settings([], [GERMAN.uuid]))
+		const wrapper = await hint([GERMAN])
+
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+
+		expect(savePreferences).toHaveBeenCalledWith({ dismissed_logbook_hints: [GERMAN.uuid] })
+	})
+
+	it('says why the answer was not counted when only the dismissal is refused', async () => {
+		vi.mocked(updateVehicle).mockResolvedValue({ ...GERMAN, logbook_mode: true, updated_at: 1700000005 })
+		vi.mocked(savePreferences).mockRejectedValue(new ConflictError('Changed since you read it'))
+		const wrapper = await hint([GERMAN])
+
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+
+		expect(getVehicle).not.toHaveBeenCalled()
+		expect(note(wrapper)?.props('text')).toBe('This was changed somewhere else meanwhile.')
+	})
+
+	it('says to reload when the vehicle cannot be read again either', async () => {
+		vi.mocked(updateVehicle).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockRejectedValue(new OfflineError('offline'))
+		const wrapper = await hint([GERMAN])
+
+		await button(wrapper, 'Switch Logbook mode on').trigger('click')
+		await flushPromises()
+
+		expect(note(wrapper)?.props('text')).toBe('This vehicle was changed somewhere else meanwhile and could not be read again. Reload the page.')
 	})
 })

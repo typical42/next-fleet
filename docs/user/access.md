@@ -96,6 +96,12 @@ To change or cancel your booking, click **Change** or **Cancel booking**.
 A manager and the owner can do this for all bookings.
 If someone else cancels your booking, you get a notification.
 
+Your bookings end with your right to book.
+When the owner removes your access, makes you a viewer, or takes you out of the group that gave it, or when you leave the vehicle yourself, your bookings that are not taken yet are cancelled.
+You get a notification that says why.
+If you have the vehicle when this happens, the booking stays until you bring the vehicle back: the owner or a manager returns it for you.
+If you can still book the vehicle through another group or grant, your bookings stay.
+
 ### Book for a driver
 
 The owner and the managers can book a vehicle for another user.
@@ -171,11 +177,14 @@ On a booking that is asked back, a new purpose alone is also an answer.
 
 - A waiting booking cannot be taken, even once its time has come.
   The owner and the managers can still answer it.
+- A booking cannot be approved, asked back, changed or taken if the driver can no longer book the vehicle.
+  The list offers only **Decline** or **Cancel booking** for it.
   If it is not approved by its end, it is declined.
 - When the driver sets a new start or end, the booking waits again, also when it was approved.
   When the owner or a manager sets it, the booking is approved.
   A new purpose alone changes nothing on an approved booking.
 - When a vehicle no longer asks for approval, every booking that waits on it is approved.
+  One whose driver can no longer book the vehicle is cancelled, and the driver gets a notification that says why.
   A new option on the vehicle can cause this.
   The switch in **Settings**, switched off, can also cause this.
 - When an administrator gives a vehicle to a new owner, its approval stays as it was.
@@ -191,6 +200,7 @@ On a booking that is asked back, a new purpose alone is also an answer.
 On a vehicle that asks for approval, **Take it now** needs no approval if the car is back by midnight.
 Kept longer, it is a booking that waits like any other.
 The sheet then says so and the button reads **Request**.
+If you move your own booking to start now and end by midnight, it needs no approval either, unless it still waits for an answer.
 
 You can stop one driver from taking the car without approval.
 Do this when you want to approve each use of the car by that driver, also a short one.
@@ -262,6 +272,11 @@ To return it, click **Return the car** on the booking and type the reading and t
 The entry form then opens a trip with the times, the readings and the purpose of the booking.
 Select the **Category** and click **Save**.
 If you close the form, click **Log the trip** on the booking later.
+
+If the connection drops while you take or return the car, click **Try again**.
+When the first try arrived, the app sees that and goes on as if it had answered.
+It knows your first try by your name on the booking, so a handover by somebody else is not taken as yours.
+It keeps the reading of the first try: if you corrected it in between, correct it in the trip.
 
 For photos of the handover, attach them to the booking ([Documents](documents.md)).
 

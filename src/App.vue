@@ -22,6 +22,7 @@ import { listPartners, settingsUrl } from './services/api.js'
 import { useInboxStore } from './store/inbox.js'
 import { useVehiclesStore } from './store/index.js'
 import { usePreferencesStore } from './store/preferences.js'
+import { failureWords } from './utils/failures.js'
 import InboxView from './views/InboxView.vue'
 import OverviewView from './views/OverviewView.vue'
 import PartnersView from './views/PartnersView.vue'
@@ -101,7 +102,7 @@ async function load() {
 	try {
 		await store.load()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		loading.value = false
 	}

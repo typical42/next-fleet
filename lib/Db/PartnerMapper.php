@@ -175,8 +175,8 @@ class PartnerMapper extends BaseMapper {
 	 * The live record in the owner's list that the latest live trip with one of these texts links:
 	 * a spelling the record lost to a rename or a merge still finds it. The text and the owner
 	 * match byte for byte: a case- or accent-blind collation hands back every spelling it counts
-	 * as one. The trips come in pages: the driver
-	 * buffers a whole result, and a renamed record may keep thousands of them.
+	 * as one. The trips come in pages: the driver buffers a whole result, and a renamed record may
+	 * keep thousands of them.
 	 *
 	 * @param non-empty-list<string> $texts
 	 */

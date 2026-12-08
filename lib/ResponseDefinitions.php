@@ -72,6 +72,7 @@ namespace OCA\NextFleet;
  *     ever_granted: bool,
  *     uses_cost_centres: bool,
  *     units_frozen: array{odo_unit: bool, volume_unit: bool, gas_unit: bool},
+ *     unit_change: ?int,
  * }
  *
  * @psalm-type NextFleetReading = array{
@@ -98,6 +99,8 @@ namespace OCA\NextFleet;
  *     started_at_off: int,
  *     ended_at: int,
  *     ended_at_off: int,
+ *     started_at_tz: ?string,
+ *     ended_at_tz: ?string,
  *     start_odo: ?int,
  *     end_odo: ?int,
  *     distance: ?int,
@@ -138,6 +141,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     filled_at: int,
  *     filled_at_off: int,
+ *     filled_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     energy: string,
@@ -163,6 +167,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     filled_at: int,
  *     filled_at_off: int,
+ *     filled_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     energy: string,
@@ -190,6 +195,7 @@ namespace OCA\NextFleet;
  *     type: ?string,
  *     done_at: int,
  *     done_at_off: int,
+ *     done_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     title: string,
@@ -211,6 +217,7 @@ namespace OCA\NextFleet;
  *     type: ?string,
  *     done_at: int,
  *     done_at_off: int,
+ *     done_at_tz: ?string,
  *     odo: ?int,
  *     second_odo: ?int,
  *     title: string,
@@ -230,6 +237,7 @@ namespace OCA\NextFleet;
  *     uuid: string,
  *     spent_at: int,
  *     spent_at_off: int,
+ *     spent_at_tz: ?string,
  *     category: ?string,
  *     amount: int,
  *     vat_rate: ?int,
@@ -254,6 +262,7 @@ namespace OCA\NextFleet;
  *     type: string,
  *     occurred_at: int,
  *     occurred_at_off: int,
+ *     occurred_at_tz: ?string,
  *     odometer?: NextFleetReading,
  *     trip?: NextFleetTrip,
  *     energy?: NextFleetEnergyEntry,
@@ -433,7 +442,8 @@ namespace OCA\NextFleet;
  * (docs/architecture.md#booking-approval). `created_by` differs from `user_id` where an approver
  * booked for the booker, `created_by_name` names who did, and `seen_at` is when the booker
  * confirmed it, null until then and to anyone but the booker and the approvers
- * (docs/architecture.md#booking-for-a-driver).
+ * (docs/architecture.md#booking-for-a-driver). `out_by` and `in_by` name who handed the car over
+ * and who took it back, null until each happens.
  *
  * @psalm-type NextFleetBooking = array{
  *     uuid: string,
@@ -443,21 +453,27 @@ namespace OCA\NextFleet;
  *     starts_at_off: int,
  *     ends_at: int,
  *     ends_at_off: int,
+ *     starts_at_tz: ?string,
+ *     ends_at_tz: ?string,
  *     purpose: ?string,
  *     state: string,
  *     out_at: ?int,
  *     out_at_off: ?int,
+ *     out_at_tz: ?string,
  *     out_odo: ?int,
  *     out_level: ?int,
  *     out_notes: ?string,
+ *     out_by: ?string,
  *     in_at: ?int,
  *     in_at_off: ?int,
+ *     in_at_tz: ?string,
  *     in_odo: ?int,
  *     in_level: ?int,
  *     in_notes: ?string,
+ *     in_by: ?string,
  *     trip_uuid: ?string,
  *     trip_voided: bool,
- *     trip_draft: ?array{started_at: ?int, started_at_off: ?int, ended_at: ?int, ended_at_off: ?int, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string},
+ *     trip_draft: ?array{started_at: ?int, started_at_off: ?int, started_at_tz: ?string, ended_at: ?int, ended_at_off: ?int, ended_at_tz: ?string, start_odo: ?int, end_odo: ?int, purpose: ?string, cost_centre_uuid: ?string},
  *     approval: ?string,
  *     approval_comment: ?string,
  *     approval_by: ?string,
@@ -542,6 +558,10 @@ namespace OCA\NextFleet;
  *     values: int,
  *     unfit: list<array{uuid: string, started_at: int, started_at_off: int, distance: int, counted: int}>,
  * }
+ *
+ * A unit change made: the vehicle in its new units, and the change's id, which its undo names.
+ *
+ * @psalm-type NextFleetUnitChange = array{vehicle: NextFleetVehicle, change: int}
  *
  * What importing a file would do (docs/architecture.md#import). A proposal is one source row as the
  * entry it would become: `fields` by the entry routes' names, in their units, empty when the row is

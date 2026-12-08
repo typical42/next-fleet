@@ -20,6 +20,7 @@ use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\Figures\Gaps;
+use OCA\NextFleet\Service\Figures\LockDelay;
 use OCA\NextFleet\Service\Figures\LogbookPeriods;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Pool\PartnerLinks;
@@ -43,7 +44,7 @@ class TripService {
 
 	/**
 	 * The columns a request may set, each with the setter it reaches and what it has to look
-	 * like - the shape VehicleService::WRITABLE has, for the same reason.
+	 * like, in Field::read()'s kinds. What is missing is the point: a request cannot set it.
 	 *
 	 * `reconciled` is missing on purpose: it marks a Reconciliation Trip, one the app created to
 	 * close a Gap (CONTEXT.md), and a client that could set it could dress a hand-typed trip as
@@ -336,9 +337,9 @@ class TripService {
 
 			$edited = $this->trips->updateChecked($trip, $expectedUpdatedAt);
 			$this->trail($vehicle, $edited, $userId, self::EDITED, $changed, [
-				'late' => $this->late($vehicle, $was, $edited),
+				'late' => $this->late($vehicle, $was, $edited, $changed),
 			], $was);
-			$this->odometer->followEdit($vehicle, $was, $edited);
+			$this->odometer->followEdit($vehicle, $was, $edited, $userId);
 
 			return $edited;
 		}, $this->db);
@@ -347,7 +348,8 @@ class TripService {
 	/**
 	 * Moves one trip's link to a record of the owner's list, or marks it as the deleted record's
 	 * (Trip::linkPartner()), live or voided. The text stays. The change is audited like any edit,
-	 * with the trip's new token, so the export finds no change without a row.
+	 * with the token the trip carries after it (a voided trip keeps its own, TripMapper::relink()),
+	 * so the export finds no change without a row.
 	 *
 	 * For PartnerService and TransferService: inside the caller's transaction, under the hold of
 	 * the trip's vehicle, the trip read under it. The owner's write, so no Entry gate.
@@ -387,21 +389,31 @@ class TripService {
 	/**
 	 * Whether the change arrives after the ruleset's lock delay (`ILogbookRules::lockDelayDays()`).
 	 * It is allowed either way; the trail says which. A void or a restore moves no journey, so it
-	 * passes the trip as both.
+	 * passes the trip as both. A change of links or zones alone is never late: neither is a logbook
+	 * field (Trip::UNPRINTED), and the export prints no line for it.
 	 *
-	 * The delay runs from the earlier of the two ends, as recorded or as restated: an edit that
-	 * re-dates an old trip to yesterday would otherwise restart the clock. A day is 86 400 seconds
-	 * of the server's clock, not the driver's calendar day.
+	 * The ends it had before are read off its trail, as LogbookExport reads them (LockDelay). A
+	 * closure, so trail() reads them only for a row it writes.
+	 *
+	 * @param array<string, array{mixed, mixed}> $changed
+	 * @return \Closure(): bool
 	 */
-	private function late(Vehicle $vehicle, Trip $was, Trip $trip): bool {
-		$rules = $this->jurisdictions->get($vehicle->getJurisdiction())->logbookRules();
-		if ($rules === null) {
-			return false;
-		}
+	private function late(Vehicle $vehicle, Trip $was, Trip $trip, array $changed): \Closure {
+		return function () use ($vehicle, $was, $trip, $changed): bool {
+			$rules = $this->jurisdictions->get($vehicle->getJurisdiction())->logbookRules();
+			if ($rules === null || array_diff_key($changed, array_flip(Trip::UNPRINTED)) === []) {
+				return false;
+			}
 
-		$ended = min($was->getEndedAt(), $trip->getEndedAt());
+			$ends = [$was->getEndedAt(), $trip->getEndedAt()];
+			foreach ($this->audit->findForEntity(Audit::TRIP, (int)$trip->getId()) as $row) {
+				/** @var array<string, array{mixed, mixed}> $fields */
+				$fields = $row->getDiffJson()['fields'] ?? [];
+				$ends = [...$ends, ...array_filter($fields['ended_at'] ?? [], 'is_int')];
+			}
 
-		return $this->time->getTime() > $ended + $rules->lockDelayDays() * 86400;
+			return LockDelay::passed($rules->lockDelayDays(), $this->time->getTime(), $was->getCreatedAt(), $ends);
+		};
 	}
 
 	/**
@@ -420,13 +432,15 @@ class TripService {
 		// the database has it, not from an entity a rolled-back statement already stamped.
 		return $this->atomicRetry(function () use ($userId, $vehicle, $tripUuid, $expectedUpdatedAt): Trip {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$trip = $this->on($vehicle, $this->trips->findByUuid($tripUuid));
+			$trip = $this->on($vehicle, $this->trips->findAnyByUuid($tripUuid));
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $trip->getCreatedBy());
+			if ($trip->getDeletedAt() !== null) {
+				return $trip;
+			}
 			$voided = $this->trips->softDelete($trip, $expectedUpdatedAt);
-			$this->trail($vehicle, $voided, $userId, self::VOIDED, [
-				'deleted_at' => [null, $voided->getDeletedAt()],
-			], ['late' => $this->late($vehicle, $voided, $voided)]);
-			$this->odometer->followTrip($vehicle, $voided);
+			$fields = ['deleted_at' => [null, $voided->getDeletedAt()]];
+			$this->trail($vehicle, $voided, $userId, self::VOIDED, $fields, ['late' => $this->late($vehicle, $voided, $voided, $fields)]);
+			$this->odometer->followTrip($vehicle, $voided, $userId);
 
 			return $voided;
 		}, $this->db);
@@ -451,10 +465,9 @@ class TripService {
 			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $voided->getCreatedBy());
 			$stamp = $voided->getDeletedAt();
 			$back = $this->trips->restoreChecked($voided, $expectedUpdatedAt);
-			$this->trail($vehicle, $back, $userId, self::RESTORED, ['deleted_at' => [$stamp, null]], [
-				'late' => $this->late($vehicle, $back, $back),
-			]);
-			$this->odometer->followTrip($vehicle, $back);
+			$fields = ['deleted_at' => [$stamp, null]];
+			$this->trail($vehicle, $back, $userId, self::RESTORED, $fields, ['late' => $this->late($vehicle, $back, $back, $fields)]);
+			$this->odometer->followTrip($vehicle, $back, $userId);
 
 			return $back;
 		}, $this->db);
@@ -491,13 +504,15 @@ class TripService {
 	 * The author is whoever made the change, never the trip's `created_by`.
 	 *
 	 * @param array<string, array{mixed, mixed}> $fields each changed column as `[before, after]`
-	 * @param array<string, mixed> $carried what the change itself carried, such as that it was late
+	 * @param array<string, mixed> $carried what the change itself carried, such as that it was late;
+	 *                                      a closure is asked only for a row this writes
 	 * @param ?Trip $was the trip before an edit, which may have set off somewhere else
 	 */
 	private function trail(Vehicle $vehicle, Trip $trip, string $userId, string $change, array $fields, array $carried = [], ?Trip $was = null): void {
 		if (!$this->kept($vehicle, $trip, $was)) {
 			return;
 		}
+		$carried = array_map(static fn (mixed $value): mixed => $value instanceof \Closure ? $value() : $value, $carried);
 
 		$row = new Audit();
 		$row->setCreatedBy($userId);
@@ -577,6 +592,8 @@ class TripService {
 			// A null is written too: on an edit it is a field the driver emptied (update()).
 			$trip->$setter($value);
 		}
+		$trip->setStartedAtTz(Field::momentZone('started_at_tz', $fields, $trip->getStartedAtTz(), $trip->getStartedAt(), $trip->getStartedAtOff()));
+		$trip->setEndedAtTz(Field::momentZone('ended_at_tz', $fields, $trip->getEndedAtTz(), $trip->getEndedAt(), $trip->getEndedAtOff()));
 
 		// Rule 5 gives the Reading the moment the journey ended, so a trip that ended before it
 		// began would date the counter earlier than the drive that moved it.

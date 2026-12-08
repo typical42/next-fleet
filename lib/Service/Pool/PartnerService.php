@@ -21,6 +21,7 @@ use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleService;
+use OCA\NextFleet\Service\Figures\LogbookPeriods;
 use OCA\NextFleet\Service\Support\Csv;
 use OCA\NextFleet\Service\Support\Field;
 use OCA\NextFleet\Service\Support\LocalYear;
@@ -63,6 +64,7 @@ class PartnerService {
 		private IDBConnection $db,
 		private LoggerInterface $logger,
 		private UnitDefaults $defaults,
+		private LogbookPeriods $periods,
 	) {
 	}
 
@@ -185,14 +187,20 @@ class PartnerService {
 	 */
 	public function delete(string $userId, string $uuid, int $expectedUpdatedAt): array {
 		return $this->atomicRetry(function () use ($userId, $uuid, $expectedUpdatedAt): array {
-			$partner = $this->current($this->owned($userId, $uuid), $expectedUpdatedAt);
-			$this->hold($userId, $partner);
-			// Read while the record is live, so each trip's change says which record it lost.
-			$linked = $this->trips->findAnyLinking((int)$partner->getId());
-			$gone = $this->erase($partner, $expectedUpdatedAt);
-			$this->relinkAll($userId, $linked, $gone);
+			$partner = $this->owned($userId, $uuid, any: true);
+			if ($partner->getDeletedAt() === null) {
+				$this->hold($userId, $this->current($partner, $expectedUpdatedAt));
+				// Again under the holds, so a delete sent twice at once finds the first one's.
+				$partner = $this->owned($userId, $uuid, any: true);
+			}
+			if ($partner->getDeletedAt() === null) {
+				// Read while the record is live, so each trip's change says which record it lost.
+				$linked = $this->trips->findAnyLinking((int)$partner->getId());
+				$partner = $this->erase($partner, $expectedUpdatedAt);
+				$this->relinkAll($userId, $linked, $partner);
+			}
 
-			return ['uuid' => $gone->getUuid(), 'deleted_at' => (int)$gone->getDeletedAt()];
+			return ['uuid' => $partner->getUuid(), 'deleted_at' => (int)$partner->getDeletedAt()];
 		}, $this->db);
 	}
 
@@ -243,9 +251,15 @@ class PartnerService {
 	public function csv(string $userId, string $uuid, array $fields): array {
 		[$partner, $rows] = $this->tripsOf($userId, $uuid, $fields);
 		$units = $this->defaults->figures($userId, $fields['units'] ?? null);
+		// Each trip under the plate it set off under, as the Fahrtenbuch prints it; one reading of
+		// each vehicle's trail.
+		$plates = [];
+		foreach ($rows as [$vehicle]) {
+			$plates[(int)$vehicle->getId()] ??= $this->periods->plates($vehicle);
+		}
 		$lines = array_map(static fn (array $row): array => [
 			$row[0]->getUuid(),
-			$row[0]->getPlate(),
+			LogbookPeriods::plateAt($plates[(int)$row[0]->getId()], $row[1]->getStartedAt()),
 			$row[1]->getUuid(),
 			LocalYear::wallClock($row[1]->getStartedAt(), $row[1]->getStartedAtOff()),
 			$row[1]->getStartedAtOff(),
@@ -338,13 +352,13 @@ class PartnerService {
 	}
 
 	/**
-	 * A live record of the caller's own list.
+	 * A live record of the caller's own list, or with `$any` a deleted one too.
 	 *
 	 * @throws DoesNotExistException
 	 * @throws AccessDeniedException
 	 */
-	private function owned(string $userId, string $uuid): Partner {
-		$partner = $this->partners->findByUuid($uuid);
+	private function owned(string $userId, string $uuid, bool $any = false): Partner {
+		$partner = $any ? $this->partners->findAnyByUuid($uuid) : $this->partners->findByUuid($uuid);
 		if ($partner->getUserId() !== $userId) {
 			throw new AccessDeniedException();
 		}

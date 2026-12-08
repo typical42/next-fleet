@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Service\Account;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Db\HeldPreferences;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Jurisdiction\IJurisdiction;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
@@ -95,6 +96,7 @@ class PreferencesService {
 		private VehicleService $vehicles,
 		private UnitDefaults $defaults,
 		private IAppConfig $appConfig,
+		private HeldPreferences $held,
 	) {
 	}
 
@@ -106,6 +108,8 @@ class PreferencesService {
 	 * @return Settings
 	 */
 	public function forUser(string $userId): array {
+		$dismissed = $this->held->read($userId, [self::DISMISSED, self::DISMISSED_LOGBOOK, self::DISMISSED_UNITS]);
+
 		return [
 			'preferences' => [
 				// The Country and the units a new vehicle takes, stored or from the locale. A stored
@@ -113,9 +117,9 @@ class PreferencesService {
 				// next vehicle is written under, and a dropdown showing nothing selected says that
 				// more honestly than a silent default would.
 				...$this->defaults->of($userId),
-				self::DISMISSED => $this->dismissed($userId, self::DISMISSED),
-				self::DISMISSED_LOGBOOK => $this->dismissed($userId, self::DISMISSED_LOGBOOK),
-				self::DISMISSED_UNITS => $this->dismissed($userId, self::DISMISSED_UNITS),
+				self::DISMISSED => self::listed($dismissed[self::DISMISSED] ?? ''),
+				self::DISMISSED_LOGBOOK => self::listed($dismissed[self::DISMISSED_LOGBOOK] ?? ''),
+				self::DISMISSED_UNITS => self::listed($dismissed[self::DISMISSED_UNITS] ?? ''),
 				self::RECLAIM_VAT => $this->config->getUserValue($userId, Application::APP_ID, self::RECLAIM_VAT, '0') === '1',
 				self::KPI_PERIOD => $this->period($userId),
 				self::FIGURE_UNITS => $this->figureUnits($userId),
@@ -179,9 +183,10 @@ class PreferencesService {
 				$values[$key] = $unit;
 			}
 		}
+		$dismissals = [];
 		foreach ([self::DISMISSED, self::DISMISSED_LOGBOOK, self::DISMISSED_UNITS] as $key) {
 			if (array_key_exists($key, $fields)) {
-				$values[$key] = json_encode($this->uuids($key, $fields[$key]), JSON_THROW_ON_ERROR);
+				$dismissals[$key] = $this->uuids($key, $fields[$key]);
 			}
 		}
 		foreach ([self::RECLAIM_VAT, Vehicle::OWNER_COST_CENTRES] as $key) {
@@ -228,6 +233,9 @@ class PreferencesService {
 		foreach ($values as $key => $value) {
 			$this->config->setUserValue($userId, Application::APP_ID, $key, $value);
 		}
+		foreach ($dismissals as $key => $sent) {
+			$this->held->change($userId, $key, static fn (string $stored): string => json_encode(self::grown(self::listed($stored), $sent), JSON_THROW_ON_ERROR));
+		}
 		// Written by the vehicles: turned off, it answers what waits on them.
 		if (is_bool($approval)) {
 			$this->vehicles->approveByDefault($userId, $approval);
@@ -237,8 +245,24 @@ class PreferencesService {
 	}
 
 	/**
-	 * The vehicles a dismissal names. The screen sends the whole list back, so this is a replace
-	 * and not an append - and everything in it has to look like the identity of a vehicle
+	 * The stored list with the sent one added. A request names the vehicles it answers, and a
+	 * replace would drop what another tab stored meanwhile; no screen takes a dismissal back. Past
+	 * the bound the oldest give way: a hint answered long ago may ask again, rather than no hint
+	 * ever being dismissed again. Run with the row held (HeldPreferences), so two tabs dismissing
+	 * at once each keep the other's.
+	 *
+	 * @param list<string> $stored
+	 * @param list<string> $sent
+	 * @return list<string>
+	 */
+	private static function grown(array $stored, array $sent): array {
+		$all = array_values(array_unique([...$stored, ...$sent]));
+
+		return array_slice($all, -self::MAX_DISMISSED);
+	}
+
+	/**
+	 * The vehicles a dismissal names. Everything in it has to look like the identity of a vehicle
 	 * (CONTEXT.md), because a preference is not a place to keep whatever a client sends.
 	 *
 	 * @return list<string>
@@ -266,18 +290,17 @@ class PreferencesService {
 
 	/**
 	 * The dismissed hints as they are stored: one JSON array in one config value, because they are
-	 * read and written as a whole and a key per vehicle would be a row per vehicle forever.
-	 * Anything else in there is read as nothing - a value nobody can parse is not a dismissal.
+	 * read and written as a whole and a key per vehicle would be a row per vehicle forever. Read
+	 * from the table, as they are written (HeldPreferences): IConfig would answer what it read
+	 * before this request's own dismissal. Anything but a JSON list is read as nothing: a value
+	 * nobody can parse is not a dismissal.
 	 *
 	 * @return list<string>
 	 */
-	private function dismissed(string $userId, string $key): array {
-		$stored = json_decode(
-			$this->config->getUserValue($userId, Application::APP_ID, $key, '[]'),
-			true,
-		);
+	private static function listed(string $stored): array {
+		$list = json_decode($stored, true);
 
-		return is_array($stored) ? array_values(array_filter($stored, is_string(...))) : [];
+		return is_array($list) ? array_values(array_filter($list, is_string(...))) : [];
 	}
 
 	/**

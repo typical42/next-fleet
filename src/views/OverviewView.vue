@@ -17,6 +17,7 @@ import { nameOf, subtitleOf } from '../utils/words.js'
 import { holderWords } from '../utils/pool.js'
 import { dueWords, fleetByUrgency, light, reminderTitle, stateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle[]>} */
@@ -64,7 +65,7 @@ async function reload() {
 		}
 	} catch (error) {
 		if (mine === asked) {
-			failure.value = error.message
+			failure.value = failureWords(error)
 		}
 	}
 }

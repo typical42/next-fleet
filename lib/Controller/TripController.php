@@ -34,6 +34,11 @@ class TripController extends Controller {
 		parent::__construct($appName, $request);
 	}
 
+	/** TripService does not say whether the vehicle, the trip or the booking it is logged from is gone. */
+	private function missing(): string {
+		return 'No such vehicle, trip or booking';
+	}
+
 	/**
 	 * Answers with the row the server wrote, so the sheet learns what it was given rather than
 	 * assuming what it sent - `reconciled` is not a field a client fills in.

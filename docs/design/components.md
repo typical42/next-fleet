@@ -54,14 +54,14 @@ flowchart LR
     NC["«component»<br/>Nextcloud server"]
     subgraph nextfleet
         Controllers["«component»<br/>Controller, Controller\Ocs"]
-        Jobs["«component»<br/>BackgroundJob<br/>ReminderJob, PendingJob,<br/>GrantNoticeJob, ForgetMemberJob"]
+        Jobs["«component»<br/>BackgroundJob<br/>ReminderJob, PendingJob,<br/>GrantNoticeJob, ForgetMemberJob,<br/>ErasureAgainJob"]
         Commands["«component»<br/>Command<br/>nextfleet:*"]
         Listeners["«component»<br/>Listener<br/>UserDeletedListener,<br/>GroupDeletedListener,<br/>GroupMemberAddedListener,<br/>GroupMemberRemovedListener"]
         Notifier["«component»<br/>Notification\Notifier"]
         Search["«component»<br/>VehicleSearchProvider"]
         Widget["«component»<br/>DueWidget"]
         Migrator["«component»<br/>FleetMigrator"]
-        Repair["«component»<br/>Repair<br/>ErasedPseudonyms,<br/>StrangerRecipients,<br/>UnlinkedPartners"]
+        Repair["«component»<br/>Repair<br/>ErasedPseudonyms,<br/>StrangerRecipients,<br/>UnlinkedPartners,<br/>LapsedBookings,<br/>ReadingAuthors,<br/>InspectionMonthEnds"]
         Service["«component»<br/>Service"]
         Mappers["«component»<br/>Db mappers"]
     end
@@ -81,8 +81,9 @@ flowchart LR
 ### Services by area
 
 Each area is a sub-namespace of `lib/Service`, named under its heading.
-A class drawn in two areas lives in the one its main caller is in.
-`Service\Support` holds the pure helpers every area uses: `Field`, `Csv` and `LocalYear`.
+Its diagram also draws the classes of other areas that call into it or that it calls.
+A class that could fit two areas lives in the one its main caller is in, unless its words are the other area's: `ReminderCloses` has one caller, `MaintenanceService`, but speaks of nothing but reminders, so it lives in `Service\Reminders`.
+`Service\Support` holds the helpers every area uses: the pure `Field`, `Csv` and `LocalYear`, and `Catalogues`, the app's words in a language no request gives.
 
 An arrow is a service another one gets in its constructor.
 An unlabelled arrow into `VehicleGate` is a call of `reach()`.
@@ -120,6 +121,8 @@ flowchart LR
     Closes -->|"findOpen(), reevaluate()"| Reminder
     Trip & Energy & Maintenance & Expense & ImportSvc & Booking & Document & Reminder & Recipient & Grant & Odometer & Vehicle --> Gate
     Preferences -->|the owner's default for bookings| Vehicle
+    Vehicle -->|"approveWaiting()"| Booking
+    Reminder -->|"list()"| Vehicle
     Gate & Vehicle --> Access
     Booking & Document & Recipient & Grant --> Access
 ```
@@ -146,10 +149,12 @@ flowchart LR
     Centre["CostCentreService"]
     Budget["BudgetService"]
     Warnings["BudgetWarnings"]
+    Periods["LogbookPeriods"]
     Trip --> PartnerLinks
     Trip & Energy & Maintenance & Expense & Booking & Vehicle --> CentreLinks
     Partner -->|"relink()"| Trip
     Partner -->|"list()"| Vehicle
+    Partner -->|"the CSV's plates"| Periods
     Centre -->|"list(): the owners a reader reaches"| Vehicle
     Budget --> Gate
     Budget -->|re-arm after a raise| Warnings
@@ -160,6 +165,7 @@ flowchart LR
 In `Service\Figures`.
 What the timeline, the header, the statistics and the exports compute.
 Country rules come from `Jurisdictions` ([numbers](../architecture.md#numbers-consumption-cost-emissions), [reports and exports](../architecture.md#reports-and-exports)).
+`LockDelay` is a static helper: `TripService` stores each change's late flag by it, and `LogbookExport` decides late again by it ([Logbook mode](../architecture.md#logbook-mode)).
 
 ```mermaid
 flowchart TB
@@ -185,9 +191,10 @@ flowchart TB
     Centres & Budget --> Cost
     Cost --> Consumption
     Timeline --> Consumption & Gaps & EnteredBy & Completeness
-    Export --> EnteredBy
+    Export --> EnteredBy & Periods
     Logbook --> EnteredBy & Periods & Completeness & Jurisdictions
-    Claim --> Completeness & Jurisdictions
+    Claim --> Completeness & Periods & Jurisdictions
+    Completeness --> Periods
     Emission & Preferences & Completeness --> Jurisdictions
 ```
 
@@ -252,11 +259,13 @@ flowchart LR
     Access["VehicleAccess"]
     Warnings["BudgetWarnings"]
     Cost["CostService"]
+    Jurisdictions["Jurisdictions"]
     Job --> Notification & Mail & Warnings
     Warnings --> Mail & Zone & Access & Cost
     Closes --> Reminder
     Reminder & Closes & Recipient & Grant & Vehicle --> Notification
     Notification & Mail & Reminder & Closes --> Engine
+    Engine -- "endsMonth()" --> Jurisdictions
     Mail --> Zone
     Grant & Vehicle --> GrantNotices
     Grant --> BookingNotices
@@ -271,6 +280,7 @@ flowchart LR
 
 In `Service\Account`.
 What runs for an account, not a vehicle: erasing, transferring, the admin's check and the client's sync.
+A write that takes `log` from somebody cancels their bookings through `BookingService::lapse()` ([bookings](../architecture.md#bookings)).
 `Pending` records work a failure cut short ([deleting and erasing](../architecture.md#deleting-and-erasing), [sync](../api.md#sync)).
 
 ```mermaid
@@ -280,6 +290,7 @@ flowchart LR
     Check["CheckService"]
     Sync["SyncService"]
     PendingJob["PendingJob"]
+    AgainJob["ErasureAgainJob"]
     Grant["GrantService"]
     GrantNotices["GrantNotices"]
     BookingNotices["BookingNotices"]
@@ -294,11 +305,14 @@ flowchart LR
     Trip["TripService"]
     Erasure --> Grant & GrantNotices & Pending & Epoch
     Erasure -->|"withdraw()"| Vehicle
+    Erasure & Transfer & Grant -->|"lapse()"| Booking
     Transfer --> GrantNotices & BookingNotices & Names & Epoch
     Transfer -->|"relink() into the new owner's lists"| Trip
     Check --> Erasure & Odometer & Pending
     Grant --> Pending
     PendingJob --> Erasure & Grant & Booking
+    Erasure -->|"queues"| AgainJob
+    AgainJob -->|"again()"| Erasure
     Sync -->|"list()"| Vehicle
     Sync --> Grant & Booking & Document & Reminder
 ```

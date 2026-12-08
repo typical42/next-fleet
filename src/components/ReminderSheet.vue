@@ -12,7 +12,7 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 
-import { ConflictError, createReminder, dismissReminder, listReminders, reminderTemplates, snoozeReminder, UnitsChangedError } from '../services/api.js'
+import { ConflictError, dismissReminder, listReminders, NotFoundError, reminderTemplates, snoozeReminder, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { formatDay, parseDay } from '../utils/dates.js'
 import { formatCount, parseWhole } from '../utils/numbers.js'
@@ -20,7 +20,9 @@ import { counterUnitSymbol } from '../utils/unitWords.js'
 import { addDays, addMonths, templateWord } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { retriedCreate, retriedEdit } from '../utils/retried.js'
 import { shownUnits } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -59,6 +61,9 @@ const dueOdo = ref(text(props.reminder?.due_odo))
 const leadOdo = ref(text(props.reminder?.lead_odo))
 const recurMonths = ref(text(props.reminder?.recur_months))
 const recurOdo = ref(text(props.reminder?.recur_odo))
+/** The counters as the sheet filled them in, from the reminder or a template: a field still holding one was not typed. */
+const filled = { dueOdo: dueOdo.value, leadOdo: leadOdo.value, recurOdo: recurOdo.value }
+const COUNTERS = { dueOdo, leadOdo, recurOdo }
 // The column defaults: a month before and on the day (docs/architecture.md#reminder-engine).
 const warnMonthBefore = ref(props.reminder?.warn_month_before ?? true)
 const warnMonthStart = ref(props.reminder?.warn_month_start ?? false)
@@ -69,7 +74,7 @@ const byDate = computed(() => mode.value?.id !== 'odo')
 const byOdo = computed(() => mode.value?.id !== 'date')
 // A template names itself in the reader's language; a stored title would not translate.
 const ownTitle = computed(() => editing.value ? props.reminder.template_key === null : template.value === null)
-const unit = computed(() => counterUnitSymbol(props.vehicle.odo_unit ?? ''))
+const unit = computed(() => counterUnitSymbol(shown.value.odo_unit ?? ''))
 
 const saving = ref(false)
 const failure = ref('')
@@ -112,7 +117,16 @@ const action = computed(() => {
 	return editing.value ? t('nextfleet', 'Save') : t('nextfleet', 'Add reminder')
 })
 
-const note = computed(() => {
+/** The new reminder, one uuid however often it is sent (docs/api.md#retried-creates). */
+const creation = retriedCreate()
+/**
+ * The writes to the reminder, which know their own tries whose answer was lost (retriedEdit()).
+ * One for all three: a lost save that landed moved the token a snooze then carries.
+ */
+const edition = retriedEdit()
+
+/** What the note says about the last save, before what a create that landed adds. */
+const said = computed(() => {
 	if (failure.value) {
 		return { type: 'error', text: failure.value }
 	}
@@ -128,6 +142,11 @@ const note = computed(() => {
 
 	return { type: 'error', text: '' }
 })
+
+// A refused edit after the retry, whatever refused it, leaves the reminder the lost try wrote standing.
+const note = computed(() => (said.value.text !== '' && creation.behind.value
+	? { ...said.value, text: `${said.value.text} ${t('nextfleet', 'This was saved already, without your last changes.')}` }
+	: said.value))
 
 onMounted(async () => {
 	if (editing.value) {
@@ -148,6 +167,10 @@ onMounted(async () => {
  * @param {{id: string, label: string}|null} option - the template picked, or none for an own title
  */
 function chooseTemplate(option) {
+	// An edit keeps the template a reminder was made from, so the one a lost try sent stays.
+	if (creation.unsure.value) {
+		return
+	}
 	template.value = option
 	const chosen = templates.value.find((one) => one.key === option?.id)
 	if (chosen === undefined) {
@@ -156,8 +179,22 @@ function chooseTemplate(option) {
 
 	mode.value = modes.value.find((one) => one.id === chosen.mode) ?? null
 	recurMonths.value = text(chosen.recur_months)
-	recurOdo.value = text(chosen.recur_odo)
-	leadOdo.value = text(chosen.lead_odo)
+	recurOdo.value = filled.recurOdo = text(chosen.recur_odo)
+	leadOdo.value = filled.leadOdo = text(chosen.lead_odo)
+}
+
+/**
+ * A counter the sheet filled in and nobody changed takes the value read again; one typed stays.
+ *
+ * @param {Partial<Record<keyof typeof COUNTERS, string>>} now - the counters as read again
+ */
+function refill(now) {
+	for (const [name, value] of Object.entries(now)) {
+		if (COUNTERS[name].value === filled[name]) {
+			COUNTERS[name].value = value
+		}
+		filled[name] = value
+	}
 }
 
 /**
@@ -235,8 +272,11 @@ async function attempt(work, kind) {
 		} else if (error instanceof UnitsChangedError) {
 			unitsMoved.value = true
 			await reread()
+		} else if (error instanceof NotFoundError && held.value !== null) {
+			// Or its vehicle, which the route names too: rarer, and the banner shows it on its next read.
+			failure.value = t('nextfleet', 'This reminder was deleted somewhere else.')
 		} else {
-			failure.value = REFUSALS[error.message]?.() ?? error.message
+			failure.value = REFUSALS[error.message]?.() ?? failureWords(error)
 		}
 	} finally {
 		saving.value = false
@@ -244,18 +284,35 @@ async function attempt(work, kind) {
 }
 
 /**
- * The vehicle read again after the server said its units changed, and the reminder, whose token a
- * conversion moved. The counters stay as typed for the person to check; the labels follow the
- * vehicle read. A read that fails leaves the old copy, and the next save is refused for it again.
+ * The vehicle read again after the server said its units changed, with what the counters were
+ * filled in from: the reminder, whose counters and token a conversion moved, or the templates,
+ * which state their distances in the vehicle's unit. The counters typed stay for the person to
+ * check (refill()); the labels follow the vehicle read. A read that fails leaves the old units, so
+ * the next save is refused for them again.
  */
 async function reread() {
-	await store.refresh(props.vehicle.uuid)
-	shown.value = store.byUuid.get(props.vehicle.uuid) ?? shown.value
-	if (held.value === null) {
+	const vehicle = await store.refresh(props.vehicle.uuid)
+	if (vehicle === null) {
 		return
 	}
 	try {
-		held.value = (await listReminders(props.vehicle.uuid)).find((one) => one.uuid === held.value?.uuid) ?? held.value
+		if (held.value !== null) {
+			const again = (await listReminders(props.vehicle.uuid)).find((one) => one.uuid === held.value?.uuid)
+			if (again === undefined) {
+				failure.value = t('nextfleet', 'This reminder was deleted somewhere else.')
+				return
+			}
+			held.value = again
+			refill({ dueOdo: text(again.due_odo), leadOdo: text(again.lead_odo), recurOdo: text(again.recur_odo) })
+		} else {
+			// Each template states its distances in the units read again, the one not yet picked too.
+			templates.value = await reminderTemplates(props.vehicle.uuid)
+			const chosen = templates.value.find((one) => one.key === template.value?.id)
+			if (chosen !== undefined) {
+				refill({ leadOdo: text(chosen.lead_odo), recurOdo: text(chosen.recur_odo) })
+			}
+		}
+		shown.value = vehicle
 	} catch {
 		// See above.
 	}
@@ -263,7 +320,8 @@ async function reread() {
 
 /**
  * The reminder under the token that is current. After a refused write it is read back from the
- * list, since there is no read of one reminder alone.
+ * list, since there is no read of one reminder alone. A new one has nothing to read back
+ * (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @return {Promise<import('../services/api.types.js').Reminder|null>} the reminder, or null for a new one
  */
@@ -274,8 +332,8 @@ async function current() {
 			throw new Error(t('nextfleet', 'This reminder was deleted somewhere else.'))
 		}
 		held.value = found
-		refused.value = null
 	}
+	refused.value = null
 
 	return held.value
 }
@@ -284,23 +342,55 @@ async function current() {
 function save() {
 	return attempt(async (reminder) => {
 		const written = { ...fields(), ...shownUnits(shown.value, byOdo.value ? ['odo_unit'] : []) }
-		await (reminder === null
-			? createReminder(props.vehicle.uuid, written)
-			: store.revise(props.vehicle.uuid, 'reminder', reminder, written))
+		if (reminder === null) {
+			await store.createReminder(props.vehicle.uuid, written, creation)
+			return
+		}
+		await store.revise(props.vehicle.uuid, 'reminder', reminder, written, edition)
 		if (written.units !== undefined) {
 			store.measured(props.vehicle.uuid)
 		}
 	}, 'save')
 }
 
-/** @param {string} until - the day the snooze ends */
+/**
+ * Read back, the day tells: the list's `state` is worked out when it is read, and the snooze may
+ * have ended by then.
+ *
+ * @param {string} until - the day the snooze ends
+ */
 function snooze(until) {
-	return attempt((reminder) => snoozeReminder(props.vehicle.uuid, reminder, until), 'other')
+	return attempt((reminder) => edition.send(
+		{ snoozed_until: until },
+		reminder,
+		(row) => snoozeReminder(props.vehicle.uuid, row, until),
+		stored,
+	), 'other')
 }
 
-/** Dismiss this occurrence; a recurring reminder moves on to its next one. */
+/**
+ * Dismiss this occurrence; a recurring reminder moves on to its next one. One that does not recur
+ * is left dismissed, and a retry of it is refused as over before its token is looked at.
+ */
 function skip() {
-	return attempt((reminder) => dismissReminder(props.vehicle.uuid, reminder), 'other')
+	return attempt((reminder) => {
+		const recurs = reminder.recur_months !== null || reminder.recur_odo !== null
+
+		return edition.send(
+			recurs ? { occurrence: reminder.occurrence + 1 } : { state: 'dismissed' },
+			reminder,
+			(row) => dismissReminder(props.vehicle.uuid, row),
+			stored,
+			(error) => error instanceof Error && REFUSALS[error.message] === REFUSALS['this occurrence is over'],
+		)
+	}, 'other')
+}
+
+/**
+ * @return {Promise<import('../services/api.types.js').Reminder|null>} the reminder as the list now holds it, null once it is gone
+ */
+async function stored() {
+	return (await listReminders(props.vehicle.uuid)).find((one) => one.uuid === held.value?.uuid) ?? null
 }
 
 /**
@@ -366,11 +456,14 @@ function text(value) {
 				:options="templateOptions"
 				:input-label="t('nextfleet', 'Reminder')"
 				:placeholder="t('nextfleet', 'Own title')"
-				:disabled="saving"
+				:disabled="saving || creation.unsure.value"
 				label="label"
 				:searchable="false"
 				:calculate-position="placeDropdown"
 				@update:model-value="chooseTemplate" />
+			<p v-if="!editing && creation.unsure.value" class="sheet__held">
+				{{ t('nextfleet', 'The last save may have gone through, so the template stays until a save succeeds.') }}
+			</p>
 			<NcTextField v-if="ownTitle"
 				v-model="title"
 				:label="t('nextfleet', 'Title')"
@@ -465,6 +558,10 @@ function text(value) {
 .sheet {
 	display: grid;
 	gap: calc(var(--default-grid-baseline) * 2);
+}
+
+.sheet__held {
+	color: var(--color-text-maxcontrast);
 }
 
 .sheet__later {

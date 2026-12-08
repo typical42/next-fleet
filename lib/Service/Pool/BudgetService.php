@@ -12,6 +12,7 @@ use OCA\NextFleet\Db\Budget;
 use OCA\NextFleet\Db\BudgetMapper;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\RefusedException;
+use OCA\NextFleet\Service\Entries\Once;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Reminders\BudgetWarnings;
@@ -64,7 +65,7 @@ class BudgetService {
 	/**
 	 * Sets the budget of a year the vehicle has none for yet.
 	 *
-	 * @param array<string, mixed> $fields `year`, `amount` in cents, and `net`
+	 * @param array<string, mixed> $fields `year`, `amount` in cents, and `net`; `client_uuid` optional
 	 * @return NextFleetBudget
 	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user does not own the vehicle
 	 * @throws \OCP\AppFramework\Db\DoesNotExistException
@@ -73,18 +74,27 @@ class BudgetService {
 	 */
 	public function create(string $userId, string $vehicleUuid, array $fields): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::OWN, $vehicleUuid);
-		$year = self::year($fields);
-		[$amount, $net] = self::money($fields);
+		$once = Once::of(
+			$fields,
+			$this->budgets,
+			static fn (Budget $row): bool => $row->getVehicleId() === (int)$vehicle->getId(),
+			static fn (Budget $row): array => $row->jsonSerialize(),
+		);
 
-		return $this->atomicRetry(function () use ($userId, $vehicle, $year, $amount, $net): array {
+		return $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
 			$vehicleId = (int)$vehicle->getId();
 			// Two creates of one year queue here, so the second finds the first.
 			$this->vehicles->hold($vehicleId);
+			// Before the year: the retry's own budget holds it.
+			$once->check();
+			$year = self::year($fields);
+			[$amount, $net] = self::money($fields);
 			self::priced($this->vehicles->findByUuid($vehicle->getUuid())->getCurrency());
 			if ($this->budgets->findYear($vehicleId, $year) !== null) {
 				throw new RefusedException('the vehicle has a budget for ' . $year, self::YEAR_TAKEN);
 			}
 			$budget = new Budget();
+			$once->stamp($budget);
 			$budget->setVehicleId($vehicleId);
 			$budget->setCreatedBy($userId);
 			$budget->setYear($year);
@@ -93,7 +103,7 @@ class BudgetService {
 			$budget->setWarned(0);
 
 			return $this->budgets->insert($budget)->jsonSerialize();
-		}, $this->db);
+		}, $this->db));
 	}
 
 	/**
@@ -141,9 +151,9 @@ class BudgetService {
 
 		$gone = $this->atomicRetry(function () use ($vehicle, $budgetUuid, $expectedUpdatedAt): Budget {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$budget = $this->budgets->findOnVehicle((int)$vehicle->getId(), $budgetUuid);
+			$budget = $this->budgets->findAnyOnVehicle((int)$vehicle->getId(), $budgetUuid);
 
-			return $this->budgets->softDelete($budget, $expectedUpdatedAt);
+			return $budget->getDeletedAt() !== null ? $budget : $this->budgets->softDelete($budget, $expectedUpdatedAt);
 		}, $this->db);
 		$this->warnings->withdraw($gone);
 

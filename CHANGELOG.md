@@ -11,6 +11,7 @@
   The amount, the price per gallon and the tank size stay in gallons.
   Existing vehicles keep litres.
 - CNG has its own unit: kilograms, cubic metres or gasoline gallon equivalents (GGE).
+  A GGE is 5.660 lb of natural gas, which is 2.5673328142 kg, as NIST Handbook 130 defines it.
   The amount and the price per unit of a CNG fill-up use it, and the consumption shows it per 100 km or per 100 mi.
   CNG fill-ups that you recorded before show kilograms.
   Their numbers do not change.
@@ -66,9 +67,10 @@
 - The owner can change the counter unit, the volume unit and the gas unit of a vehicle that holds values: **Edit vehicle**, then **Change units…**.
   Each change keeps the numbers and changes only the unit, or converts each value one time.
   A preview shows the last reading and fill-up before and after, and the trips whose distance no longer agrees with their readings.
-  **Undo** takes the change back until a value in one of the units changes: a new reading, trip or fill-up, a changed counter or amount, or a changed unit or tank size.
+  **Undo** takes the change back until a value in one of the units changes: a new reading, trip or fill-up, a changed counter or amount, a changed unit or tank size, or another unit change.
   A trip's purpose, a deleted entry and the reminders' background checks do not end it.
   If **Undo** is refused, the message names what ended it.
+  A change whose answer was lost on the way is recognised when the vehicle is read again, so **Undo** is offered and a retry is not refused as another user's change.
   After a conversion, the notification of a reminder is sent again with the new number; its mail is not sent again.
   A vehicle that you added before 1.1.0, in units that are not those of your settings, shows a hint with **Change units** and **Keep**.
   A vehicle in Logbook mode cannot convert. Its logbook and print show the change of the unit name as a dated line.
@@ -86,11 +88,13 @@
   A consumption line in `…/statistics` has the new field `amount_unit`, and each trip of a partner the new field `per`.
   `/api/v1/preferences` has the new field `figure_units`: the choice of the Statistics screen.
   The new routes `…/units/preview`, `…/units` and `…/units/undo` change the units of a vehicle; they refuse with the reasons `logbook_kept` and `not_undoable`.
+  `…/units` answers the vehicle and the change's id; `…/units/undo` takes that id as `change`.
   A refused undo has the new field `ended`: `entry`, `edit` or `vehicle`.
   `/api/v1/preferences` has the new fields `dismissed_unit_hints` and `units_since`.
   A write of a reading, a trip, a fill-up, a maintenance record, a reminder, a check-out or a check-in takes the new optional field `units`: the units that the form showed.
   If the units of the vehicle changed since, the write is refused with 412 and the reason `units_changed`.
   A vehicle has the new read-only field `units_frozen`: for `odo_unit`, `volume_unit` and `gas_unit`, whether a change would be refused.
+  For its owner, a vehicle has the new read-only field `unit_change`: the id of its newest unit change, or null when there is none or it was undone.
 - The edit sheet shows a unit that holds values greyed out, with a line that points to **Change units…**.
   A new vehicle type does not change such a counter unit, and the sheet says so.
 - **Statistics** names the unit in **Distance by trip category** and **Distance by driver**, for example **Distance by driver (mi)**.
@@ -105,6 +109,153 @@
   Before, it read 1 234 dinars.
   NextFleet keeps two decimals, so the third decimal rounds half up.
   The field shows the amount that NextFleet saves before you save.
+
+### Fixed
+
+These faults were in 1.0.0.
+Faults in what 1.1.0 adds were fixed before this release and are not listed.
+
+- When somebody saves the file that you import at the same moment, or another write to the vehicle comes at the same moment, the import says so in words, and you can try again.
+  Before, it showed the server's English.
+- When another write comes at the same moment as **Undo** of an import, you can tap **Undo** again.
+  Before, the toast showed the server's English and no **Undo**.
+- When **Undo** finds no connection, you can tap **Undo** again when you are back online.
+  Before, only **Dismiss** was left.
+- When you delete something while **Undo** of an earlier delete is still on its way, the toast keeps the **Undo** of the new delete.
+  Before, it could disappear.
+- When **Undo** fails after you deleted or changed something else, the toast still offers **Undo** of the new change.
+  Before, it showed the failure of the earlier **Undo** instead.
+- When the owner changes the currency of a vehicle while you import into it, nothing is imported.
+  Before, the amounts could stay in the old currency.
+- When you add somebody to the reminder list at the moment their access to the vehicle ends, the list follows the same rule as when you add them afterwards.
+  Before, they could stay on the list and get reminders for a vehicle that they cannot open.
+- When a vehicle goes to a new owner at the moment the old owner gives somebody access, the access is not given.
+  Before, it was given. Access given to the new owner this way counted again after the vehicle went to somebody else.
+- When the owner switches off **Also counts engine hours**, a change to an energy, maintenance or odometer entry keeps its engine hours.
+  Before, the change deleted the hours of an energy or maintenance entry, and it put the hours of an odometer entry on the main counter.
+  The hours also stay when the owner switches them on again while you have the entry open.
+- The German Fahrtenbuch of a vehicle that counts engine hours shows *Betriebsstunden*, and a note says that the counter counts no kilometres.
+  Before, it called the hours kilometres.
+- When you change an entry or a booking in another time zone, its date and time show as where it was made, and stay so.
+  Before, a change moved them to your time zone, so a trip could move to another day or another year of the Fahrtenbuch.
+- When you move the date or time of an entry or a booking that was made in another time zone, it takes that zone's summer or winter time at its new date.
+  Before, a move across the change to summer time kept the old offset, and the time was an hour off.
+  An entry or booking from before this version keeps the old rule.
+  An app sends `<name>_tz`, the time zone a moment was stated in, beside `<name>_off`.
+- When the connection fails while you save a new entry or vehicle, and you correct a value before you try again, the correction is saved.
+  Before, the entry or vehicle could keep the first value without a word, if the first try had arrived. The entry type, and the engine of a new vehicle, now stay until a save goes through.
+- When the connection fails while you save a new reminder, booking, budget or cost centre, or take a car now, **Try again** saves it once, with what you corrected.
+  This also holds for the HU/AU month and year that you type from the sticker.
+  Before, a reminder could be saved twice and remind twice, and a booking, a budget or a cost centre was refused as taken by itself.
+  When the correction is refused, also because somebody changed the row meanwhile, the form says that the row was saved without it, as for a new entry or vehicle.
+- When the connection fails while you attach a document, attaching it again attaches it once.
+  Before, the document could be attached twice.
+- The app sends a new grant under a `client_uuid`, as every other create, so a retry after a lost answer writes nothing and a role changed in between follows as a role change.
+  When the new grant was taken back before the retry, **Give access** says so, and the next click gives access anew.
+  Before, a retry after a lost answer granted again, also when the grant had been taken back meanwhile.
+- When a document cannot be attached or a file cannot be imported, the message also says that the file, the vehicle or the entry or booking it belongs to may have been deleted.
+  Before, it said only that a file shared with you does not work.
+- When the connection fails while you save a new entry or vehicle, and somebody deletes it before you try again, **Try again** says that it is gone, and the next try saves it anew.
+  Before, it could be shown as saved.
+- A new vehicle sent again after the connection failed shows the cost centre fields as a new one does.
+- When you change an energy entry but not its amount or total price, it keeps its price per unit, even when the price and the total do not match, for example after a discount.
+  Before, the price was worked out again from the total.
+  A price per unit that you typed also stays when you change the amount or the total; only a price worked out from the total is worked out again.
+- When you change an energy entry, it keeps the charging place and DC switch that the sheet does not show, as an app may have set them, unless you change the energy or the place.
+  Before, the change deleted them.
+- An app that leaves `unit_price`, `location_kind`, `is_dc` or `second_odo` out of a change keeps the stored value, by the rules in `docs/api.md`; `null` empties it, and works a price out from the total.
+  Before, a field left out was emptied.
+- **Snooze until** takes any day after your today, where you are.
+  Before, the server counted its own day: in the evening west of UTC, the day after today was refused, and soon after midnight east of UTC, today was taken.
+- A snooze lasts until midnight where you snoozed, at the start of the day you picked.
+  Before, it ended at midnight UTC: in New York in winter, at 19:00 the evening before, and a snooze until tomorrow made there in the evening ended at once.
+  An app sends `off` as the offset where that day starts.
+- When an app sends a fill-up again whose price you may not see, the answer no longer marks it as without a price.
+- When an import fails, or you undo an import, sending another import, or the same one, again still gets its first answer.
+  Before, the other import could run a second time and import its rows twice.
+- An import sent again after the connection failed is not imported twice, also on a server without a memory cache.
+  Before, such a server imported it again, and **Undo** no longer took back the first import.
+- When a driver loses the right to book a vehicle, their bookings of it that are not taken yet are cancelled.
+  This is so when the owner removes their access or makes them a viewer, when they leave or are taken out of the group, when the group or their account is deleted, and for the old owner after a transfer.
+  They get a notification that says why, also when they left themselves; a deleted account gets none.
+  A vehicle that they have stays with them until it is returned. Before, the bookings stayed and kept the vehicle blocked, and the driver could no longer cancel them.
+  The update cancels the bookings left from before too, and notifies the driver.
+- When you move your own booking to start now and end by midnight, it needs no approval, as **Take it now** does not, unless it still waits for an answer or the owner made you ask for **Take it now**.
+  Before, it waited for approval.
+- A booking cannot be approved, moved or taken while its driver cannot book the vehicle; it can only be cancelled or declined, and the list offers nothing else for it.
+  Switching approval off cancels it, and tells the driver why.
+- When a driver's access ends, or their account is deleted, at the moment somebody books for them or a vehicle goes to them, the booking or the transfer is refused.
+  Before, it could be saved.
+  This holds too when another request deleted the account an instant before, also for a grant and a notice list.
+- When the connection fails while you book a vehicle, and the owner lays it up or disposes of it before you try again, **Try again** shows the booking.
+  Before, it was refused because the vehicle is not in service, though the booking stood. A booking sent at the moment the vehicle is laid up is refused.
+- Fifteen minutes after an account is deleted, NextFleet erases it once more: a booking, a counter reading or a vehicle saved in its name while it was being deleted gets a random name too, and the booking is cancelled.
+  Before, such a row kept the account's name, and a new account with that name could take it over.
+  A background worker that looked the account up before it was deleted no longer skips this.
+  When this second erasure fails while the first is still running, the hourly job still finishes it; the same holds for a deleted group's revokes.
+  Before, the first to end could take the other off the job's list.
+- When you save an entry that somebody deleted while you had it open, the sheet says that the entry was deleted.
+  Before, it showed "No such vehicle", in English.
+- When you save a vehicle, a partner or a cost centre at the instant somebody deletes it, the sheet says that it is no longer there.
+  Before, it said that it was changed somewhere else. An app gets a 404 where it got a 412.
+- When something is refused because your role changed, your session ended, there were too many requests or the server did not answer, every screen says so in words.
+  Before, it showed the server's English. An app gets a 404 that names the missing row, such as "No such vehicle or fill-up".
+- When the owner adds the counter to a driver's energy or maintenance entry, the counter reading is the driver's, so the driver can answer that the counter was replaced.
+  Before, the driver was refused.
+  The update gives such counter readings saved before back to the driver.
+  If the driver's account was deleted, a counter reading that you add, change or bring back on their trip, energy or maintenance entry is yours, so the question reaches somebody.
+- When a partner is merged or deleted, or a vehicle goes to a new owner, **Undo** of a trip that you voided still works.
+  Before, it was refused.
+- The personal data export treats a vehicle in its owner's trash as one that you can no longer see.
+  Before, it showed your reminders and the bookings that you answered on it in full.
+- The personal data export shows the access and the reminder and booking lists that you set up on a vehicle only while you may see them in NextFleet: the access while you own the vehicle, the lists while you may edit it. Your own place on a list shows while you can see the vehicle.
+  Before, a former owner or a manager made a viewer got them in full, as somebody else had changed them since.
+- The personal data export says in your language why it leaves out the rest of a row.
+  Before, it said so in English.
+- Someone who chose formal German (`de_DE`) gets reminder mails, budget warnings, the personal data export and notifications from background jobs in German, also on Nextcloud 31. There it is the informal German, because Nextcloud 31 cannot load the formal one by name.
+  Before, they came in the server's default language.
+- Someone whose language NextFleet has no words for gets notifications in the server's default language, else in English, as mails already did.
+  Before, a notification could come in the language of whoever caused it.
+- When you dismiss a hint in one browser tab, a hint that you dismissed in another tab stays dismissed, also when both tabs save at the same moment.
+  Before, it could come back.
+  In `/api/v1/preferences`, a write of `dismissed_hints`, `dismissed_logbook_hints` or `dismissed_unit_hints` adds to the stored list and no longer replaces it, so no write takes a dismissal back.
+- When `occ nextfleet:reminders --send` runs at the same moment as the hourly job, each person still gets one reminder mail that day.
+  Before, the day's news could come in two mails.
+- When the vehicle was changed somewhere else before you click **Switch Logbook mode on** on the **Overview**, the next click switches it on.
+  Before, every click was refused until you reloaded the page.
+- On 29 February, **Last 12 months** starts on 1 March of the year before, and the period that it is compared with ends there.
+  Before, both were a day off. On 28 February a year later, the two periods no longer both count 29 February.
+- Under Logbook Mode, the audit trail marks a change to a trip as late exactly when the Fahrtenbuch shows it as *Nachträglich*.
+  Before, the trail could call a change on time when the trip had been entered before it ended, or when its end had been moved later.
+- A trip needs the plate that the vehicle had when the trip started, in the Fahrtenbuch, the mileage claim and the timeline.
+  Before, clearing the plate made every earlier business trip incomplete, and the mileage claim paid nothing for them.
+- The Fahrtenbuch, the mileage claim and the CSV files of a past year show the vehicle as it was in that year: the header and the file name name each plate it had in that year, and the country and vehicle type are the ones at the end of that year.
+  Each line of a partner's CSV names the plate that the vehicle had when the trip started.
+  Before, they used today's plate, country and vehicle type, so a change made later changed the papers of every past year.
+- When you click **Save anyway** in the vehicle sheet of a vehicle that only you use, the cost and booking settings keep the change made somewhere else.
+  Before, the save put back the settings that the sheet had read when it opened, though it did not show them.
+- When a maintenance entry marks the HU/AU as done, the next HU/AU is due at the end of the month that the new sticker names.
+  Before, it was due on the day of the month that the work was done, so it showed as overdue while the sticker was still valid.
+  The update moves an HU/AU that a maintenance entry made due in the middle of a month to the end of that month.
+  A date that you typed stays, and so does one that a skip moved on. To correct such an HU/AU, change its date to the end of the month on the sticker.
+- When the connection fails while you take or return a car, and the first try arrived, **Try again** goes on as if it had answered: a returned car asks for its trip.
+  It knows the first try by who handed the car over, so a handover by somebody else is not taken as yours, and a change of units in between changes nothing.
+  Before, it said that the car was not out, or that the booking was taken meanwhile, and asked for no trip.
+  An app may send the booking's `updated_at` with a check-out or a check-in, which then answers 412 when the booking changed since; a booking has the new fields `out_by` and `in_by`: who handed the car over and who took it back.
+  A cancel or an answer to a request whose reply was lost no longer says that it was not saved when the list shows it saved.
+- When the connection fails while you delete an entry, a reminder, a vehicle, a document or anything else, deleting it again goes through and offers **Undo**.
+  Before, it said that the row was deleted somewhere else, or not removed, and **Undo** was gone. A deleted vehicle stayed in the list until you reloaded the page.
+  The same holds when somebody else deleted it first.
+  When you leave a vehicle and the connection fails, it leaves the list once your access is gone.
+  An app gets a 200 with the deleted row where it got a 404.
+- When the connection fails while you click **Undo**, and the undo arrived, the message closes and the row shows again.
+  When it did not arrive, or the server was too busy, **Undo** stays.
+  For the undo of an edit, when the entry holds its values from before the edit again, the undo counts as done; when it holds other values, the message says that it may have been undone and shows the entry as it is now.
+  Before, **Undo** was gone, and the row stayed hidden until you reloaded the page.
+  An app that undoes an import twice gets the first answer where it got a 409.
+- When the connection fails while you save a change to an entry, a vehicle, a reminder, a booking, a partner, a cost centre or a budget, or snooze or skip a reminder, and the first try arrived, **Try again** sees that your change is saved and takes it as saved.
+  A value that you corrected meanwhile is saved over it.
+  Before, it said that the row was changed somewhere else, and a form offered **Save anyway**, which wrote your values again; a recurring reminder skipped again skipped its next occurrence too.
 
 ## 1.0.0 — 2026-11-26
 

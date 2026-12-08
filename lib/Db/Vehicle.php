@@ -225,6 +225,12 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 	 */
 	private array $unitsFrozen = ['odo_unit' => false, 'volume_unit' => false, 'gas_unit' => false];
 	/**
+	 * The id of the newest unit change (AuditMapper::lastUnitChanges()), null where that is an
+	 * undo, for the owner, who makes them: after a lost answer the client recognises its own change
+	 * by it. Not a column, like `may`.
+	 */
+	private ?int $unitChange = null;
+	/**
 	 * The owner's default for their vehicles' bookings, which a null `bookingApproval` follows
 	 * (VehicleMapper reads it with the row). Not a column, like `may`.
 	 */
@@ -350,6 +356,10 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->unitsFrozen = $unitsFrozen;
 	}
 
+	public function setUnitChange(?int $unitChange): void {
+		$this->unitChange = $unitChange;
+	}
+
 	/** @return array{uuid: string, starts_at: int, starts_at_off: int, ends_at: int, ends_at_off: int, approval: ?string}|null */
 	public function getMyNextBooking(): ?array {
 		return $this->myNextBooking;
@@ -421,14 +431,16 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 			'ever_granted' => $this->everGranted,
 			'uses_cost_centres' => $this->usesCostCentres,
 			'units_frozen' => $this->unitsFrozen,
+			'unit_change' => $this->unitChange,
 		];
 	}
 
 	/**
-	 * `may`, and `book` where BookingService::bookable() takes a booking. A word the screen hides
-	 * by, not an operation - VehicleAccess never sees it. Derived here, at the last moment,
-	 * so an edit that lays the car up answers without it. `'log'` is VehicleAccess::LOG, spelt
-	 * out so an entity does not reach into the service layer.
+	 * `may`, and `book` where BookingService takes a new booking: `log`, and in service, as its
+	 * mayStillBook() asks under the hold. A word the screen hides by, not an operation -
+	 * VehicleAccess never sees it. Derived here, at the last moment, so an edit that lays the car
+	 * up answers without it. `'log'` is VehicleAccess::LOG, spelt out so an entity does not reach
+	 * into the service layer.
 	 *
 	 * @return list<string>
 	 */

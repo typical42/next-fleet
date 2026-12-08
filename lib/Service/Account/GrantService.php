@@ -16,6 +16,7 @@ use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
+use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\Once;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
@@ -66,6 +67,7 @@ class GrantService {
 		private Pending $pending,
 		private LoggerInterface $logger,
 		private SyncEpoch $epoch,
+		private BookingService $pool,
 	) {
 	}
 
@@ -135,6 +137,7 @@ class GrantService {
 	 * @param array<string, mixed> $fields
 	 * @param Once<Access> $once
 	 * @return list<NextFleetGrant>
+	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user no longer owns the vehicle once it is held
 	 * @throws \InvalidArgumentException
 	 */
 	private function insert(string $userId, Vehicle $vehicle, array $fields, Once $once): array {
@@ -146,16 +149,21 @@ class GrantService {
 		}
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
-		/** @var array{?Access, list<string>, ?string} $done */
+		/** @var array{?Access, list<string>, ?string, list<array{\OCA\NextFleet\Db\Booking, bool}>} $done */
 		$done = $this->atomicRetry(function () use ($userId, $vehicle, $grantee, $type, $role, $takeNow, $once): array {
 			$this->vehicles->hold((int)$vehicle->getId());
+			// The access check read the owner before the hold. A transfer to the grantee committed
+			// in between would leave the new owner holding a grant, live once the vehicle moves on.
+			if ($this->vehicles->ownerOf((int)$vehicle->getId()) !== $userId) {
+				throw new \OCA\NextFleet\Exception\AccessDeniedException();
+			}
 			$once->check();
 			$answering = $this->answering($vehicle, $grantee, $type, $role);
 			foreach ($this->grants->findByVehicle((int)$vehicle->getId()) as $one) {
 				if ($one->getGrantee() === $grantee && $one->getGranteeType() === $type) {
 					$was = $one->getRole();
 					$this->recast($one, $role, $takeNow);
-					return [null, $answering, $was];
+					return [null, $answering, $was, $this->lapse($vehicle, $was, $role)];
 				}
 			}
 
@@ -168,9 +176,9 @@ class GrantService {
 			$row->setTakeNow($takeNow ?? true);
 			$row->setCreatedBy($userId);
 
-			return [$this->grants->insert($row), $answering, null];
+			return [$this->grants->insert($row), $answering, null, []];
 		}, $this->db);
-		[$new, $answering, $was] = $done;
+		[$new, $answering, $was, $lapsed] = $done;
 		// After the commit: a notification out before a rollback would go out again.
 		if ($new !== null) {
 			if (!$this->took($new)) {
@@ -179,6 +187,7 @@ class GrantService {
 			$this->notices->tell($vehicle, $new);
 		}
 		$this->bookingNotices->tellWaiting($vehicle, $answering);
+		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 		$this->resync($vehicle, $was, $role);
 
 		return $this->of($vehicle);
@@ -201,16 +210,18 @@ class GrantService {
 
 		/** @var list<string> $answering */
 		/** @var string $was */
-		[$answering, $was] = $this->atomicRetry(function () use ($vehicle, $grantUuid, $role, $takeNow): array {
+		/** @var list<array{\OCA\NextFleet\Db\Booking, bool}> $lapsed */
+		[$answering, $was, $lapsed] = $this->atomicRetry(function () use ($vehicle, $grantUuid, $role, $takeNow): array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$grant = $this->grants->findOnVehicle((int)$vehicle->getId(), $grantUuid);
 			$answering = $this->answering($vehicle, $grant->getGrantee(), $grant->getGranteeType(), $role);
 			$was = $grant->getRole();
 			$this->recast($grant, $role, $takeNow);
 
-			return [$answering, $was];
+			return [$answering, $was, $this->lapse($vehicle, $was, $role)];
 		}, $this->db);
 		$this->bookingNotices->tellWaiting($vehicle, $answering);
+		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 		$this->resync($vehicle, $was, $role);
 
 		return $this->of($vehicle);
@@ -227,19 +238,25 @@ class GrantService {
 	public function revoke(string $userId, string $vehicleUuid, string $grantUuid): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::OWN, $vehicleUuid);
 
-		/** @var list<string> $pruned */
-		/** @var string $was */
-		[$pruned, $was] = $this->atomicRetry(function () use ($vehicle, $grantUuid): array {
+		/** @var array{list<string>, string, list<array{\OCA\NextFleet\Db\Booking, bool}>}|null $revoked */
+		$revoked = $this->atomicRetry(function () use ($vehicle, $grantUuid): ?array {
 			$this->vehicles->hold((int)$vehicle->getId());
-			$grant = $this->grants->findOnVehicle((int)$vehicle->getId(), $grantUuid);
+			$grant = $this->grants->findAnyOnVehicle((int)$vehicle->getId(), $grantUuid);
+			if ($grant->getDeletedAt() !== null) {
+				return null;
+			}
 			$saw = $this->seeing($vehicle);
 			$this->grants->softDelete($grant, $grant->getUpdatedAt());
 
-			return [$this->prune($vehicle, $saw), $grant->getRole()];
+			return [$this->prune($vehicle, $saw), $grant->getRole(), $this->lapse($vehicle, $grant->getRole(), null)];
 		}, $this->db);
-		$this->notices->withdraw($grantUuid);
-		$this->unremind((int)$vehicle->getId(), $pruned);
-		$this->resync($vehicle, $was, null);
+		if ($revoked !== null) {
+			[$pruned, $was, $lapsed] = $revoked;
+			$this->notices->withdraw($grantUuid);
+			$this->unremind((int)$vehicle->getId(), $pruned);
+			$this->pool->tellLapsed($vehicle, $lapsed, $userId);
+			$this->resync($vehicle, $was, null);
+		}
 
 		return $this->of($vehicle);
 	}
@@ -258,7 +275,8 @@ class GrantService {
 
 		/** @var Access $grant */
 		/** @var list<string> $pruned */
-		[$grant, $pruned] = $this->atomicRetry(function () use ($userId, $vehicle): array {
+		/** @var list<array{\OCA\NextFleet\Db\Booking, bool}> $lapsed */
+		[$grant, $pruned, $lapsed] = $this->atomicRetry(function () use ($userId, $vehicle): array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			// No group ids: only the row in their own name.
 			$grant = $this->grants->findGrants((int)$vehicle->getId(), $userId, [])[0]
@@ -266,10 +284,11 @@ class GrantService {
 			$saw = $this->seeing($vehicle);
 			$this->grants->softDelete($grant, $grant->getUpdatedAt());
 
-			return [$grant, $this->prune($vehicle, $saw)];
+			return [$grant, $this->prune($vehicle, $saw), $this->lapse($vehicle, $grant->getRole(), null)];
 		}, $this->db);
 		$this->notices->withdraw($grant->getUuid());
 		$this->unremind((int)$vehicle->getId(), $pruned);
+		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 		$this->resync($vehicle, $grant->getRole(), null);
 
 		return $this->holding($userId, $vehicle);
@@ -279,6 +298,8 @@ class GrantService {
 	 * Takes every grant off a vehicle whose owner is erased, by revoking's rules. In the caller's
 	 * transaction and under its hold, so the vehicle closes with them (ErasureService::erase()).
 	 * Whom it prunes needs no withdrawal of its own: the vehicle's close withdraws every notice.
+	 * Nor are bookings cancelled (BookingService::lapse()): a closed vehicle is nobody's to book,
+	 * and nobody is left who could bring it back.
 	 *
 	 * @return list<string> the grants revoked, whose notices the caller withdraws after its commit
 	 */
@@ -323,7 +344,7 @@ class GrantService {
 	 *                        under the same id
 	 */
 	public function forgetGroup(string $groupId, ?int $since = null): void {
-		$this->pending->begin(Pending::GROUP, $groupId);
+		$mark = $this->pending->begin(Pending::GROUP, $groupId, $since);
 		$this->bookingRecipients->deleteEverywhere(Access::GROUP, $groupId, $since);
 		$members = $this->members[$groupId] ?? null;
 		unset($this->members[$groupId]);
@@ -332,7 +353,7 @@ class GrantService {
 				$this->revokeGone($grant, $members);
 			}
 		}
-		$this->pending->end(Pending::GROUP, $groupId);
+		$this->pending->end($mark);
 	}
 
 	/**
@@ -387,14 +408,16 @@ class GrantService {
 			try {
 				/** @var Vehicle $vehicle */
 				/** @var list<string> $pruned */
-				[$vehicle, $pruned] = $this->atomicRetry(function () use ($grant, $userId): array {
+				/** @var list<array{\OCA\NextFleet\Db\Booking, bool}> $lapsed */
+				[$vehicle, $pruned, $lapsed] = $this->atomicRetry(function () use ($grant, $userId): array {
 					$vehicleId = $grant->getVehicleId();
 					$this->vehicles->hold($vehicleId);
 					$vehicle = $this->vehicles->findAnyById($vehicleId);
 
-					return [$vehicle, $this->prune($vehicle, [$userId])];
+					return [$vehicle, $this->prune($vehicle, [$userId]), $this->lapse($vehicle, $grant->getRole(), null)];
 				}, $this->db);
 				$this->unremind($grant->getVehicleId(), $pruned);
+				$this->pool->tellLapsed($vehicle, $lapsed, '');
 				// The group's grant stands, but no longer for this member.
 				$this->resync($vehicle, $grant->getRole(), null);
 			} catch (\Throwable $e) {
@@ -416,14 +439,15 @@ class GrantService {
 		/** @var Vehicle|null $vehicle */
 		/** @var list<string> $pruned */
 		/** @var ?string $was */
-		[$vehicle, $pruned, $was] = $this->atomicRetry(function () use ($grant, $members): array {
+		/** @var list<array{\OCA\NextFleet\Db\Booking, bool}> $lapsed */
+		[$vehicle, $pruned, $was, $lapsed] = $this->atomicRetry(function () use ($grant, $members): array {
 			$vehicleId = $grant->getVehicleId();
 			$this->vehicles->hold($vehicleId);
 			// Read again under the hold, for a token no owner's revoke has moved since.
 			try {
 				$grant = $this->grants->findOnVehicle($vehicleId, $grant->getUuid());
 			} catch (DoesNotExistException) {
-				return [null, [], null];
+				return [null, [], null, []];
 			}
 			$vehicle = $this->vehicles->findAnyById($vehicleId);
 			$saw = $members === null
@@ -431,11 +455,12 @@ class GrantService {
 				: [...$this->seeing($vehicle), ...$members];
 			$this->grants->softDelete($grant, $grant->getUpdatedAt());
 
-			return [$vehicle, $this->prune($vehicle, $saw), $grant->getRole()];
+			return [$vehicle, $this->prune($vehicle, $saw), $grant->getRole(), $this->lapse($vehicle, $grant->getRole(), null)];
 		}, $this->db);
 		$this->notices->withdraw($grant->getUuid());
 		$this->unremind($grant->getVehicleId(), $pruned);
 		if ($vehicle !== null) {
+			$this->pool->tellLapsed($vehicle, $lapsed, '');
 			$this->resync($vehicle, $was, null);
 		}
 	}
@@ -453,10 +478,7 @@ class GrantService {
 		$pruned = $this->atomicRetry(function () use ($grant): ?array {
 			$vehicleId = $grant->getVehicleId();
 			$this->vehicles->hold($vehicleId);
-			$exists = $grant->getGranteeType() === Access::USER
-				? $this->users->userExists($grant->getGrantee())
-				: $this->groups->groupExists($grant->getGrantee());
-			if ($exists) {
+			if ($this->names->existsNow($grant->getGranteeType() === Access::USER ? Access::USER : Access::GROUP, $grant->getGrantee())) {
 				return null;
 			}
 			$vehicle = $this->vehicles->findAnyById($vehicleId);
@@ -584,6 +606,17 @@ class GrantService {
 		foreach ($pruned as $userId) {
 			$this->reminderNotices->withdrawFrom($vehicleId, $userId);
 		}
+	}
+
+	/**
+	 * Cancels what a grant going from role `$was` to `$is` (null for none) takes the right to book
+	 * from (BookingService::lapse()). Only one that took `log` can. In the caller's transaction,
+	 * after the grant's write.
+	 *
+	 * @return list<array{\OCA\NextFleet\Db\Booking, bool}> for BookingService::tellLapsed() once the caller has committed
+	 */
+	private function lapse(Vehicle $vehicle, ?string $was, ?string $is): array {
+		return self::covers(VehicleAccess::LOG, $was) && !self::covers(VehicleAccess::LOG, $is) ? $this->pool->lapse($vehicle) : [];
 	}
 
 	/**

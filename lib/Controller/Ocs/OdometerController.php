@@ -41,6 +41,11 @@ class OdometerController extends OCSController {
 		parent::__construct($appName, $request);
 	}
 
+	/** OdometerService does not say whether the vehicle or its reading is gone. */
+	private function missing(): string {
+		return 'No such vehicle or reading';
+	}
+
 	/**
 	 * List a vehicle's Readings
 	 *
@@ -115,7 +120,7 @@ class OdometerController extends OCSController {
 	 * @param int|null $read_at required: when, unix seconds
 	 * @param int|null $read_at_off required: its UTC offset in minutes
 	 * @param int|null $value required: the counter as read
-	 * @param string|null $counter main, or second for the engine hours; main when left out
+	 * @param string|null $counter main, or second for the engine hours; left out, the Reading keeps its own
 	 * @param array{odo_unit?: string, volume_unit?: string, gas_unit?: string}|null $units the vehicle's units as the form showed them; a unit that changed since refuses the write
 	 * @return DataResponse<Http::STATUS_OK, NextFleetReading, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
 	 * @throws OCSForbiddenException the caller may not edit this Reading

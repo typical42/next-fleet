@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Service\Entries;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Db\BaseEntity;
+use OCA\NextFleet\Db\BaseMapper;
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\Expense;
@@ -22,6 +24,7 @@ use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
+use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Import\CsvReader;
 use OCA\NextFleet\Import\Duplicates;
@@ -34,8 +37,6 @@ use OCA\NextFleet\Service\Units\Units;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
-use OCP\ICache;
-use OCP\ICacheFactory;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -51,11 +52,8 @@ class ImportService {
 	/** What a preview shows of the rows; the counts cover them all. */
 	public const SAMPLE = 50;
 
-	/** How long an import's answer is remembered for a retry of the same request. */
-	private const REMEMBERED = 3600;
-
-	/** The last import per vehicle, so one sent again is answered and not imported twice. */
-	private ICache $answers;
+	/** How long the same request sent again is a retry; later it is a new import. */
+	private const RETRIED = 3600;
 
 	public function __construct(
 		private VehicleGate $gate,
@@ -72,10 +70,8 @@ class ImportService {
 		private VehicleMapper $vehicles,
 		private AfterCommit $after,
 		private LoggerInterface $logger,
-		ICacheFactory $caches,
 		private ITimeFactory $time,
 	) {
-		$this->answers = $caches->createDistributed(Application::APP_ID . '-import');
 	}
 
 	/**
@@ -147,6 +143,8 @@ class ImportService {
 	 * @throws FileChangedException if the file is not the one the preview read
 	 * @throws ImportRefusedException if the file is not one an import reads
 	 * @throws \OCP\Lock\LockedException while somebody writes the file
+	 * @throws UnitsChangedException if the vehicle's units changed while the file was read
+	 * @throws StaleUpdateException if its currency changed while the file was read
 	 * @throws \InvalidArgumentException if a field or an answer is not one the request takes, a
 	 *                                   question is still open, or an entry service refuses a row
 	 */
@@ -168,10 +166,6 @@ class ImportService {
 			// A decoded request nests no deeper than JSON allows, so only its bytes can fail here.
 			throw new \InvalidArgumentException('a field is not UTF-8 text');
 		}
-		$remembered = $this->remembered($vehicle, $request);
-		if ($remembered !== null) {
-			return $remembered;
-		}
 		[, $proposals] = $this->propose($vehicle, $importer, $recordType, $file, $fields);
 		// Looked up again: the node found before the read keeps the etag it was found with.
 		if ($etag !== $this->files->find($userId, OwnFiles::id($fields['file_id'] ?? null))->getEtag()) {
@@ -183,34 +177,39 @@ class ImportService {
 
 		// Marked under the hold, so a row somebody entered since the preview is a duplicate here.
 		// Through AfterCommit: a maintenance row's reminder withdrawals wait for this commit.
-		try {
-			[$answer, $imported] = $this->after->run(function () use ($userId, $vehicle, $proposals, $includeDuplicates, $request): array {
-				$this->vehicles->hold((int)$vehicle->getId());
-				// A twin sent while this one ran has waited here for its commit. Its import landed,
-				// so no unit change since refuses it.
-				$remembered = $this->remembered($vehicle, $request);
-				if ($remembered !== null) {
-					return [$remembered, false];
+		[$answer, $imported] = $this->after->run(function () use ($userId, $vehicle, $proposals, $includeDuplicates, $request): array {
+			$this->vehicles->hold((int)$vehicle->getId());
+			$since = $this->time->getTime();
+			[$uuids, $landed] = $this->own($vehicle, $userId, $request, $proposals->all, $since - self::RETRIED);
+			$all = $this->marked($vehicle, $proposals->all, $uuids);
+			$counts = self::outcomeCounts($all, $includeDuplicates)[0];
+			// A retry, or a twin that waited here for the first try's commit. That import landed,
+			// so no unit change since refuses it. Its rows say what it created, whatever was entered
+			// or deleted since; with duplicates left out, the other readable rows were duplicates.
+			if ($landed !== null) {
+				$counts['creates'] = count($landed);
+				if (!$includeDuplicates) {
+					$counts['duplicate'] += $counts['new'] - count($landed);
+					$counts['new'] = count($landed);
 				}
-				$this->refuseMovedUnits($vehicle);
-				$since = $this->time->getTime();
-				$all = $this->marked($vehicle, $proposals->all);
-				$created = $this->odometer->batch($vehicle, fn (): array => array_map(
-					fn (Proposal $proposal): array => ['type' => $proposal->kind, 'uuid' => $this->write($vehicle, $userId, $proposal)],
-					array_values(array_filter($all, static fn (Proposal $proposal): bool => $proposal->creates($includeDuplicates))),
-				));
-				$this->restamp($vehicle, $since);
-				$answer = ['counts' => self::outcomeCounts($all, $includeDuplicates)[0], 'created' => $created];
-				// Before the commit, so the twin finds it once the hold is free.
-				$this->answers->set((string)$vehicle->getId(), ['request' => $request, 'answer' => $answer], self::REMEMBERED);
 
-				return [$answer, true];
+				return [['counts' => $counts, 'created' => $landed], false];
+			}
+			$this->refuseMovedUnits($vehicle);
+			$created = $this->odometer->batch($vehicle, function () use ($vehicle, $userId, $all, $uuids, $includeDuplicates): array {
+				$created = [];
+				foreach ($all as $index => $proposal) {
+					if ($proposal->creates($includeDuplicates)) {
+						$created[] = ['type' => $proposal->kind, 'uuid' => $this->write($vehicle, $userId, $proposal, $uuids[$index])];
+					}
+				}
+
+				return $created;
 			});
-		} catch (\Throwable $e) {
-			// Nothing was written, so the answer remembered names nothing.
-			$this->answers->remove((string)$vehicle->getId());
-			throw $e;
-		}
+			$this->restamp($vehicle, $since);
+
+			return [['counts' => $counts, 'created' => $created], true];
+		});
 
 		if ($imported) {
 			// docs/security.md#what-is-logged
@@ -230,8 +229,11 @@ class ImportService {
 	/**
 	 * The proposals were converted into the units the vehicle had when it was read. A unit change
 	 * that committed since gives each number the meaning of another unit, so nothing is written.
+	 * Their amounts were checked against its currency, which no write changes once the vehicle
+	 * has costs: one changed since is a 412, and a new import reads the file against it.
 	 *
 	 * @throws UnitsChangedException
+	 * @throws StaleUpdateException if the currency changed
 	 */
 	private function refuseMovedUnits(Vehicle $read): void {
 		/** @var Vehicle $held */
@@ -239,38 +241,79 @@ class ImportService {
 		if ([$held->getOdoUnit(), $held->getVolumeUnit(), $held->getGasUnit()] !== [$read->getOdoUnit(), $read->getVolumeUnit(), $read->getGasUnit()]) {
 			throw new UnitsChangedException('The units of the vehicle changed while the file was read');
 		}
+		if ($held->getCurrency() !== $read->getCurrency()) {
+			throw new StaleUpdateException('The currency of the vehicle changed while the file was read');
+		}
 	}
 
 	/**
-	 * The answer of the vehicle's last import, if it was this request and every entry it names is
-	 * still live. An attempt rolled back after it remembered its answer named entries that never
-	 * were; an entry deleted since is one a second import should bring back.
+	 * The uuid each proposal's entry takes, and the entries of an earlier try of this request if
+	 * one landed. Each try of a request takes its uuids from the request and the row's place in
+	 * the file, so a retry finds its own (docs/architecture.md#import). An import commits whole,
+	 * so a try's uuids are all free, or all taken by the rows it wrote. Once one of those rows is
+	 * deleted, is no longer the caller's, or was written before `$after`, the request is imported
+	 * anew under the next try's. Where restored rows make an older try whole again, the newest
+	 * whole one is the try that landed last.
 	 *
-	 * @return Result|null
+	 * @param list<Proposal> $proposals
+	 * @return array{list<string>, list<array{type: value-of<Proposal::KINDS>, uuid: string}>|null}
 	 */
-	private function remembered(Vehicle $vehicle, string $request): ?array {
-		$remembered = $this->answers->get((string)$vehicle->getId());
-		if (!is_array($remembered) || ($remembered['request'] ?? null) !== $request) {
-			return null;
-		}
-		/** @var Result $answer */
-		$answer = $remembered['answer'];
-		$byKind = [];
-		foreach ($answer['created'] as ['type' => $kind, 'uuid' => $uuid]) {
-			$byKind[$kind][] = $uuid;
-		}
-		foreach ($byKind as $kind => $uuids) {
-			if ($this->rows($kind)->countLive((int)$vehicle->getId(), $uuids) !== count($uuids)) {
-				return null;
+	private function own(Vehicle $vehicle, string $userId, string $request, array $proposals, int $after): array {
+		$vehicleId = (int)$vehicle->getId();
+		$landed = null;
+		for ($try = 0; ; $try++) {
+			$uuids = [];
+			$byKind = [];
+			foreach ($proposals as $index => $proposal) {
+				$uuids[$index] = self::uuid($vehicleId, $request, $try, $index);
+				$byKind[$proposal->kind][] = $uuids[$index];
+			}
+			$found = [];
+			foreach ($byKind as $kind => $ofKind) {
+				foreach ($this->rows($kind)->findAnyByUuids($ofKind) as $row) {
+					$found[$row->getUuid()] = $row;
+				}
+			}
+			if ($found === []) {
+				return $landed ?? [$uuids, null];
+			}
+			$whole = array_filter($found, static fn (Energy|Maintenance|Expense|OdoReading $row): bool => $row->getVehicleId() === $vehicleId
+				&& $row->getDeletedAt() === null && $row->getCreatedBy() === $userId && $row->getCreatedAt() >= $after);
+			if (count($whole) === count($found)) {
+				$created = [];
+				foreach ($proposals as $index => $proposal) {
+					if (isset($found[$uuids[$index]])) {
+						$created[] = ['type' => $proposal->kind, 'uuid' => $uuids[$index]];
+					}
+				}
+				$landed = [$uuids, $created];
 			}
 		}
+	}
 
-		return $answer;
+	/**
+	 * A uuid in the shape the server's own have, from one try's request and one row's place.
+	 * Version 8, RFC 9562's for a uuid built its own way.
+	 */
+	private static function uuid(int $vehicleId, string $request, int $try, int $index): string {
+		$hex = hash('sha256', $vehicleId . ':' . $request . ':' . $try . ':' . $index);
+		$hex[12] = '8';
+		$hex[16] = '89ab'[hexdec($hex[16]) % 4];
+
+		return implode('-', [
+			substr($hex, 0, 8),
+			substr($hex, 8, 4),
+			substr($hex, 12, 4),
+			substr($hex, 16, 4),
+			substr($hex, 20, 12),
+		]);
 	}
 
 	/**
 	 * Takes back what one import created, named by the list its answer carried: all of it or
-	 * nothing, each entry as its delete route would (docs/architecture.md#import).
+	 * nothing, each entry as its delete route would (docs/architecture.md#import). Sent again
+	 * after its answer was lost, it finds every entry deleted and answers as it did, writing
+	 * nothing (docs/api.md#retried-deletes).
 	 *
 	 * @param array<string, mixed> $fields `created`, the import's answer's list
 	 * @return Undone
@@ -285,6 +328,9 @@ class ImportService {
 
 		$undone = $this->after->run(function () use ($userId, $vehicle, $created): array {
 			$this->vehicles->hold((int)$vehicle->getId());
+			if ($this->undone($vehicle, $userId, $created)) {
+				return ['undone' => count($created)];
+			}
 			$since = $this->time->getTime();
 			$this->odometer->batch($vehicle, function () use ($userId, $vehicle, $created): void {
 				foreach ($created as ['type' => $kind, 'uuid' => $uuid]) {
@@ -295,9 +341,8 @@ class ImportService {
 
 			return ['undone' => count($created)];
 		});
-		// The import it took back is no answer to a retry any more: its entries are gone.
-		$this->answers->remove((string)$vehicle->getId());
 
+		// Its entries deleted, the import sent again is a new one (own()).
 		return $undone;
 	}
 
@@ -340,6 +385,31 @@ class ImportService {
 
 		/** @var list<array{type: value-of<Proposal::KINDS>, uuid: string}> */
 		return $created;
+	}
+
+	/**
+	 * Whether every entry named is one of the caller's, deleted, that the caller may delete: an
+	 * undo that landed. Under the vehicle's hold, so a retry that overlaps the undo finds its
+	 * deletes. The first live entry ends the search, so a fresh undo costs one read.
+	 *
+	 * @param list<array{type: value-of<Proposal::KINDS>, uuid: string}> $created
+	 * @throws \OCA\NextFleet\Exception\AccessDeniedException if the user may no longer delete one
+	 */
+	private function undone(Vehicle $vehicle, string $userId, array $created): bool {
+		foreach ($created as ['type' => $kind, 'uuid' => $uuid]) {
+			try {
+				$entry = $this->rows($kind)->findAnyOnVehicle((int)$vehicle->getId(), $uuid);
+			} catch (DoesNotExistException) {
+				return false;
+			}
+			if ($entry->getDeletedAt() === null || $entry->getCreatedBy() !== $userId
+				|| ($entry instanceof OdoReading && $entry->getSourceType() !== OdoReading::MANUAL)) {
+				return false;
+			}
+			$this->gate->change($userId, VehicleAccess::DELETE, $vehicle, $entry->getCreatedBy());
+		}
+
+		return true;
 	}
 
 	/**
@@ -478,16 +548,17 @@ class ImportService {
 	/**
 	 * One proposal through its entry service, as the entry sheet would send it.
 	 *
+	 * @param string $uuid the one own() gave it, found free under this hold
 	 * @return string the entry's uuid
 	 * @throws \InvalidArgumentException naming the row, if the service refuses it
 	 */
-	private function write(Vehicle $vehicle, string $userId, Proposal $proposal): string {
+	private function write(Vehicle $vehicle, string $userId, Proposal $proposal, string $uuid): string {
 		try {
 			return match ($proposal->kind) {
-				Proposal::ENERGY => $this->energy->add($vehicle, $userId, $proposal->fields)['uuid'],
-				Proposal::MAINTENANCE => $this->maintenance->add($vehicle, $userId, $proposal->fields)['uuid'],
-				Proposal::EXPENSE => $this->expenses->add($vehicle, $userId, $proposal->fields)['uuid'],
-				Proposal::ODOMETER => $this->odometer->add($vehicle, $userId, $proposal->fields)->getUuid(),
+				Proposal::ENERGY => $this->energy->add($vehicle, $userId, $proposal->fields, self::named($uuid, $this->energyRows))['uuid'],
+				Proposal::MAINTENANCE => $this->maintenance->add($vehicle, $userId, $proposal->fields, self::named($uuid, $this->maintenanceRows))['uuid'],
+				Proposal::EXPENSE => $this->expenses->add($vehicle, $userId, $proposal->fields, self::named($uuid, $this->expenseRows))['uuid'],
+				Proposal::ODOMETER => $this->odometer->add($vehicle, $userId, $proposal->fields, self::named($uuid, $this->readingRows))->getUuid(),
 			};
 		} catch (\InvalidArgumentException $e) {
 			// An importer that hands a service what it refuses is a bug of the importer's; the
@@ -497,18 +568,36 @@ class ImportService {
 	}
 
 	/**
+	 * The uuid as an entry service takes a client's. add() only stamps it, so the checks a
+	 * client's retry needs are never asked.
+	 *
+	 * @template E of BaseEntity
+	 * @param BaseMapper<E> $rows
+	 * @return Once<E>
+	 */
+	private static function named(string $uuid, BaseMapper $rows): Once {
+		return Once::of(['client_uuid' => $uuid], $rows, static fn (): bool => false, static fn (): mixed => null);
+	}
+
+	/**
 	 * Each proposal with a row already there marked a duplicate. A fill-up of an energy the
 	 * vehicle does not take is not refused: the entry sheet takes it and flags it
-	 * (EnergyService::FOREIGN_ENERGY), and so does the import.
+	 * (EnergyService::FOREIGN_ENERGY), and so does the import. The rows of this request's own try
+	 * are no duplicates of it, so a retry counts as its first try did.
 	 *
 	 * @param list<Proposal> $proposals
+	 * @param list<string> $own the uuids of this request's try
 	 * @return list<Proposal>
 	 */
-	private function marked(Vehicle $vehicle, array $proposals): array {
+	private function marked(Vehicle $vehicle, array $proposals, array $own = []): array {
 		$vehicleId = (int)$vehicle->getId();
+		$own = array_flip($own);
 		$live = [];
 		foreach (Duplicates::span($proposals) as $kind => [$from, $to]) {
-			$live = [...$live, ...$this->rows($kind)->findBetween($vehicleId, $from, $to)];
+			$live = [...$live, ...array_filter(
+				$this->rows($kind)->findBetween($vehicleId, $from, $to),
+				static fn (Energy|Maintenance|Expense|OdoReading $row): bool => !isset($own[$row->getUuid()]),
+			)];
 		}
 		$duplicates = Duplicates::of($live);
 

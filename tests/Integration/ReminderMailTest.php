@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\BackgroundJob\ReminderJob;
+use OCA\NextFleet\Db\HeldPreferences;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderReceipt;
@@ -25,6 +26,7 @@ use OCA\NextFleet\Service\Reminders\NotificationService;
 use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCA\NextFleet\Service\Reminders\ReminderService;
 use OCA\NextFleet\Service\Reminders\UserZone;
+use OCA\NextFleet\Service\Support\Catalogues;
 use OCA\NextFleet\Service\Units\UnitChange;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -34,9 +36,9 @@ use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
-use OCP\L10N\IFactory;
 use OCP\Mail\IMailer;
 use OCP\Mail\IMessage;
+use OCP\Security\ISecureRandom;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -48,6 +50,7 @@ use Psr\Log\LoggerInterface;
 class ReminderMailTest extends TestCase {
 	use Accounts;
 	use CountsQueries;
+	use FormalGerman;
 
 	private const OWNER = 'nextfleet-test-mail-owner';
 	/** On the list, with no Vehicle Access: told the plate and title, not given the link. */
@@ -106,9 +109,17 @@ class ReminderMailTest extends TestCase {
 		foreach ($people as $uid) {
 			$manager->markProcessed($manager->createNotification()->setApp(Application::APP_ID)->setUser($uid));
 			\OCP\Server::get(IConfig::class)->deleteUserValue($uid, 'core', 'timezone');
+			\OCP\Server::get(IConfig::class)->setUserValue($uid, 'core', 'lang', self::LANGUAGES[$uid]);
 			\OCP\Server::get(IConfig::class)->deleteUserValue($uid, Application::APP_ID, MailService::CHECKED);
 			$users->get($uid)?->setEnabled(true);
 		}
+		// Past IConfig, as the claim is written (Db\HeldPreferences).
+		$qb = $db->getQueryBuilder();
+		$qb->delete('preferences')
+			->where($qb->expr()->in('userid', $qb->createNamedParameter($people, $qb::PARAM_STR_ARRAY)))
+			->andWhere($qb->expr()->eq('appid', $qb->createNamedParameter(Application::APP_ID)))
+			->andWhere($qb->expr()->eq('configkey', $qb->createNamedParameter(MailService::CLAIMED)));
+		$qb->executeStatement();
 	}
 
 	/** A HU/AU due in four weeks reaches the owner's inbox once, in German. */
@@ -125,6 +136,19 @@ class ReminderMailTest extends TestCase {
 		$this->assertStringContainsString('B-XY 123', $mails[0]['Text']);
 		$this->assertStringContainsString('Hauptuntersuchung (HU/AU) ist am 31.05.2031 fällig', $mails[0]['Text']);
 		$this->assertStringContainsString('vehicle=' . $vehicle->getUuid(), $mails[0]['Text']);
+	}
+
+	/** Core's footer included: the mail has one language from top to bottom. */
+	public function testAFormalGermanAccountGetsAGermanDigest(): void {
+		\OCP\Server::get(IConfig::class)->setUserValue(self::OWNER, 'core', 'lang', 'de_DE');
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'reminder_mail' => 'daily']);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
+
+		$this->runAt('2031-05-03 07:00');
+
+		[$mail] = $this->mails(self::OWNER);
+		$this->assertSame(self::formalOr('Erinnerungen für Ihre Fahrzeuge', 'Erinnerungen für deine Fahrzeuge'), $mail['Subject']);
+		$this->assertStringContainsString(self::formalOr('bitte nicht antworten', 'Bitte antworte nicht'), $mail['Text']);
 	}
 
 	/** A vehicle without a plate is named as the screen names it, not left blank above its lines. */
@@ -236,12 +260,13 @@ class ReminderMailTest extends TestCase {
 		$maintenance = \OCP\Server::get(MaintenanceService::class);
 		$work = static fn (string $day): array => ['done_at' => (new \DateTimeImmutable($day . ' 10:00', new \DateTimeZone('UTC')))->getTimestamp(), 'done_at_off' => 0, 'title' => 'HU/AU', 'cost' => 14900, 'closes' => $hu['uuid']];
 		$wrong = $maintenance->record(self::OWNER, $vehicle->getUuid(), $work('2024-11-20'));
-		$this->runAt('2026-11-20 07:00');
+		// The HU/AU is due at the end of the month two years after the work.
+		$this->runAt('2026-11-30 07:00');
 		$this->assertCount(1, $this->mails(self::OWNER));
 
 		$maintenance->delete(self::OWNER, $vehicle->getUuid(), $wrong['uuid'], $wrong['updated_at']);
 		$maintenance->record(self::OWNER, $vehicle->getUuid(), $work('2026-11-20'));
-		$this->runAt('2028-11-20 07:00');
+		$this->runAt('2028-11-30 07:00');
 
 		$mails = $this->mails(self::OWNER);
 		$this->assertCount(2, $mails);
@@ -320,7 +345,7 @@ class ReminderMailTest extends TestCase {
 		$this->assertCount(1, $this->mails(self::OWNER));
 		$units = \OCP\Server::get(UnitChange::class);
 
-		$converted = $units->change(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt(), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
+		['vehicle' => $converted] = $units->change(self::OWNER, $vehicle->getUuid(), $vehicle->getUpdatedAt(), ['odo_unit' => 'mi', 'convert' => ['odo_unit']]);
 		$this->runAt('2031-05-04 07:00');
 
 		$this->assertSame(['2031-05-04'], $this->notifiedOn(self::OWNER), 'told again, once');
@@ -442,6 +467,108 @@ class ReminderMailTest extends TestCase {
 
 		$this->assertCount(1, $this->mails(self::OWNER));
 		$this->assertCount(1, $this->mails(self::OUTSIDER));
+	}
+
+	/**
+	 * Two runs at once - the hourly job and `occ nextfleet:reminders --send` - send one mail: a
+	 * run that starts while another holds the recipient's claim sends nothing.
+	 */
+	public function testARunThatStartsInsideAnothersClaimSendsNothing(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'reminder_mail' => 'daily']);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
+		$inside = null;
+		// After the first run asked whether the day's mail went, before its first vehicle commits.
+		$receipts = new class(\OCP\Server::get(IDBConnection::class), \OCP\Server::get(ITimeFactory::class), \OCP\Server::get(ISecureRandom::class)) extends ReminderReceiptMapper {
+			/** @var ?\Closure(): void */
+			public ?\Closure $hook = null;
+
+			public function lastSent(string $userId, string $channel, int $now): ?int {
+				$last = parent::lastSent($userId, $channel, $now);
+				$hook = $this->hook;
+				$this->hook = null;
+				$hook?->__invoke();
+
+				return $last;
+			}
+		};
+		$receipts->hook = function () use (&$inside): void {
+			$this->mailAt('2031-05-03 07:01')->digest();
+			$inside = $this->mails(self::OWNER);
+		};
+
+		$this->mailAt('2031-05-03 07:00', receipts: $receipts)->digest();
+
+		$this->assertCount(0, $inside ?? ['the run inside never ran'], 'the run inside the claim mailed');
+		$this->assertCount(1, $this->mails(self::OWNER));
+	}
+
+	/** A failed mail gives the recipient's day back, so the next run tries again at once. */
+	public function testAFailedMailGivesTheDayBack(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'reminder_mail' => 'daily']);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
+
+		$this->runAt('2031-05-03 07:00', throwingFirst: true);
+		$this->runAt('2031-05-03 07:01');
+
+		$this->assertCount(1, $this->mails(self::OWNER));
+	}
+
+	/**
+	 * A claim stands for a quarter of an hour either side of the clock: a run that read the time
+	 * a second before the claiming one still finds it, and one a run left when it died lapses.
+	 */
+	public function testAClaimStandsAQuarterOfAnHourEitherSideOfTheClock(): void {
+		$this->dueOnTheThird();
+
+		$this->claimAs('2031-05-03 07:00:01 other');
+		$this->mailAt('2031-05-03 07:00')->digest();
+		$this->assertSame([], $this->mails(self::OWNER));
+
+		$this->claimAs('2031-05-03 07:00 died');
+		$this->mailAt('2031-05-03 07:14')->digest();
+		$this->assertSame([], $this->mails(self::OWNER));
+		$this->mailAt('2031-05-03 07:15')->digest();
+		$this->assertCount(1, $this->mails(self::OWNER));
+	}
+
+	/**
+	 * A check that outlasted its claim sends nothing once another run took it over, and its
+	 * points go with the next mail.
+	 */
+	public function testACheckWhoseClaimWasTakenOverSendsNothing(): void {
+		$this->dueOnTheThird();
+		$receipts = new class(\OCP\Server::get(IDBConnection::class), \OCP\Server::get(ITimeFactory::class), \OCP\Server::get(ISecureRandom::class)) extends ReminderReceiptMapper {
+			/** @var ?\Closure(): void */
+			public ?\Closure $hook = null;
+
+			public function lastSent(string $userId, string $channel, int $now): ?int {
+				$hook = $this->hook;
+				$this->hook = null;
+				$hook?->__invoke();
+
+				return parent::lastSent($userId, $channel, $now);
+			}
+		};
+		$receipts->hook = fn () => $this->claimAs('2031-05-03 07:00 other');
+
+		$this->mailAt('2031-05-03 07:00', receipts: $receipts)->digest();
+		$this->assertSame([], $this->mails(self::OWNER));
+
+		$this->mailAt('2031-05-03 07:15')->digest();
+		$this->assertCount(1, $this->mails(self::OWNER));
+	}
+
+	/** The owner's daily mail has a HU/AU to tell on 3 May 2031. */
+	private function dueOnTheThird(): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-XY 123', 'reminder_mail' => 'daily']);
+		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['template_key' => 'hu_au', 'due_date' => '2031-05-31']);
+	}
+
+	/** The owner's claim as another run stores it: "<moment in UTC> <its own part>". */
+	private function claimAs(string $claim): void {
+		$at = strrpos($claim, ' ');
+		$value = (new \DateTimeImmutable(substr($claim, 0, $at), new \DateTimeZone('UTC')))->getTimestamp() . substr($claim, $at);
+		\OCP\Server::get(HeldPreferences::class)->change(self::OWNER, MailService::CLAIMED, static fn (): string => $value);
 	}
 
 	/** The hourly job reads only the vehicles a reminder could ring for: the rest cost it nothing. */
@@ -570,22 +697,23 @@ class ReminderMailTest extends TestCase {
 	}
 
 	/** The digest alone, on a clock set to that moment in UTC. */
-	private function mailAt(string $moment, ?IMailer $mailer = null): MailService {
+	private function mailAt(string $moment, ?IMailer $mailer = null, ?ReminderReceiptMapper $receipts = null): MailService {
 		return new MailService(
 			\OCP\Server::get(VehicleMapper::class),
 			\OCP\Server::get(ReminderMapper::class),
-			\OCP\Server::get(ReminderReceiptMapper::class),
+			$receipts ?? \OCP\Server::get(ReminderReceiptMapper::class),
 			\OCP\Server::get(OdoReadingMapper::class),
 			\OCP\Server::get(VehicleAccess::class),
 			$mailer ?? \OCP\Server::get(IMailer::class),
 			\OCP\Server::get(IUserManager::class),
-			\OCP\Server::get(IFactory::class),
+			\OCP\Server::get(Catalogues::class),
 			\OCP\Server::get(IConfig::class),
 			\OCP\Server::get(UserZone::class),
 			\OCP\Server::get(IURLGenerator::class),
 			$this->clockAt($moment),
 			\OCP\Server::get(IDBConnection::class),
 			\OCP\Server::get(LoggerInterface::class),
+			\OCP\Server::get(HeldPreferences::class),
 		);
 	}
 

@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\Service\Figures;
 
 use OCA\NextFleet\Db\AccessMapper;
+use OCA\NextFleet\Db\Audit;
+use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\Expense;
@@ -33,6 +35,7 @@ use OCA\NextFleet\Service\Figures\Completeness;
 use OCA\NextFleet\Service\Figures\ConsumptionService;
 use OCA\NextFleet\Service\Figures\EnteredBy;
 use OCA\NextFleet\Service\Figures\Gaps;
+use OCA\NextFleet\Service\Figures\LogbookPeriods;
 use OCA\NextFleet\Service\Figures\TimelineService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IGroupManager;
@@ -69,6 +72,10 @@ class TimelineServiceTest extends TestCase {
 	private array $vehicleRow = [];
 	/** How often consumption read the whole fill-up history. */
 	private int $historyReads = 0;
+	/** @var list<string> what the ruleset asks of a business trip */
+	private array $required = ['partner'];
+	/** @var list<Audit> the vehicle's trail */
+	private array $trail = [];
 
 	private TripMapper&MockObject $trips;
 	private OdoReadingMapper&MockObject $readings;
@@ -86,6 +93,8 @@ class TimelineServiceTest extends TestCase {
 		$this->nextCostId = 1;
 		$this->vehicleRow = [];
 		$this->historyReads = 0;
+		$this->required = ['partner'];
+		$this->trail = [];
 
 		// The three cost tables page alike, each over its own rows.
 		foreach ([
@@ -266,20 +275,23 @@ class TimelineServiceTest extends TestCase {
 	}
 
 	/**
-	 * Measured against a ruleset that asks a business trip for its partner and nothing else. What a
-	 * trip misses is CompletenessTest's; what this states is that the row carries the answer.
+	 * Measured against a ruleset that asks a business trip for `required`, its partner unless a case
+	 * says otherwise. What a trip misses is CompletenessTest's; what this states is that the row
+	 * carries the answer.
 	 */
 	private function completeness(): Completeness {
 		$rules = $this->createMock(ILogbookRules::class);
 		$rules->method('mandatoryFields')->willReturnCallback(
-			static fn (string $category): array => $category === Trip::BUSINESS ? ['partner'] : [],
+			fn (string $category): array => $category === Trip::BUSINESS ? $this->required : [],
 		);
 		$profile = $this->createMock(IJurisdiction::class);
 		$profile->method('logbookRules')->willReturn($rules);
 		$container = $this->createMock(ContainerInterface::class);
 		$container->method('get')->willReturn($profile);
+		$audit = $this->createMock(AuditMapper::class);
+		$audit->method('findForEntity')->willReturnCallback(fn (): array => $this->trail);
 
-		return new Completeness(new Jurisdictions($container));
+		return new Completeness(new Jurisdictions($container), new LogbookPeriods($audit));
 	}
 
 	/** One journey in the store, dated as the driver entered it. */
@@ -737,6 +749,35 @@ class TimelineServiceTest extends TestCase {
 		$this->assertSame([], $rows[1]['missing']);
 		$this->assertSame($bare, $rows[2]['trip']);
 		$this->assertSame(['partner'], $rows[2]['missing']);
+	}
+
+	/** A row lacks the plate by the one the trail says its trip set off under, not by today's. */
+	public function testATripRowLacksThePlateItSetOffWithout(): void {
+		$this->required = ['plate'];
+		$this->vehicleRow = ['plate' => 'M-AB 2', 'created_at' => 1740000000];
+		$this->trail[] = Audit::fromRow([
+			'id' => 1,
+			'entity' => Audit::VEHICLE,
+			'entity_id' => self::VEHICLE_ID,
+			'diff_json' => json_encode(['change' => 'edited', 'fields' => ['plate' => ['M-AB 1', null]]]),
+			'created_at' => 1750050000,
+			'created_by' => self::OWNER,
+		]);
+		$this->trail[] = Audit::fromRow([
+			'id' => 2,
+			'entity' => Audit::VEHICLE,
+			'entity_id' => self::VEHICLE_ID,
+			'diff_json' => json_encode(['change' => 'edited', 'fields' => ['plate' => [null, 'M-AB 2']]]),
+			'created_at' => 1750150000,
+			'created_by' => self::OWNER,
+		]);
+		$this->trip(1750000000);
+		$this->trip(1750100000);
+		$this->trip(1750200000);
+
+		$rows = $this->service()->page(self::OWNER, self::VEHICLE, null, null)['rows'];
+
+		$this->assertSame([[], ['plate'], []], array_reverse(array_column($rows, 'missing')));
 	}
 
 	/**

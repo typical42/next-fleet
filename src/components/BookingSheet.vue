@@ -14,10 +14,12 @@ import { computed, onMounted, ref } from 'vue'
 
 import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings } from '../services/api.js'
 import { may } from '../utils/access.js'
-import { formatSpan, formatWhen } from '../utils/dates.js'
+import { formatSpan, formatWhen, fromPicker, toPicker } from '../utils/dates.js'
 import { t } from '../utils/l10n.js'
 import { refusalWords, spanFault, waiting } from '../utils/pool.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { retriedCreate, retriedEdit } from '../utils/retried.js'
+import { failureReason, failureWords } from '../utils/failures.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -40,8 +42,11 @@ const editing = computed(() => props.booking !== null)
 const soon = new Date()
 soon.setMinutes(60, 0, 0)
 
-const start = ref(props.booking === null ? soon : new Date(props.booking.starts_at * 1000))
-const end = ref(props.booking === null ? new Date(soon.getTime() + 2 * HOUR) : new Date(props.booking.ends_at * 1000))
+// A change shows each end at the offset it was planned at, and moves it in its zone (fromPicker()).
+const heldStart = props.booking === null ? null : { at: props.booking.starts_at, off: props.booking.starts_at_off, tz: props.booking.starts_at_tz ?? null }
+const heldEnd = props.booking === null ? null : { at: props.booking.ends_at, off: props.booking.ends_at_off, tz: props.booking.ends_at_tz ?? null }
+const start = ref(heldStart === null ? soon : toPicker(heldStart.at, heldStart.off))
+const end = ref(heldEnd === null ? new Date(soon.getTime() + 2 * HOUR) : toPicker(heldEnd.at, heldEnd.off))
 const purpose = ref(props.booking?.purpose ?? '')
 
 const saving = ref(false)
@@ -71,6 +76,23 @@ const whoms = ref([ME])
 const whom = ref(ME)
 const whomsFailure = ref('')
 
+/** The new booking, one uuid however often it is sent (docs/api.md#retried-creates). */
+const creation = retriedCreate()
+/** The change of a booking, which knows its own try whose answer was lost (retriedEdit()). */
+const edition = retriedEdit()
+
+/**
+ * Whom the booking is for, as the field sets it. A change keeps the booker, so the one a lost try
+ * named stays until a save goes through.
+ *
+ * @param {{id: string, label: string}} chosen - the person picked
+ */
+function chooseWhom(chosen) {
+	if (!creation.unsure.value) {
+		whom.value = chosen
+	}
+}
+
 onMounted(async () => {
 	if (!asksWhom) {
 		return
@@ -80,7 +102,7 @@ onMounted(async () => {
 		const others = (await listBookers(props.vehicle.uuid)).filter((one) => one.user_id !== uid)
 		whoms.value = [ME, ...others.map((one) => ({ id: one.user_id, label: one.display_name }))]
 	} catch (error) {
-		whomsFailure.value = t('nextfleet', 'The list could not be read: {reason}', { reason: error.message })
+		whomsFailure.value = t('nextfleet', 'The list could not be read: {reason}', { reason: failureReason(error) })
 	}
 })
 
@@ -108,7 +130,8 @@ const action = computed(() => {
 	return editing.value ? t('nextfleet', 'Save') : t('nextfleet', 'Book')
 })
 
-const note = computed(() => {
+/** What the note says about the last save, before what a create that landed adds. */
+const said = computed(() => {
 	if (clash.value !== null) {
 		const name = clash.value.user_name
 		const span = formatSpan(clash.value.starts_at, clash.value.starts_at_off, clash.value.ends_at, clash.value.ends_at_off)
@@ -135,6 +158,11 @@ const note = computed(() => {
 	return { type: 'error', text: '' }
 })
 
+// A refused change after the retry, whatever refused it, leaves the booking the lost try wrote standing.
+const note = computed(() => (said.value.text !== '' && !editing.value && creation.behind.value
+	? { ...said.value, text: `${said.value.text} ${t('nextfleet', 'This was saved already, without your last changes.')}` }
+	: said.value))
+
 /**
  * What the sheet writes. A change states the whole booking, so an emptied purpose travels empty.
  *
@@ -142,18 +170,20 @@ const note = computed(() => {
  */
 function fields() {
 	const lost = t('nextfleet', 'A booking needs a start and an end.')
-	const from = stated(start.value, lost)
-	const until = stated(end.value, lost)
-	const fault = spanFault(from, until, props.booking)
+	const from = fromPicker(stated(start.value, lost), heldStart)
+	const until = fromPicker(stated(end.value, lost), heldEnd)
+	const fault = spanFault(new Date(from.at * 1000), new Date(until.at * 1000), props.booking)
 	if (fault !== null) {
 		throw new Error(fault)
 	}
 
 	return {
-		starts_at: seconds(from),
-		starts_at_off: offset(from),
-		ends_at: seconds(until),
-		ends_at_off: offset(until),
+		starts_at: from.at,
+		starts_at_off: from.off,
+		starts_at_tz: from.tz,
+		ends_at: until.at,
+		ends_at_off: until.off,
+		ends_at_tz: until.tz,
 		purpose: purpose.value,
 	}
 }
@@ -167,18 +197,27 @@ async function save() {
 	failure.value = ''
 	clash.value = null
 	try {
-		const written = fields()
 		const booking = await current()
+		const written = fields()
 		emit('saved', booking === null
-			? await createBooking(props.vehicle.uuid, whom.value.id === ME.id ? written : { ...written, user_id: whom.value.id })
-			: await changeBooking(props.vehicle.uuid, booking, written))
+			? await creation.send(
+				whom.value.id === ME.id ? written : { ...written, user_id: whom.value.id },
+				(sent) => createBooking(props.vehicle.uuid, sent),
+				(row) => changeBooking(props.vehicle.uuid, row, written),
+			)
+			: await edition.send(
+				written,
+				booking,
+				(row, sent) => changeBooking(props.vehicle.uuid, row, sent),
+				async () => (await listBookings(props.vehicle.uuid, since(booking))).find((one) => one.uuid === booking.uuid) ?? null,
+			))
 	} catch (error) {
 		if (error instanceof BookingConflictError) {
 			clash.value = error.booking
 		} else if (error instanceof ConflictError) {
 			stale.value = true
 		} else {
-			failure.value = refusalWords(error.message) ?? error.message
+			failure.value = refusalWords(error.message) ?? failureWords(error)
 		}
 	} finally {
 		saving.value = false
@@ -186,21 +225,33 @@ async function save() {
 }
 
 /**
+ * How far back the list is read for a booking being changed: the list starts a week ago by
+ * default, and a booking running longer started before that.
+ *
+ * @param {import('../services/api.types.js').Booking} booking - as last read
+ * @return {{from: number}} the instant it reaches past
+ */
+function since(booking) {
+	return { from: booking.starts_at }
+}
+
+/**
  * The booking under the token that is current. After a refused write it is read back from the
- * list, since there is no read of one booking alone.
+ * list, since there is no read of one booking alone. A new one has nothing to read back
+ * (docs/ui.md#the-entry-sheet-in-detail).
  *
  * @return {Promise<import('../services/api.types.js').Booking|null>} the booking, or null for a new one
  */
 async function current() {
 	if (stale.value && held.value !== null) {
 		const uuid = held.value.uuid
-		const found = (await listBookings(props.vehicle.uuid)).find((one) => one.uuid === uuid)
+		const found = (await listBookings(props.vehicle.uuid, since(held.value))).find((one) => one.uuid === uuid)
 		if (found === undefined) {
 			throw new Error(t('nextfleet', 'This booking is no longer listed.'))
 		}
 		held.value = found
-		stale.value = false
 	}
+	stale.value = false
 
 	return held.value
 }
@@ -216,22 +267,6 @@ function stated(moment, complaint) {
 	}
 
 	return moment
-}
-
-/**
- * @param {Date} moment - what a picker holds
- * @return {number} the instant, in seconds
- */
-function seconds(moment) {
-	return Math.floor(moment.getTime() / 1000)
-}
-
-/**
- * @param {Date} moment - what a picker holds
- * @return {number} the UTC offset of that moment, not of now, in minutes
- */
-function offset(moment) {
-	return -moment.getTimezoneOffset()
 }
 
 /** Esc in a date field belongs to the picker the browser opened (VehicleSheet.vue says why). */
@@ -255,14 +290,18 @@ function requestClose() {
 			<NcNoteCard v-if="whomsFailure" type="warning" :text="whomsFailure" />
 
 			<NcSelect v-if="whoms.length > 1"
-				v-model="whom"
+				:model-value="whom"
 				:options="whoms"
 				:input-label="forLabel"
-				:disabled="saving"
+				:disabled="saving || creation.unsure.value"
 				:clearable="false"
 				searchable
 				:calculate-position="placeDropdown"
-				label="label" />
+				label="label"
+				@update:model-value="chooseWhom" />
+			<p v-if="whoms.length > 1 && creation.unsure.value" class="sheet__held">
+				{{ t('nextfleet', 'The last save may have gone through, so whom it is for stays until a save succeeds.') }}
+			</p>
 
 			<NcDateTimePickerNative v-model="start"
 				type="datetime-local"
@@ -298,5 +337,9 @@ function requestClose() {
 .sheet {
 	display: grid;
 	gap: calc(var(--default-grid-baseline) * 2);
+}
+
+.sheet__held {
+	color: var(--color-text-maxcontrast);
 }
 </style>

@@ -30,8 +30,6 @@ use OCA\NextFleet\Tests\Stub\SpyLogger;
 use OCA\NextFleet\Tests\Stub\Untranslated;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
-use OCP\ICache;
-use OCP\ICacheFactory;
 use OCP\IDBConnection;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -82,9 +80,6 @@ class ImportServiceTest extends TestCase {
 		$files->method('open')->willReturnCallback(static fn () => fopen(__DIR__ . '/../../../Fixture/import/' . $fixture, 'rb'));
 		$odometer = $this->createMock(OdometerService::class);
 		$odometer->method('batch')->willReturnCallback(static fn (Vehicle $vehicle, \Closure $writes): mixed => $writes());
-		// Remembers nothing, so every import is a first one.
-		$caches = $this->createMock(ICacheFactory::class);
-		$caches->method('createDistributed')->willReturn($this->createMock(ICache::class));
 
 		return new ImportService(
 			$gate,
@@ -101,7 +96,6 @@ class ImportServiceTest extends TestCase {
 			$vehicles,
 			new AfterCommit($this->createMock(IDBConnection::class), $this->logger),
 			$this->logger,
-			$caches,
 			$this->createMock(ITimeFactory::class),
 		);
 	}

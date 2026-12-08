@@ -31,6 +31,7 @@ use OCP\IURLGenerator;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
 use OCP\Mail\IMailer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -121,17 +122,23 @@ class RemindersCommandTest extends TestCase {
 		], json_decode($this->command->getDisplay(), true));
 	}
 
-	/** A due reading names the vehicle's unit beside it, so an admin reads 10000 mi as miles. */
-	public function testADueReadingNamesItsUnit(): void {
-		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'odo_unit' => 'mi']);
+	/** A due reading names the vehicle's unit beside it, so an admin reads 10000 mi as miles and 10000 h as hours. */
+	#[DataProvider('counters')]
+	public function testADueReadingNamesItsUnit(string $unit): void {
+		$vehicle = $this->vehicles->create(self::OWNER, ['plate' => 'B-RM 2', 'odo_unit' => $unit]);
 		$this->reminders->create(self::OWNER, $vehicle->getUuid(), ['title' => 'Oil', 'mode' => 'odo', 'due_odo' => 10000]);
 
 		$this->assertSame(0, $this->command->execute(['uid' => self::OWNER, '--output' => 'json']), $this->command->getDisplay());
 
-		$this->assertSame([[10000, 'mi']], array_map(
+		$this->assertSame([[10000, $unit]], array_map(
 			static fn (array $row): array => [$row['due_odo'], $row['odo_unit']],
 			json_decode($this->command->getDisplay(), true),
 		));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function counters(): array {
+		return ['kilometres' => ['km'], 'miles' => ['mi'], 'engine hours' => ['h']];
 	}
 
 	public function testPlainSaysWhenNothingIsDue(): void {
@@ -212,13 +219,14 @@ class RemindersCommandTest extends TestCase {
 			\OCP\Server::get(VehicleAccess::class),
 			\OCP\Server::get(IMailer::class),
 			\OCP\Server::get(IUserManager::class),
-			\OCP\Server::get(IFactory::class),
+			\OCP\Server::get(\OCA\NextFleet\Service\Support\Catalogues::class),
 			\OCP\Server::get(IConfig::class),
 			\OCP\Server::get(UserZone::class),
 			\OCP\Server::get(IURLGenerator::class),
 			$clock,
 			\OCP\Server::get(IDBConnection::class),
 			\OCP\Server::get(LoggerInterface::class),
+			\OCP\Server::get(\OCA\NextFleet\Db\HeldPreferences::class),
 		);
 
 		return new CommandTester(new RemindersCommand(

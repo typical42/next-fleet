@@ -22,10 +22,11 @@ use OCA\NextFleet\Service\Support\Field;
  * The records that close one reminder form a stack, oldest close at the bottom. Each record keeps
  * what its close replaced, and the due its close set (keep(), ClosedDue). The close on top is the
  * one the reminder still stands at (onTop()); taking it back gives the reminder what the record
- * kept. A close under it hands what it kept up to the record above (above()) instead, and the
- * reminder stays. An edit of the record's day or counter moves its close (moveBy()), an undo of
- * its delete closes again where it still can (restoreBy()), with the later deletes undone first and
- * made again after (replay()).
+ * kept. A close under it hands what it kept up to the record above instead, when that record
+ * closed the next occurrence from the due this close set (above()); otherwise, after a dismissal
+ * or a hand edit say, nothing is handed. Either way the reminder stays. An edit of the record's
+ * day or counter moves its close (moveBy()), an undo of its delete closes again where it still can
+ * (restoreBy()), with the later deletes undone first and made again after (replay()).
  *
  * For MaintenanceService, which has reached the vehicle and holds it, inside an AfterCommit run:
  * each withdrawn notice waits for the commit.
@@ -123,12 +124,12 @@ class ReminderCloses {
 	 *
 	 * The record keeps what the close replaces (keep()); the caller writes it.
 	 *
-	 * @param ?string $snoozed the snooze of the occurrence the close starts, a plain day: none for
-	 *                         a new close, the one it had for the undo of a record from before
+	 * @param ?Snooze $snoozed the snooze of the occurrence the close starts: none for a new close,
+	 *                         the one it had for the undo of a record from before
 	 * @throws \InvalidArgumentException if it recurs by km and the record states no counter
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
-	public function closeBy(Reminder $reminder, Maintenance $record, ?string $snoozed = null): void {
+	public function closeBy(Reminder $reminder, Maintenance $record, ?Snooze $snoozed = null): void {
 		if (!self::counts($reminder, $record)) {
 			throw new \InvalidArgumentException('odo is the counter this reminder recurs from');
 		}
@@ -140,12 +141,11 @@ class ReminderCloses {
 	 * Writes the reminder a close moved on, with the snooze of the occurrence it starts, or done
 	 * when it does not recur. Only an undo closes a deleted reminder.
 	 *
-	 * @param ?string $snoozed a plain day
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
-	private function writeClosed(Reminder $reminder, bool $recurs, ?string $snoozed): void {
+	private function writeClosed(Reminder $reminder, bool $recurs, ?Snooze $snoozed): void {
 		if ($recurs) {
-			$reminder->setSnoozedUntil($snoozed === null ? null : new \DateTime($snoozed));
+			Snooze::put($snoozed, $reminder);
 			$this->reminderService->reevaluate($reminder);
 		} else {
 			$reminder->setState(Reminder::DONE);
@@ -217,20 +217,21 @@ class ReminderCloses {
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
 	public function takeBack(Reminder $reminder, Maintenance $record, bool $deleted): void {
-		$snoozed = $reminder->getSnoozedUntil()?->format('Y-m-d');
+		$snoozed = Snooze::of($reminder);
 		[$handedTo, $tookBack] = [null, true];
 		if (!$this->reopenBy($reminder, $record, $deleted)) {
 			$above = $this->above($reminder, $record);
 			if ($above === null) {
 				[$snoozed, $tookBack] = [null, false];
 			} else {
-				$snoozed = $above->getClosedSnoozedUntil()?->format('Y-m-d');
+				$snoozed = self::kept($above)->snooze();
 				$handedTo = $above->getId();
 				$this->writeKeptAbove($reminder, $above, self::kept($above)->handedFrom(self::kept($record)));
 			}
 		}
 		if ($deleted) {
-			$record->setNextSnoozedUntil($snoozed);
+			$record->setNextSnoozedUntil($snoozed?->until);
+			$record->setNextSnoozedOff($snoozed?->off);
 			$record->setHandedTo($handedTo);
 			$record->setTookBack($tookBack);
 			$this->records->writeKept($record);
@@ -336,6 +337,7 @@ class ReminderCloses {
 		$above->setClosedDueDate($kept->day);
 		$above->setClosedDueOdo($kept->odo);
 		$above->setClosedSnoozedUntil($kept->snoozedUntil);
+		$above->setClosedSnoozedOff($kept->snoozedOff);
 		$above->setKeptOccurrence($kept->keptOccurrence);
 		$this->records->writeKept($above);
 		if ($this->replaying !== null) {
@@ -429,10 +431,11 @@ class ReminderCloses {
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
 	public function restoreBy(Reminder $reminder, Maintenance $record): bool {
-		$nextSnooze = $record->getNextSnoozedUntil()?->format('Y-m-d');
+		$nextSnooze = Snooze::at($record->getNextSnoozedUntil()?->format('Y-m-d'), $record->getNextSnoozedOff());
 		$handedTo = $this->handedTo($reminder, $record);
 		$tookBack = $record->getTookBack();
 		$record->setNextSnoozedUntil(null);
+		$record->setNextSnoozedOff(null);
 		$record->setHandedTo(null);
 		$record->setTookBack(null);
 		[$day, $odo, $kept] = [self::dayOf($record), $record->getOdo(), self::kept($record)];
@@ -441,7 +444,7 @@ class ReminderCloses {
 			$back = ReminderEngine::keptAbove($kept, self::kept($handedTo));
 			// The due this close gives is the one of the occurrence it started.
 			$started = self::keptOccurrence($kept->occurrence + 1, $back->occurrence);
-			$this->writeKeptAbove($reminder, $handedTo, new ClosedDue($back->day, $back->odo, $nextSnooze, $back->occurrence, $started, nextDay: $back->nextDay, nextOdo: $back->nextOdo));
+			$this->writeKeptAbove($reminder, $handedTo, (new ClosedDue($back->day, $back->odo, null, $back->occurrence, $started, nextDay: $back->nextDay, nextOdo: $back->nextOdo))->snoozed($nextSnooze));
 
 			return true;
 		}
@@ -478,15 +481,16 @@ class ReminderCloses {
 			}
 			// Taking the close back left the later of the two snoozes. Any other was set while the
 			// record was deleted, and is the one this close replaces now.
-			$snoozed = $reminder->getSnoozedUntil()?->format('Y-m-d');
-			$snoozed = $snoozed === max($kept->snoozedUntil, $nextSnooze) ? $kept->snoozedUntil : $snoozed;
+			$snoozed = Snooze::of($reminder);
+			$snoozed = Snooze::same($snoozed, Snooze::later($kept->snooze(), $nextSnooze)) ? $kept->snooze() : $snoozed;
 			if ($kept->occurrence === null) {
 				$this->closeBy($reminder, $record, $nextSnooze);
 			} else {
 				// standsAt() found the reminder at what the record kept, so the record keeps it as it is.
 				$this->writeClosed($reminder, ReminderEngine::reclose($reminder, $kept), $nextSnooze);
 			}
-			$record->setClosedSnoozedUntil($snoozed);
+			$record->setClosedSnoozedUntil($snoozed?->until);
+			$record->setClosedSnoozedOff($snoozed?->off);
 
 			return true;
 		}
@@ -495,18 +499,17 @@ class ReminderCloses {
 	}
 
 	/**
-	 * Snoozes the reminder until that day, if it is later than its own snooze, and writes it.
+	 * Snoozes the reminder so, if that ends later than its own snooze, and writes it.
 	 *
-	 * @param ?string $day a plain day
 	 * @throws \OCA\NextFleet\Exception\StaleUpdateException
 	 */
-	private function snoozeAtLeast(Reminder $reminder, ?string $day): void {
-		$snoozed = $reminder->getSnoozedUntil()?->format('Y-m-d');
+	private function snoozeAtLeast(Reminder $reminder, ?Snooze $snooze): void {
+		$snoozed = Snooze::of($reminder);
 		// The later of two, so both wishes hold.
-		if (max($snoozed, $day) === $snoozed) {
+		if (Snooze::later($snoozed, $snooze) === $snoozed) {
 			return;
 		}
-		$reminder->setSnoozedUntil(new \DateTime((string)$day));
+		Snooze::put($snooze, $reminder);
 		$this->reminderService->reevaluate($reminder);
 		$this->writeMoved($reminder);
 	}
@@ -598,10 +601,10 @@ class ReminderCloses {
 	 * What closeBy() and reopenBy() withdraw the notice for when it changes: the occurrence, its
 	 * snooze, and whether it is over. A state evaluated again on the way is not a change.
 	 *
-	 * @return array{int, ?string, bool}
+	 * @return array{int, ?string, ?int, bool}
 	 */
 	private static function noticeOf(Reminder $reminder): array {
-		return [$reminder->getOccurrence(), $reminder->getSnoozedUntil()?->format('Y-m-d'), ReminderEngine::over($reminder)];
+		return [$reminder->getOccurrence(), $reminder->getSnoozedUntil()?->format('Y-m-d'), $reminder->getSnoozedOff(), ReminderEngine::over($reminder)];
 	}
 
 	/**
@@ -684,8 +687,10 @@ class ReminderCloses {
 		$record->setClosedDueDate($reminder?->getDueDate()?->format('Y-m-d'));
 		$record->setClosedDueOdo($reminder?->getDueOdo());
 		$record->setClosedSnoozedUntil($reminder?->getSnoozedUntil()?->format('Y-m-d'));
+		$record->setClosedSnoozedOff($reminder?->getSnoozedOff());
 		$record->setClosedOccurrence($reminder?->getOccurrence());
 		$record->setNextSnoozedUntil(null);
+		$record->setNextSnoozedOff(null);
 		$record->setHandedTo(null);
 		$record->setKeptOccurrence(null);
 		$record->setTookBack(null);
@@ -709,6 +714,7 @@ class ReminderCloses {
 			$record->getKeptOccurrence(),
 			$record->getNextDueDate()?->format('Y-m-d'),
 			$record->getNextDueOdo(),
+			$record->getClosedSnoozedOff(),
 		);
 	}
 
@@ -721,7 +727,7 @@ class ReminderCloses {
 	}
 
 	/** The plain day the work was done on, where it was done (docs/architecture.md#time). */
-	private static function dayOf(Maintenance $record): string {
+	public static function dayOf(Maintenance $record): string {
 		return gmdate('Y-m-d', $record->getDoneAt() + $record->getDoneAtOff() * 60);
 	}
 }

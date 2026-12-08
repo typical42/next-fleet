@@ -18,8 +18,8 @@ use OCP\IUserSession;
 
 /**
  * Who else may use one vehicle. Every rule lives in GrantService, the access check included. Each
- * route answers with the list as it now stands, and there is no token for the reason
- * RecipientController gives: only the owner writes it, and each write names its grantee.
+ * route answers with the list as it now stands, and there is no token: only the owner writes
+ * it, and each write names its grantee.
  */
 class GrantController extends Controller {
 	use EntryAnswers;
@@ -31,6 +31,11 @@ class GrantController extends Controller {
 		private IUserSession $session,
 	) {
 		parent::__construct($appName, $request);
+	}
+
+	/** GrantService does not say whether the vehicle or its grant is gone. */
+	private function missing(): string {
+		return 'No such vehicle or grant';
 	}
 
 	#[NoAdminRequired]

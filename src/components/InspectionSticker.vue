@@ -16,6 +16,8 @@ import { parseWhole } from '../utils/numbers.js'
 import { INSPECTION, firstInspection, monthEnd } from '../utils/reminders.js'
 import { t } from '../utils/l10n.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureWords } from '../utils/failures.js'
+import { retriedCreate } from '../utils/retried.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -49,6 +51,9 @@ const year = ref(first === null ? '' : String(first.year))
 const saving = ref(false)
 const failure = ref('')
 
+/** The new reminder, one uuid however often it is sent (docs/api.md#retried-creates). */
+const creation = retriedCreate()
+
 /** One write; the template fills the mode and the recurrence (docs/architecture.md#reminder-engine). */
 async function save() {
 	const number = parseWhole(year.value)
@@ -60,12 +65,15 @@ async function save() {
 	saving.value = true
 	failure.value = ''
 	try {
-		await store.createReminder(props.vehicle.uuid, { template_key: INSPECTION, due_date: monthEnd(number, month.value.id) })
+		await store.createReminder(props.vehicle.uuid, { template_key: INSPECTION, due_date: monthEnd(number, month.value.id) }, creation)
 		// Stays disabled: the host hides the question only once it has read the new reminder
 		// back, and a second click before that would add a second HU/AU.
 		emit('saved')
 	} catch (error) {
-		failure.value = error.message
+		// A refused correction leaves the reminder the lost try wrote standing.
+		failure.value = creation.behind.value
+			? `${failureWords(error)} ${t('nextfleet', 'This was saved already, without your last changes.')}`
+			: failureWords(error)
 		saving.value = false
 	}
 }

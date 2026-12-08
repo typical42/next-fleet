@@ -21,6 +21,8 @@ use OCP\DB\Types;
  * @method void setSpentAt(int $spentAt)
  * @method int getSpentAtOff()
  * @method void setSpentAtOff(int $spentAtOff)
+ * @method string|null getSpentAtTz()
+ * @method void setSpentAtTz(?string $spentAtTz)
  * @method string|null getCategory()
  * @method void setCategory(?string $category)
  * @method int getAmount()
@@ -38,6 +40,8 @@ class Expense extends BaseEntity implements \JsonSerializable, CostCentred {
 	protected int $vehicleId = 0;
 	protected int $spentAt = 0;
 	protected int $spentAtOff = 0;
+	/** The zone it was stated in, where the client named one (Field::momentZone()). */
+	protected ?string $spentAtTz = null;
 	protected ?string $category = null;
 	protected int $amount = 0;
 	protected ?int $vatRate = null;
@@ -48,6 +52,7 @@ class Expense extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->addType('vehicleId', Types::BIGINT);
 		$this->addType('spentAt', Types::BIGINT);
 		$this->addType('spentAtOff', Types::INTEGER);
+		$this->addType('spentAtTz', Types::STRING);
 		$this->addType('category', Types::STRING);
 		$this->addType('amount', Types::BIGINT);
 		$this->addType('vatRate', Types::INTEGER);
@@ -61,6 +66,7 @@ class Expense extends BaseEntity implements \JsonSerializable, CostCentred {
 			'uuid' => $this->uuid,
 			'spent_at' => $this->spentAt,
 			'spent_at_off' => $this->spentAtOff,
+			'spent_at_tz' => $this->spentAtTz,
 			'category' => $this->category,
 			'amount' => $this->amount,
 			'vat_rate' => $this->vatRate,

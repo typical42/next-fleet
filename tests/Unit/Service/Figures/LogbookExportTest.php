@@ -57,6 +57,8 @@ class LogbookExportTest extends TestCase {
 	private array $auditRows = [];
 	private int $nextId = 1;
 	private ?bool $logbookMode = null;
+	/** The plate the vehicle carries today. */
+	private ?string $plate = 'B-XY 123';
 	private bool $hasRules = true;
 	private bool $hasRenderer = true;
 	private ?LogbookReport $printed = null;
@@ -68,6 +70,7 @@ class LogbookExportTest extends TestCase {
 		$this->auditRows = [];
 		$this->nextId = 1;
 		$this->logbookMode = null;
+		$this->plate = 'B-XY 123';
 		$this->hasRules = true;
 		$this->hasRenderer = true;
 		$this->printed = null;
@@ -110,7 +113,7 @@ class LogbookExportTest extends TestCase {
 				return Vehicle::fromRow([
 					'id' => self::VEHICLE_ID,
 					'uuid' => self::VEHICLE,
-					'plate' => 'B-XY 123',
+					'plate' => $this->plate,
 					'jurisdiction' => 'somewhere',
 					'logbook_mode' => $this->logbookMode,
 					'created_at' => self::CREATED_AT,
@@ -120,7 +123,7 @@ class LogbookExportTest extends TestCase {
 
 		$rules = $this->createMock(ILogbookRules::class);
 		$rules->method('mandatoryFields')->willReturnCallback(
-			static fn (string $category): array => $category === Trip::BUSINESS ? ['purpose', 'partner'] : [],
+			static fn (string $category): array => $category === Trip::BUSINESS ? ['plate', 'purpose', 'partner'] : [],
 		);
 		$rules->method('sourceUrl')->willReturn(self::SOURCE);
 		$rules->method('lockDelayDays')->willReturn(7);
@@ -148,7 +151,7 @@ class LogbookExportTest extends TestCase {
 		$zone->method('getTimeZone')->willReturn(new \DateTimeZone('America/New_York'));
 
 		// EnteredBy is a stub: who entered what is tests/Integration/LogbookExportTest.php's.
-		return new LogbookExport($gate, $trips, $audit, new Completeness($jurisdictions), $jurisdictions, $this->createMock(EnteredBy::class), $logger, new LogbookPeriods($audit), $zone);
+		return new LogbookExport($gate, $trips, $audit, new Completeness($jurisdictions, new LogbookPeriods($audit)), $jurisdictions, $this->createMock(EnteredBy::class), $logger, new LogbookPeriods($audit), $zone);
 	}
 
 	/** @param array<string, mixed> $row */
@@ -326,14 +329,15 @@ class LogbookExportTest extends TestCase {
 	}
 
 	/**
-	 * A link is not a logbook field (ADR 0013): a late change shows only the columns the logbook
-	 * prints, and one that moved only a link is not shown. A merge over a locked year is no late
-	 * change to it.
+	 * A link is not a logbook field (ADR 0013), nor the zone a moment names, whose offset the line
+	 * prints: a late change shows only the columns the logbook prints, and one that moved only a
+	 * link or a zone is not shown. A merge over a locked year is no late change to it.
 	 */
 	public function testALateChangeShowsOnlyThePrintedColumns(): void {
 		$this->logbookMode = true;
 		$trip = $this->trip(self::NEW_YEAR + 86400);
 		$later = self::NEW_YEAR + 30 * 86400;
+		$this->changed($trip, $later - 30, ['change' => 'edited', 'fields' => ['started_at_tz' => [null, 'Europe/Berlin'], 'ended_at_tz' => [null, 'Europe/Berlin']], 'late' => true]);
 		$this->changed($trip, $later, ['change' => 'edited', 'fields' => ['partner_uuid' => ['a', 'b']], 'late' => true]);
 		$this->changed($trip, $later + 30, ['change' => 'edited', 'fields' => ['cost_centre_uuid' => ['x', 'y']], 'late' => true]);
 		$this->changed($trip, $later + 60, ['change' => 'edited', 'fields' => ['partner' => ['Muster', 'Muster GmbH'], 'partner_uuid' => ['b', 'c']], 'late' => true]);
@@ -385,6 +389,61 @@ class LogbookExportTest extends TestCase {
 
 		$this->assertSame(
 			[[$entered + 3 * 86400], [self::NEW_YEAR + 40 * 86400]],
+			array_map(static fn (array $line): array => array_column($line['late'], 'at'), $this->printed?->trips ?? []),
+		);
+	}
+
+	/**
+	 * The late changes the page prints, against the matrix TripServiceTest stores its flags from:
+	 * the two must find the same changes late. The trail is the one TripService writes.
+	 *
+	 * @param list<array{int, ?int}> $changes
+	 * @param list<bool> $late
+	 * @dataProvider \OCA\NextFleet\Tests\Unit\Service\Figures\LockDelayCases::cases
+	 */
+	public function testThePrintedLateChangesFollowTheLockDelayMatrix(int $ran, int $entered, array $changes, array $late): void {
+		$this->logbookMode = true;
+		$set = self::NEW_YEAR + 30 * 86400;
+		$shift = array_sum(array_map(static fn (array $change): int => $change[1] ?? 0, $changes));
+		$trip = $this->trip($set + $shift, 60, ['ended_at' => $set + $shift + $ran, 'created_at' => $set + $entered]);
+		$this->changed($trip, $set + $entered, ['change' => 'created', 'fields' => ['started_at' => [null, $set], 'ended_at' => [null, $set + $ran]]]);
+		$shift = 0;
+		$expected = [];
+		foreach ($changes as $i => [$at, $moved]) {
+			$fields = ['purpose' => ['Change ' . ($i - 1), 'Change ' . $i]];
+			if ($moved !== null) {
+				$fields['started_at'] = [$set + $shift, $set + $shift + $moved];
+				$fields['ended_at'] = [$set + $shift + $ran, $set + $shift + $moved + $ran];
+				$shift += $moved;
+			}
+			$this->changed($trip, $set + $at, ['change' => 'edited', 'fields' => $fields, 'late' => !$late[$i]]);
+			if ($late[$i]) {
+				$expected[] = $set + $at;
+			}
+		}
+
+		$this->export();
+
+		$this->assertSame([$expected], array_map(static fn (array $line): array => array_column($line['late'], 'at'), $this->printed?->trips ?? []));
+	}
+
+	/**
+	 * A change that left no row breaks the chain of ends read back from the trip. The ends each
+	 * row recorded still count, as TripService counts them when it stores the flag.
+	 */
+	public function testAnEndARowRecordedCountsWhenAChangeWithoutARowFollowed(): void {
+		$this->logbookMode = true;
+		$day = static fn (int $n): int => self::NEW_YEAR + 30 * 86400 + $n * 86400;
+		$trip = $this->trip($day(0), 60, ['ended_at' => $day(12), 'created_at' => $day(10)]);
+		$this->changed($trip, $day(10), ['change' => 'created', 'fields' => ['ended_at' => [null, $day(10)]]]);
+		$this->changed($trip, $day(10) + 3600, ['change' => 'edited', 'fields' => ['ended_at' => [$day(10), $day(3)]], 'late' => true]);
+		// Between the two rows, something around the app set the end to day 9.
+		$this->changed($trip, $day(10) + 7200, ['change' => 'edited', 'fields' => ['ended_at' => [$day(9), $day(12)]], 'late' => true]);
+
+		$this->export();
+
+		$this->assertSame(
+			[[$day(10) + 3600, $day(10) + 7200]],
 			array_map(static fn (array $line): array => array_column($line['late'], 'at'), $this->printed?->trips ?? []),
 		);
 	}
@@ -566,8 +625,35 @@ class LogbookExportTest extends TestCase {
 		$this->assertSame([[['plate' => 'B-XY 123', 'from' => self::CREATED_AT]]], array_column($this->printed?->periods ?? [], 'plates'));
 	}
 
+	/**
+	 * A line says what its trip lacked under the plate the period names for it, not under today's:
+	 * a plate cleared since leaves it complete, and so does a first plate typed in since, which
+	 * the period names from its start.
+	 */
+	public function testALineIsMeasuredByThePlateItsTripRanUnder(): void {
+		$this->logbookMode = true;
+		$this->plate = null;
+		$this->renamed('B-XY 123', null, self::NEXT_NEW_YEAR + 60 * 86400);
+		$this->trip(self::NEW_YEAR + 86400);
+
+		$this->export();
+
+		$this->assertSame([[]], array_column($this->printed?->trips ?? [], 'missing'));
+		$this->assertSame(['plate' => 'B-XY 123', 'from' => self::CREATED_AT], $this->printed?->periods[0]['plates'][0] ?? null);
+
+		$this->setUp();
+		$this->logbookMode = true;
+		$this->renamed(null, 'B-XY 123', self::NEXT_NEW_YEAR + 60 * 86400);
+		$this->trip(self::NEW_YEAR + 86400);
+
+		$this->export();
+
+		$this->assertSame([[]], array_column($this->printed?->trips ?? [], 'missing'));
+		$this->assertSame(['plate' => 'B-XY 123', 'from' => self::CREATED_AT], $this->printed?->periods[0]['plates'][0] ?? null);
+	}
+
 	/** One plate change on the vehicle, as VehicleService writes it. */
-	private function renamed(string $from, string $to, int $at): void {
+	private function renamed(?string $from, ?string $to, int $at): void {
 		$this->auditRows[] = Audit::fromRow([
 			'id' => $this->nextId++,
 			'entity' => Audit::VEHICLE,

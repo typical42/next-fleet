@@ -13,6 +13,7 @@ import { addBookingRecipient, listBookingRecipients, removeBookingRecipient, sea
 import { t } from '../utils/l10n.js'
 import { latestSearch } from '../utils/search.js'
 import { placeDropdown } from '../utils/dropdown.js'
+import { failureReason } from '../utils/failures.js'
 
 const props = defineProps({
 	/** The vehicle's uuid. */
@@ -77,7 +78,7 @@ onMounted(async () => {
 	try {
 		recipients.value = await listBookingRecipients(props.vehicle)
 	} catch (error) {
-		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: error.message })
+		unread.value = t('nextfleet', 'The list could not be read: {reason}', { reason: failureReason(error) })
 	}
 })
 
@@ -137,7 +138,7 @@ async function write(send) {
 	try {
 		recipients.value = await send()
 	} catch (error) {
-		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: error.message })
+		failure.value = REFUSALS[error.message]?.() ?? t('nextfleet', 'The list was not changed: {reason}', { reason: failureReason(error) })
 	} finally {
 		writing.value = false
 	}

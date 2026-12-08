@@ -77,8 +77,8 @@ class InListTest extends TestCase {
 				$t->mapper(TripMapper::class)->findAnyByIds(1, $ids);
 				return [$ids];
 			}],
-			'BaseMapper::countLive' => [static function (self $t) use ($groups): array {
-				$t->mapper(TripMapper::class)->countLive(1, $groups);
+			'BaseMapper::findAnyByUuids' => [static function (self $t) use ($groups): array {
+				$t->mapper(TripMapper::class)->findAnyByUuids($groups);
 				return [$groups];
 			}],
 			'OdoReadingMapper::findMainWithin' => [static function (self $t) use ($ids): array {

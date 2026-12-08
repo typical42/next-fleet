@@ -20,6 +20,7 @@ import { t } from '../utils/l10n.js'
 import { pickNode } from '../utils/picker.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { CONSUMPTION, DISTANCE, GAS, VOLUME, unitsOf } from '../utils/units.js'
+import { failureWords } from '../utils/failures.js'
 
 /** The registered countries, as the server named them. @type {import('vue').Ref<{ key: string, name: string }[]>} */
 const offered = ref([])
@@ -140,7 +141,7 @@ async function nameInbox() {
 	try {
 		inboxPath.value = (await readInbox()).folder?.path ?? null
 	} catch (error) {
-		inboxUnnamed.value = error.message
+		inboxUnnamed.value = failureWords(error)
 	}
 }
 
@@ -149,7 +150,7 @@ onMounted(async () => {
 		hold(await getPreferences())
 		await nameInbox()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -174,7 +175,7 @@ async function choose(option) {
 		hold(await savePreferences({ jurisdiction: option.id }))
 	} catch (error) {
 		chosen.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -199,7 +200,7 @@ async function chooseUnit(field, option) {
 		hold(await savePreferences({ [field]: option.id }))
 	} catch (error) {
 		units.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -220,7 +221,7 @@ async function reclaim(reclaims) {
 		hold(await savePreferences({ reclaim_vat: reclaims }))
 	} catch (error) {
 		reclaimVat.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -240,7 +241,7 @@ async function approve(asks) {
 		hold(await savePreferences({ booking_approval: asks }))
 	} catch (error) {
 		bookingApproval.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -260,7 +261,7 @@ async function useCentres(uses) {
 		hold(await savePreferences({ cost_centres: uses }))
 	} catch (error) {
 		costCentres.value = stored
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -284,7 +285,7 @@ async function saveGrid() {
 		hold(await savePreferences({ grid_factor: grams }))
 	} catch (error) {
 		showGrid()
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}
@@ -302,7 +303,7 @@ async function chooseInbox() {
 	try {
 		node = await pickNode(t('nextfleet', 'Choose the inbox folder'), { folder: true })
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 		return
 	}
 	if (node === null) {
@@ -323,7 +324,7 @@ async function saveInbox(folder) {
 		hold(await savePreferences({ inbox_folder: folder }))
 		await nameInbox()
 	} catch (error) {
-		failure.value = error.message
+		failure.value = failureWords(error)
 	} finally {
 		busy.value = false
 	}

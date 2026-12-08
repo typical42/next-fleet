@@ -17,6 +17,7 @@ A dashed line points by a type column and an id, such as `source_type` and `sour
 Each Entry with a counter writes one Reading per counter.
 The vehicle caches the newest values in `odo_value` and `second_value`.
 Each instant a user entered has its offset in a `_off` column ([time](../architecture.md#time)).
+One a sheet can move, and a handover, also names the zone it was stated in, in a `_tz` column, where the client named one that gives that offset.
 A partner is in its owner's list, so `user_id` is the vehicle owner.
 The trip keeps its `partner` text and links the record in `partner_id` ([ADR 0013](../adr/0013-a-partner-is-a-record-the-trip-keeps-its-text.md)).
 
@@ -87,8 +88,10 @@ erDiagram
         bigint vehicle_id FK
         bigint started_at
         integer started_at_off
+        string(64) started_at_tz
         bigint ended_at
         integer ended_at_off
+        string(64) ended_at_tz
         bigint start_odo
         bigint end_odo
         bigint distance
@@ -111,6 +114,7 @@ erDiagram
         bigint vehicle_id FK
         bigint filled_at
         integer filled_at_off
+        string(64) filled_at_tz
         bigint odo
         bigint second_odo
         string(16) energy
@@ -130,6 +134,7 @@ erDiagram
         string(16) type
         bigint done_at
         integer done_at_off
+        string(64) done_at_tz
         bigint odo
         bigint second_odo
         string(255) title
@@ -141,8 +146,10 @@ erDiagram
         date closed_due_date
         bigint closed_due_odo
         date closed_snoozed_until
+        integer closed_snoozed_off
         integer closed_occurrence
         date next_snoozed_until
+        integer next_snoozed_off
         bigint handed_to FK
         integer kept_occurrence
         date next_due_date
@@ -154,6 +161,7 @@ erDiagram
         bigint vehicle_id FK
         bigint spent_at
         integer spent_at_off
+        string(64) spent_at_tz
         string(16) category
         bigint amount
         integer vat_rate
@@ -229,6 +237,7 @@ erDiagram
 
 A maintenance record may close a reminder.
 A deleted record that handed what it kept to the record above names that record.
+A snooze is a plain day with the snoozer's offset in `snoozed_off`, where it ends at midnight; a record keeps both with each snooze it keeps. A snooze from before 1.1.0 has none and ends at midnight UTC.
 A receipt is one send: unique per occurrence, point, channel and recipient, so a point sends once.
 It keeps the due it was sent for, so the same occurrence reached again at another due sends again.
 Recipients belong to the vehicle.
@@ -256,6 +265,7 @@ erDiagram
         bigint recur_odo
         string(16) state
         date snoozed_until
+        integer snoozed_off
         integer occurrence
     }
     fleet_reminder_receipts {
@@ -279,6 +289,7 @@ erDiagram
 A grant names a user or a group in `grantee`.
 There is one live row per grantee, and a revoke soft-deletes it.
 A booking's handover is its own columns, and `trip_id` points at the trip logged from it ([bookings](../architecture.md#bookings)).
+`out_by` and `in_by` name who handed the car over and who took it back; a handover from before 1.1.0 names nobody.
 Its answer is its own columns too: `approval`, the comment, and who gave it in `approval_by` ([booking approval](../architecture.md#booking-approval)).
 `fleet_bkg_wait_end_idx` on `(approval, ends_at)` serves the hourly search across vehicles for requests whose end came unanswered.
 `announced` marks that the booking notice list has heard of it, so a booking moved back to a request is "changed" once approved again, not "booked".
@@ -312,20 +323,26 @@ erDiagram
         string(64) user_id
         bigint starts_at
         integer starts_at_off
+        string(64) starts_at_tz
         bigint ends_at
         integer ends_at_off
+        string(64) ends_at_tz
         text purpose
         string(16) state
         bigint out_at
         integer out_at_off
+        string(64) out_at_tz
         bigint out_odo
         integer out_level
         text out_notes
+        string(64) out_by
         bigint in_at
         integer in_at_off
+        string(64) in_at_tz
         bigint in_odo
         integer in_level
         text in_notes
+        string(64) in_by
         bigint trip_id FK
         string(16) approval
         text approval_comment

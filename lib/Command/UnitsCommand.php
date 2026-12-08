@@ -76,10 +76,20 @@ class UnitsCommand extends Command {
 			'convert' => $input->getOption('convert') ?? '',
 		];
 		$undo = $input->getOption('undo') === true;
-		if ($undo && $input->getOption('dry-run') === true) {
-			Format::error($output, '--undo has no dry run; nextfleet:audit shows the change it would take back');
+		if ($undo) {
+			if ($input->getOption('dry-run') === true) {
+				Format::error($output, '--undo has no dry run; nextfleet:audit shows the change it would take back');
 
-			return self::INVALID;
+				return self::INVALID;
+			}
+			foreach (['odo-unit', 'volume-unit', 'gas-unit', 'convert'] as $option) {
+				if ($input->getOption($option) !== null) {
+					// The undo takes back what the change did; a unit given with it would go unread.
+					Format::error($output, '--undo takes no --' . $option . '; undo first, then change the units');
+
+					return self::INVALID;
+				}
+			}
 		}
 		try {
 			if ($undo) {
@@ -91,11 +101,15 @@ class UnitsCommand extends Command {
 			} else {
 				$preview = $this->units->previewOf($vehicle, $fields);
 				// An entry saved since the preview is converted too: the count is what was written.
-				$preview['values'] = $this->units->changeOf($vehicle, Audit::UNITS_BY, $vehicle->getUpdatedAt(), $fields);
+				$preview['values'] = $this->units->changeOf($vehicle, Audit::UNITS_BY, $vehicle->getUpdatedAt(), $fields)['values'];
 				$format->rows($output, self::lines($preview), 'Nothing changed.');
 
 				return self::SUCCESS;
 			}
+		} catch (DoesNotExistException) {
+			Format::error($output, 'The vehicle ' . $uuid . ' went to the trash meanwhile; take it out with nextfleet:restore first');
+
+			return self::INVALID;
 		} catch (StaleUpdateException) {
 			Format::error($output, 'Another write to the vehicle raced the unit change; run it again');
 
