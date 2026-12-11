@@ -5,7 +5,7 @@
 
 import { expect, test } from '@playwright/test'
 
-import { api, appPage, audit, categorise, choice, fits, login, ocs, opened, settingsPage } from './app.js'
+import { api, appPage, audit, categorise, choice, fits, localMoment, login, ocs, opened, settingsPage } from './app.js'
 
 // Disjoint from every other file's prefix, as a substring too (tests/e2e/m2-slice.spec.js says why).
 const plates = 'M33-E2E-'
@@ -46,21 +46,6 @@ async function member(page, browser, uid) {
 	await screen.goto(appPage)
 
 	return screen
-}
-
-/**
- * @param {import('@playwright/test').Page} screen - any page
- * @param {number} days - from today on the browser's clock
- * @param {string} time - `HH:MM`
- * @return {Promise<string>} that moment as a datetime-local field takes it
- */
-function localMoment(screen, days, time) {
-	return screen.evaluate(({ days, time }) => {
-		const day = new Date()
-		day.setDate(day.getDate() + days)
-		const two = (/** @type {number} */ n) => String(n).padStart(2, '0')
-		return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}T${time}`
-	}, { days, time })
 }
 
 /**

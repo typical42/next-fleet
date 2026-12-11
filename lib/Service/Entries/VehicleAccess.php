@@ -13,6 +13,7 @@ use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCP\IGroupManager;
+use OCP\IUser;
 use OCP\IUserManager;
 
 /**
@@ -84,31 +85,79 @@ class VehicleAccess {
 
 	/**
 	 * Everybody who holds the operation on the vehicle now: the owner, each grantee whose role
-	 * covers it, and the members of each such group. Each is asked through may() too, so the
-	 * answer is the one the gate gives them.
+	 * covers it, and the members of each such group. The answer is the one may() gives each of
+	 * them (held()).
 	 *
 	 * @return list<string> uids, each once
 	 */
 	public function holders(Vehicle $vehicle, string $operation): array {
-		$uids = [$vehicle->getUserId()];
-		$roles = self::rolesCovering($operation);
+		return array_map('strval', array_keys($this->held($vehicle, $operation, $this->members(...))));
+	}
+
+	/**
+	 * Everybody who sees the vehicle now, with what operations() answers each of them.
+	 *
+	 * @return array<array-key, list<string>> by uid; PHP makes a numeric uid an int key
+	 */
+	public function viewers(Vehicle $vehicle): array {
+		return $this->held($vehicle, self::VIEW, $this->members(...));
+	}
+
+	/**
+	 * viewers() for a long-lived process: each group's members as its backends hold them now
+	 * (membersNow()).
+	 *
+	 * @return array<array-key, list<string>> by uid; PHP makes a numeric uid an int key
+	 */
+	public function viewersNow(Vehicle $vehicle): array {
+		return $this->held($vehicle, self::VIEW, $this->membersNow(...));
+	}
+
+	/**
+	 * holders() with what each holder may, from the grants of one query and each group's members:
+	 * the rows operations() would find one query per member for. A grant that cannot give the
+	 * operation is left out, so a group is expanded only when it adds a holder; a holder's list
+	 * then lacks only what such grants add, which never is the operation. Every role covers
+	 * `view`, so for viewers() the lists are whole.
+	 *
+	 * @param \Closure(string): list<string> $members a group's uids
+	 * @return array<array-key, list<string>> by uid
+	 */
+	private function held(Vehicle $vehicle, string $operation, \Closure $members): array {
+		$owner = $vehicle->getUserId();
+		/** @var array<array-key, list<array{string, bool}>> $grants each uid's roles, as covered() takes them */
+		$grants = [$owner => []];
+		// Shared costs come with any role (shared()).
+		$roles = self::rolesCovering($operation === self::COSTS && $vehicle->sharesCosts() ? self::VIEW : $operation);
 		foreach ($this->grants->findByVehicle((int)$vehicle->getId()) as $grant) {
 			if (!in_array($grant->getRole(), $roles, true)) {
 				continue;
 			}
+			$row = [$grant->getRole(), $grant->takesNow()];
 			if ($grant->getGranteeType() === Access::USER) {
-				$uids[] = $grant->getGrantee();
+				$grants[$grant->getGrantee()][] = $row;
 				continue;
 			}
-			foreach ($this->groups->get($grant->getGrantee())?->getUsers() ?? [] as $member) {
-				$uids[] = $member->getUID();
+			foreach ($members($grant->getGrantee()) as $member) {
+				$grants[$member][] = $row;
 			}
 		}
 
-		return array_values(array_filter(
-			array_unique($uids),
-			fn (string $uid): bool => $this->may($uid, $operation, $vehicle),
-		));
+		$held = [];
+		foreach ($grants as $uid => $rows) {
+			// PHP made a numeric uid an int key.
+			$uid = (string)$uid;
+			$may = match (true) {
+				self::erased($uid) => [],
+				$uid === $owner => self::OPERATIONS,
+				default => self::shared(self::covered($rows), $vehicle),
+			};
+			if (in_array($operation, $may, true)) {
+				$held[$uid] = $may;
+			}
+		}
+
+		return $held;
 	}
 
 	/**
@@ -174,6 +223,25 @@ class VehicleAccess {
 	 * @return list<string>
 	 */
 	public function operations(string $userId, Vehicle $vehicle): array {
+		return $this->operationsIn($userId, $vehicle, $this->groupIdsOf(...));
+	}
+
+	/**
+	 * operations() for a long-lived process, with the user's groups as groupIdsNow() gave them: a
+	 * caller asking about many vehicles asks the backends once.
+	 *
+	 * @param list<string> $groupIds
+	 * @return list<string>
+	 */
+	public function operationsNow(string $userId, Vehicle $vehicle, array $groupIds): array {
+		return $this->operationsIn($userId, $vehicle, static fn (): array => $groupIds);
+	}
+
+	/**
+	 * @param \Closure(string): list<string> $groupIds the user's groups
+	 * @return list<string>
+	 */
+	private function operationsIn(string $userId, Vehicle $vehicle, \Closure $groupIds): array {
 		if (self::erased($userId)) {
 			return [];
 		}
@@ -183,7 +251,7 @@ class VehicleAccess {
 
 		$grants = array_map(
 			static fn (Access $grant): array => [$grant->getRole(), $grant->takesNow()],
-			$this->grants->findGrants((int)$vehicle->getId(), $userId, $this->groupIdsOf($userId)),
+			$this->grants->findGrants((int)$vehicle->getId(), $userId, $groupIds($userId)),
 		);
 
 		return self::shared(self::covered($grants), $vehicle);
@@ -290,5 +358,41 @@ class VehicleAccess {
 		$user = $this->users->get($userId);
 
 		return $user === null ? [] : array_values($this->groups->getUserGroupIds($user));
+	}
+
+	/**
+	 * The user's groups from the group backends, past the group manager's cache: that keeps them for
+	 * the life of the process, so a change made in another process would reach a background worker
+	 * only when it ends (docs/architecture.md#activity-rows).
+	 *
+	 * @return list<string>
+	 */
+	public function groupIdsNow(string $userId): array {
+		if ($this->users->get($userId) === null) {
+			return [];
+		}
+		$ids = [];
+		foreach ($this->groups->getBackends() as $backend) {
+			$ids = [...$ids, ...$backend->getUserGroups($userId)];
+		}
+
+		return array_values(array_unique($ids));
+	}
+
+	/**
+	 * @return list<string> the group's uids, as getUsers() keeps them for the life of the process
+	 */
+	private function members(string $gid): array {
+		return array_map(static fn (IUser $user): string => $user->getUID(), array_values($this->groups->get($gid)?->getUsers() ?? []));
+	}
+
+	/**
+	 * members() past the cached list: searchUsers() asks the backends each time (groupIdsNow()). It
+	 * builds no account per member, as getUsers() does: core removes a deleted account's memberships.
+	 *
+	 * @return list<string>
+	 */
+	private function membersNow(string $gid): array {
+		return array_map(static fn (IUser $user): string => $user->getUID(), array_values($this->groups->get($gid)?->searchUsers('') ?? []));
 	}
 }

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\MaintenanceMapper;
@@ -97,6 +98,7 @@ class ImportServiceTest extends TestCase {
 			new AfterCommit($this->createMock(IDBConnection::class), $this->logger),
 			$this->logger,
 			$this->createMock(ITimeFactory::class),
+			$this->createMock(Publisher::class),
 		);
 	}
 

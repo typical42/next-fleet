@@ -41,6 +41,9 @@ docker compose -f .docker/compose.yml exec -u www-data -w /var/www/html/custom_a
   Each suite makes its own accounts and deletes them after, and again up front in case a crashed run left some.
   A crash can still leave a home folder behind; then every case fails with "files already exist for this user".
   Delete the folder.
+- **Every test uid begins with `nextfleet-test-`.**
+  Many suites grant to such uids without making an account, and no deletion takes the Activity Rows they get.
+  So after each class, `ForgetTestActivityRows` deletes every NextFleet row such a uid holds.
 - `UserMigrationTest` needs the *user_migration* app and skips without it.
 - The integration schema test and the reminder E2E change `admin`'s rows.
   Run `occ nextfleet:seed admin --grant-to anna --grant-to ben` again after them.
@@ -91,6 +94,8 @@ So PHP and the database are trimmed, never Nextcloud, because that is the axis u
 | Merge to `main` | Adds PostgreSQL on NC 35 |
 | Weekly, or `gh workflow run ci.yml` | Adds every major on every PHP it accepts, *user_migration*, [Oracle](#oracle) on NC 35, the upgrade checks, and an E2E smoke run on NC 32 to 34 |
 
+The `server` job runs a git checkout of Nextcloud, which lacks the *notifications* and *activity* apps that a release and the image ship; it checks both out from the same branch.
+The jobs on Docker images (E2E, the weekly smoke, Oracle, the upgrade checks) get both from the image, enabled on install.
 Static checks, the frontend checks and `reuse lint` run once each.
 Vitest also runs in `America/Los_Angeles`, because UTC is the one zone where a local date never differs from a UTC date.
 The job lists live in the `plan` job's environment, so `CiWorkflowTest` can check them: `actionlint` only proves GitHub will run the file, not that it runs the right thing.
@@ -135,6 +140,10 @@ mail      axllent/mailpit     SMTP on :1025, web UI on :8025
 
 - **The bind mount is the whole trick:** edit, reload.
   `npm run watch` rebuilds the frontend on save.
+- **The next request serves an edit.**
+  The image's opcache looks at a changed file only once a minute, so a suite that reads over HTTP would test the code before the edit.
+  `.docker/opcache-dev.ini` sets `opcache.revalidate_freq=0` in `app` and `app31`.
+  After a change to it, recreate both: `docker compose -f .docker/compose.yml up -d --wait app app31`.
 - Both majors share the database server and nothing else.
   Otherwise one would upgrade the other's install, and the gate would test one version twice.
 - Each major needs its own cron runner.
@@ -143,6 +152,8 @@ mail      axllent/mailpit     SMTP on :1025, web UI on :8025
   NC 31 then refuses to install ("Cannot write into apps directory"), so both app services fix the owner before they start.
 - **Disable `firstrunwizard`** on both servers.
   Its modal blocks the first click in Playwright.
+- **Keep the *activity* app enabled** on both servers; the image enables it on install.
+  The integration suite reads Activity Rows through its API, and turns it off for two cases only.
 - **A migration runs only once.**
   Changing `lib/Migration/` does nothing on an install that ran it.
   Drop the tables, or `docker compose down -v`.

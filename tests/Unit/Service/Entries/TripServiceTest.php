@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
@@ -376,6 +377,7 @@ class TripServiceTest extends TestCase {
 			new LogbookPeriods($this->auditMapper),
 			$this->partners(),
 			$this->centres(),
+			$this->createMock(Publisher::class),
 		);
 	}
 
@@ -450,7 +452,7 @@ class TripServiceTest extends TestCase {
 
 	/** Shared, as the container's is: an Odometer Entry a case writes sees the trips' Readings. */
 	private function odometer(): OdometerService {
-		return $this->odometer ??= new OdometerService($this->readingMapper, $this->vehicles, $this->gate, $this->db);
+		return $this->odometer ??= new OdometerService($this->readingMapper, $this->vehicles, $this->gate, $this->db, $this->createMock(Publisher::class));
 	}
 
 	private function vehicle(): Vehicle {

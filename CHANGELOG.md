@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.0 — not released
+
+### Activity
+
+- NextFleet shows in Nextcloud's Activity app, under its own filter "NextFleet".
+  Its four types are Bookings, Entries, Reminders and Access.
+  Each shows in the stream.
+  You can have them sent by mail in the Activity settings; mail is off until you turn it on, or on Nextcloud 31 until an administrator's default does.
+  They are never a push notification: NextFleet's own notifications already are.
+- A booking shows when it is made or requested, moved, cancelled, approved, asked back, declined, taken and returned.
+  *Take it now* is one row, which tells a booking until the driver takes the car in that step; a handover by another, a take later on, or a take after a move or an approval ended *Take it now*, is a row of its own.
+  A request nobody answered before its end, and a booking whose booker could no longer book, show with no name of who did it.
+  They show once the background jobs run, dated then, for whoever sees the vehicle then; the rows of one change share one job.
+  Nobody sees a row of their own action.
+- A new trip, fill-up or charge, maintenance record, expense and odometer reading shows, without its numbers.
+  An import shows once, with the number of entries it made.
+  A deleted entry, or an undone import, no longer shows.
+- A reminder shows when it is snoozed or skipped.
+  Closing it with a maintenance record shows as that record.
+- Access shows when the owner gives it, changes its role or takes it away, and when someone gives it up.
+  Everyone who may see the vehicle sees it, as they already see who has access now and in which role.
+  A deleted group, a member taken out of a group and a new owner show no access row; a booking they cancel shows as cancelled.
+- A row shows only to the people who may see the vehicle when it is read.
+  A row about another person's expense shows only to those who may see the costs.
+- Deleting an account erases it from these rows too: in the stream and in mails not yet sent, it shows under its random `erased:` name, as in the logbook.
+  Its own copies go, also when the Activity app was off at the deletion.
+  A background job renames these rows at the next cron run, in batches, so deleting a busy driver does not time out; a new account with the same name keeps its own rows.
+  If the erasure fails, the account is still deleted, and the hourly job finishes the erasure under the same `erased:` name.
+  After a day of failures it stops and logs once that `occ nextfleet:pending --finish` runs it.
+
 ## 1.1.0 — 2026-12-08
 
 ### Units

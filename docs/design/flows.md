@@ -114,6 +114,7 @@ The web door is the same from the dispatcher on, with `EnergyController`, `Entry
 
 The service writes the fill-up and its Readings under the vehicle's hold, in one transaction.
 A retried create is answered, not written again ([retried creates](../api.md#retried-creates), [odometer rules](../architecture.md#odometer-rules)).
+Once the transaction is done, it publishes an Activity Row ([activity rows](../architecture.md#activity-rows)).
 
 ```mermaid
 sequenceDiagram
@@ -125,6 +126,7 @@ sequenceDiagram
     participant Energy as EnergyService
     participant Once
     participant Odometer as OdometerService
+    participant Publisher
     participant db as database
     User->>Sheet: save
     Sheet->>Store: createEnergy(uuid, entry with client_uuid)
@@ -154,6 +156,10 @@ sequenceDiagram
             Odometer->>db: VehicleMapper::cacheOdoValue or cacheSecondValue, the counter's own
         end
     end
+    Energy->>Publisher: publish(vehicle, ENTRY, kind energy and the uuid, userId)
+    Note over Publisher: after the commit
+    Publisher->>db: VehicleAccess::viewers() but the driver
+    Publisher->>db: IManager::bulkPublish (Nextcloud 32) or publish per reader (31), the Activity app writes a copy each in oc_activity
     Energy-->>Controller: the row and its flags
     Controller-->>api: 201
     api-->>Store: the row
@@ -210,6 +216,7 @@ A driver books, waits for the answer where the vehicle asks for one, takes the c
 Booking, answer and handover write `fleet_bookings` only.
 The trip writes the Reading ([bookings](../architecture.md#bookings), [booking approval](../architecture.md#booking-approval)).
 Each notice goes after the commit.
+So does each step's Activity Row, beside the notice, and the trip's own row; the picture leaves them out ([activity rows](../architecture.md#activity-rows)).
 
 ```mermaid
 sequenceDiagram
@@ -519,6 +526,42 @@ sequenceDiagram
     end
     Notifier-->>Manager: the worded notification
     Manager-->>Reader: plate: line
+```
+
+## Reading an Activity Row
+
+A row stores ids.
+The Activity app hands each row of the reader to `Provider::parse()` on every read: the stream, its API and a mail alike.
+A row the provider refuses is dropped ([activity rows](../architecture.md#activity-rows)).
+
+```mermaid
+sequenceDiagram
+    actor Reader
+    participant Activity as activity app
+    participant Provider
+    participant Access as VehicleAccess
+    participant db as database
+    Reader->>Activity: open the stream, filter NextFleet
+    Activity->>db: oc_activity, the reader's copies of the four types
+    loop each row
+        Activity->>Provider: parse(language, event)
+        Note over Provider: each lookup below serves the same reader for a minute
+        Provider->>db: VehicleMapper::findAnyById(object_id)
+        Provider->>Access: groupIdsNow(reader), the groups from their backends
+        Provider->>Access: operationsNow(reader, vehicle, groups)
+        break the vehicle is in the trash, or the reader has no view
+            Provider-->>Activity: UnknownActivityException, the row is dropped
+        end
+        opt a booking, an entry, an import or a reminder
+            Provider->>db: the record by its uuid on the vehicle, live and not voided
+        end
+        break the record is gone or voided, the import undone, another's Expense without costs
+            Provider-->>Activity: UnknownActivityException, the row is dropped
+        end
+        Provider->>Provider: VehicleWords::name, the actor from the actor parameter, display names, the span
+        Provider-->>Activity: the rich subject, the link …/apps/nextfleet/?vehicle=uuid
+    end
+    Activity-->>Reader: the rows
 ```
 
 ## An import

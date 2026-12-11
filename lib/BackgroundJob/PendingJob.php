@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\BackgroundJob;
 
 use OCA\NextFleet\AppInfo\Application;
+use OCA\NextFleet\Service\Account\ActivityErasure;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Entries\BookingService;
@@ -30,6 +31,7 @@ class PendingJob extends TimedJob {
 		private BookingService $bookings,
 		private IAppConfig $config,
 		private LoggerInterface $logger,
+		private ActivityErasure $activity,
 	) {
 		parent::__construct($time);
 		$this->setInterval(3600);
@@ -39,7 +41,8 @@ class PendingJob extends TimedJob {
 	protected function run($argument): void {
 		// cron.php runs many jobs in one process: what it read earlier may since have been finished.
 		$this->config->clearCache();
-		foreach ([$this->erasure->finish(...), $this->grants->finish(...), $this->bookings->declineUnanswered(...)] as $finish) {
+		// The Activity rows after the erasures: a pass finished here leaves its own to rename.
+		foreach ([$this->erasure->finish(...), $this->activity->finish(...), $this->grants->finish(...), $this->bookings->declineUnanswered(...)] as $finish) {
 			try {
 				$finish();
 			} catch (\Throwable $e) {

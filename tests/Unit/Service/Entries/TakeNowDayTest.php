@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\TripMapper;
@@ -110,6 +111,7 @@ class TakeNowDayTest extends TestCase {
 			$this->createMock(IDBConnection::class),
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(Publisher::class),
 		))->book(self::DRIVER, $vehicle->getUuid(), [
 			'starts_at' => $start,
 			'starts_at_off' => $off,

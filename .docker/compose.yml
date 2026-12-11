@@ -77,6 +77,8 @@ services:
       - app_html:/var/www/html
       # Edit in WSL, reload the browser.
       - ..:/var/www/html/custom_apps/nextfleet
+      # After the image's opcache-recommended.ini: PHP reads conf.d in name order.
+      - ./opcache-dev.ini:/usr/local/etc/php/conf.d/zz-opcache-dev.ini:ro
     depends_on:
       db:
         condition: service_healthy
@@ -95,6 +97,7 @@ services:
     volumes:
       - app31_html:/var/www/html
       - ..:/var/www/html/custom_apps/nextfleet
+      - ./opcache-dev.ini:/usr/local/etc/php/conf.d/zz-opcache-dev.ini:ro
     depends_on:
       db:
         condition: service_healthy

@@ -37,8 +37,9 @@ use Psr\Log\LoggerInterface;
 
 /**
  * What a deleted account leaves behind (docs/adr/0008-erasing-a-driver-pseudonymises.md): its
- * uid replaced on every row and no row deleted, except the notice lists it was on; the vehicles
- * it owned closed. When it renamed a row, every sync cursor handed out before it starts over
+ * uid replaced on every row and no row deleted, except the notice lists it was on and its own
+ * copies of the Activity Rows (docs/adr/0015-an-activity-row-holds-ids.md); the vehicles it owned
+ * closed. When it renamed a row, every sync cursor handed out before it starts over
  * (SyncService::EPOCH).
  */
 class ErasureService {
@@ -79,6 +80,7 @@ class ErasureService {
 		private IJobList $jobs,
 		private ITimeFactory $time,
 		private Names $names,
+		private ActivityErasure $activity,
 	) {
 		$this->tables = $tables->all();
 	}
@@ -86,8 +88,10 @@ class ErasureService {
 	/**
 	 * One pseudonym per pass, so the owner can still tell one former driver's trips from
 	 * another's. Random rather than a hash of the uid: a uid is guessable, and a hash of it is
-	 * the uid again to anyone who tries. The late pass draws its own, so nothing has to keep the
-	 * first next to the uid until it comes.
+	 * the uid again to anyone who tries. A finish, and a late pass, that take over a pass a
+	 * failure left pending rename under its pseudonym (Pending::beginErasure()); a new deletion of
+	 * the uid draws its own. The late pass draws its own once the first has ended, so nothing has
+	 * to keep the first next to the uid until it comes.
 	 *
 	 * The account's own vehicles close in the same transaction, each under its hold: nobody is
 	 * left who may decide over them, so nobody keeps using them. Their rows stay for the
@@ -95,15 +99,18 @@ class ErasureService {
 	 * bookings on other vehicles that are not yet taken end with it (BookingService::lapse()).
 	 *
 	 * Pending until done (docs/architecture.md, "Both finish, whatever fails"), marked before
-	 * anything else can fail. The late pass is queued before the work, so it comes even when the
-	 * work fails.
+	 * anything else can fail. A deletion queues the late pass before the work, so it comes even
+	 * when the work fails. A finish queues none: by then the writes in flight at the deletion are
+	 * over, and the finish renames what they left.
 	 *
 	 * @param int|null $since for a finish, when the erasure was first marked: the mark keeps it
 	 */
-	public function erase(string $uid, ?int $since = null): void {
-		$mark = $this->pending->begin(Pending::ERASURE, $uid, $since);
-		$this->jobs->scheduleAfter(ErasureAgainJob::class, $this->time->getTime() + self::AGAIN_AFTER, ['uid' => $uid]);
-		$this->sweep($uid, $mark);
+	public function erase(#[\SensitiveParameter] string $uid, ?int $since = null): void {
+		[$mark, $pseudonym] = $this->pending->beginErasure($uid, $this->pseudonym(), $since, retry: $since !== null);
+		if ($since === null) {
+			$this->jobs->scheduleAfter(ErasureAgainJob::class, $this->time->getTime() + self::AGAIN_AFTER, ['uid' => $uid]);
+		}
+		$this->sweep($uid, $mark, $pseudonym);
 	}
 
 	/**
@@ -118,26 +125,28 @@ class ErasureService {
 	 * finish() leaves them. Asked past the caches (Names::existsNow()): a job worker that found
 	 * the account before it went would keep finding it.
 	 */
-	public function again(string $uid): void {
+	public function again(#[\SensitiveParameter] string $uid): void {
 		// Marked before the account is asked for: a backend out of reach throws, and the job is
 		// off the list by then.
-		$mark = $this->pending->begin(Pending::ERASURE, $uid);
+		[$mark, $pseudonym] = $this->pending->beginErasure($uid, $this->pseudonym(), null, retry: true);
 		if ($this->names->existsNow(Access::USER, $uid)) {
 			$this->logger->warning('An erasure\'s late pass was dropped: an account of that uid exists again', ['app' => Application::APP_ID, 'account' => $uid]);
 			$this->pending->end($mark);
 			return;
 		}
-		$this->sweep($uid, $mark);
+		$this->sweep($uid, $mark, $pseudonym);
+	}
+
+	private function pseudonym(): string {
+		return self::PREFIX . $this->random->generate(20, ISecureRandom::CHAR_LOWER . ISecureRandom::CHAR_DIGITS);
 	}
 
 	/**
 	 * The work of a pass, which its caller has marked pending.
 	 *
-	 * @param string $mark what Pending::begin() answered
+	 * @param string $mark what Pending::beginErasure() answered, with the pseudonym
 	 */
-	private function sweep(string $uid, string $mark): void {
-		$pseudonym = self::PREFIX . $this->random->generate(20, ISecureRandom::CHAR_LOWER . ISecureRandom::CHAR_DIGITS);
-
+	private function sweep(#[\SensitiveParameter] string $uid, string $mark, #[\SensitiveParameter] string $pseudonym): void {
 		// Retried on a deadlock (docs/architecture.md#concurrency).
 		/** @var array{list<Vehicle>, list<string>, int, list<array{Vehicle, list<array{Booking, bool}>}>} $closed */
 		$closed = $this->atomicRetry(function () use ($uid, $pseudonym): array {
@@ -220,12 +229,18 @@ class ErasureService {
 		foreach ($lapsed as [$vehicle, $cancelled]) {
 			$this->pool->tellLapsed($vehicle, $cancelled, '');
 		}
+		// Even when no NextFleet table names the account: one that gave up its access and wrote
+		// nothing is still named in the owner's Activity row. Before the end, so a crash in between
+		// leaves the pass pending, never the Activity rows unmarked.
+		$this->activity->leave($uid, $pseudonym);
 		$this->pending->end($mark);
 	}
 
 	/**
 	 * Finishes every erasure a failure left pending (PendingJob), but none whose uid an account
 	 * holds again (docs/architecture.md, "Both finish, whatever fails").
+	 *
+	 * Their Activity rows are ActivityErasure::finish()'s.
 	 *
 	 * @return list<array{id: string, error: \Throwable}> the erasures that failed again, still marked
 	 */

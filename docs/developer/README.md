@@ -122,6 +122,7 @@ To follow one trip through the code:
 then `lib/Controller/TripController.php` → `lib/Service/Entries/TripService.php`,
 which writes the trip, and `lib/Service/Entries/OdometerService.php`, which writes its Reading.
 
-The [features](../features.md) page holds the prior art and the backlog.
+The [features](../features.md) page holds the prior art.
+The [issues](https://github.com/typical42/next-fleet/issues) hold what is not built yet.
 
 Next: [Components](../design/components.md)

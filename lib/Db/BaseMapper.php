@@ -553,7 +553,7 @@ abstract class BaseMapper extends QBMapper {
 	 *
 	 * @return int how many rows it rewrote
 	 */
-	public function pseudonymise(string $uid, string $pseudonym): int {
+	public function pseudonymise(#[\SensitiveParameter] string $uid, #[\SensitiveParameter] string $pseudonym): int {
 		$changed = 0;
 		foreach ($this->accountColumns() as $column) {
 			$qb = $this->db->getQueryBuilder();
@@ -572,7 +572,7 @@ abstract class BaseMapper extends QBMapper {
 	 * the other account columns sit on tables that stay small (vehicles, grants, recipients,
 	 * receipts, bookings).
 	 */
-	public function names(string $uid): bool {
+	public function names(#[\SensitiveParameter] string $uid): bool {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('id')
 			->from($this->tableName)

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -137,7 +138,7 @@ class OdometerServiceTest extends TestCase {
 	}
 
 	private function service(): OdometerService {
-		return new OdometerService($this->readings, $this->vehicles, $this->gate, $this->db);
+		return new OdometerService($this->readings, $this->vehicles, $this->gate, $this->db, $this->createMock(Publisher::class));
 	}
 
 	private function vehicle(): Vehicle {

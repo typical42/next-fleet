@@ -7,11 +7,15 @@ Where NextFleet keeps its data, what protects it, and what an upgrade does to it
 - **Database tables** that start with `oc_fleet_`: vehicles, entries, readings, reminders, access, bookings and the audit trail.
 - **`oc_preferences`**: the personal settings of each account.
 - **`oc_appconfig`**: account and group deletions that are not complete yet.
+  An account deletion that is not complete keeps the account's name next to its random name until it completes.
+- **`oc_activity` and `oc_activity_mq`**, the tables of the Activity app, if it is installed: one copy of each Activity row for each reader, and the mails not sent yet.
+  A row holds ids, not names or amounts ([ADR 0015](../adr/0015-an-activity-row-holds-ids.md)).
 - **The Files of each account**: attached documents.
   NextFleet keeps only the file ID.
   If the file goes, the row stays without a file.
 
 NextFleet sends nothing off the server except the reminder mails.
+The Activity app mails NextFleet's rows to the users who switch that on.
 Nextcloud's push service can carry the notifications to phones.
 
 ## Make a backup
@@ -36,12 +40,20 @@ Importing it restores nothing.
   [`nextfleet:restore`](occ.md#nextfleetrestore) brings a deleted vehicle back.
 - **Account deletion keeps the rows.**
   NextFleet takes the account off the reminder lists and replaces its name everywhere else with a random name ([ADR 0008](../adr/0008-erasing-a-driver-pseudonymises.md)).
+  A background job does the same in NextFleet's rows of the Activity app at the next cron run, and deletes the copies the account held.
+  It renames only the rows that were there at the deletion, so a new account with the same name keeps its own rows.
   The account's own vehicles lose all access and go to the trash.
   Fifteen minutes later a background job does it once more, for anything saved in the account's name while it was being deleted.
   This works only while the app is enabled.
 - **Interrupted work completes.**
   If an error stops an account or group deletion, an hourly job finishes it.
   [`nextfleet:pending --finish`](occ.md#nextfleetpending) finishes it now.
+  The Nextcloud log names that command when an account's erasure fails.
+  If the erasure fails before it is marked pending, the log tells so at level critical: nothing retries it.
+  If the Activity part of an erasure fails 24 times, a day long, the hourly job stops trying, and the Nextcloud log tells once at level critical to run that command.
+  Nextcloud logs a failure with the arguments of each call; from PHP 8.2 NextFleet leaves the account name and its random name out of its own calls, on PHP 8.1 they stay in the log.
+  A database error can still show them in the statement Nextcloud logs.
+  The line of a failed erasure names the account on purpose, so you know whose erasure to finish.
 - **A write is whole or not done.**
   One write is one transaction.
   Two writes to one vehicle wait for each other.

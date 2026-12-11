@@ -471,12 +471,12 @@ class Notifier implements INotifier {
 	}
 
 	/**
-	 * One end of the span a booking notice was sent with, in the reader's words.
+	 * One end of the span a booking notice or an Activity Row was sent with, in the reader's words.
 	 *
 	 * @param array<string, mixed> $p
-	 * @return \Closure(string): string by the parameter's key, `starts_at` or `ends_at`
+	 * @return \Closure(string): string by the parameter's key, such as `starts_at` or `ends_at`
 	 */
-	private static function at(IL10N $l, array $p): \Closure {
+	public static function at(IL10N $l, array $p): \Closure {
 		return static fn (string $key): string => (string)$l->l(
 			'datetime',
 			\DateTime::createFromImmutable(Jurisdictions::localTime((int)($p[$key] ?? 0), (int)($p[$key . '_off'] ?? 0))),

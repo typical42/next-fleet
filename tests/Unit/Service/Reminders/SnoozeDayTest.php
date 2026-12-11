@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Reminders;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
@@ -171,6 +172,7 @@ class SnoozeDayTest extends TestCase {
 			$this->createMock(IDBConnection::class),
 			$this->createMock(NotificationService::class),
 			new UserZone($config),
+			$this->createMock(Publisher::class),
 		))->snooze(self::MANAGER, $vehicle->getUuid(), $reminder->getUuid(), 1, $until, $off);
 	}
 }

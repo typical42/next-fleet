@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Command;
 
+use OCA\NextFleet\Service\Account\ActivityErasure;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\Pending;
@@ -26,13 +27,14 @@ class PendingCommand extends Command {
 		private ErasureService $erasure,
 		private GrantService $grants,
 		private IUserManager $users,
+		private ActivityErasure $activity,
 	) {
 		parent::__construct();
 	}
 
 	protected function configure(): void {
 		$this->setName('nextfleet:pending')
-			->setDescription('List the erasures and group revokes a failure left unfinished')
+			->setDescription('List the erasures and group revokes a failure left unfinished, and the Activity rows erasures leave to a job')
 			->addOption('finish', null, InputOption::VALUE_NONE, 'finish them now, as the hourly job does, then list what is still marked');
 		Format::configure($this);
 	}
@@ -58,8 +60,9 @@ class PendingCommand extends Command {
 
 		$failed = false;
 		if ($finish) {
-			// Each on its own, as in PendingJob: one that throws does not hold the other up.
-			foreach ([Pending::ERASURE => $this->erasure->finish(...), Pending::GROUP => $this->grants->finish(...)] as $kind => $run) {
+			// Each on its own, as in PendingJob: one that throws does not hold the other up. By hand
+			// also the Activity rows the hourly job gave up on: the log names this command for them.
+			foreach ([Pending::ERASURE => $this->erasure->finish(...), Pending::ACTIVITY => fn (): array => $this->activity->finish(PHP_INT_MAX), Pending::GROUP => $this->grants->finish(...)] as $kind => $run) {
 				try {
 					foreach ($run() as ['id' => $id, 'error' => $error]) {
 						Format::error($output, $kind . ' ' . $id . ': ' . $error->getMessage());
@@ -73,7 +76,7 @@ class PendingCommand extends Command {
 		}
 
 		$rows = [];
-		foreach ([Pending::ERASURE, Pending::GROUP] as $kind) {
+		foreach ([Pending::ERASURE, Pending::GROUP, Pending::ACTIVITY] as $kind) {
 			foreach ($this->pending->of($kind) as ['id' => $id, 'since' => $since]) {
 				$rows[] = ['kind' => $kind, 'id' => $id, 'marked_at' => Format::instant($since)];
 			}

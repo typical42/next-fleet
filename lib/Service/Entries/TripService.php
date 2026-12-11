@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\CostCentre;
@@ -115,6 +116,7 @@ class TripService {
 		private LogbookPeriods $periods,
 		private PartnerLinks $partners,
 		private CostCentreLinks $costCentres,
+		private Publisher $activity,
 	) {
 	}
 
@@ -165,7 +167,7 @@ class TripService {
 		// Retried: a deadlock the hold does not order, with a write from outside this service,
 		// would otherwise be a 500 that loses the trip. The replay inserts the id the rolled-back
 		// attempt was given, which auto-increment never hands out again.
-		return $this->atomicRetry(function () use ($userId, $vehicle, $fields, $trip, $booking, $once): Trip {
+		$written = $this->atomicRetry(function () use ($userId, $vehicle, $fields, $trip, $booking, $once): Trip {
 			// First: the Reading settles the vehicle's whole chain, so a second writer on it has
 			// to wait and settle on this one's (VehicleMapper::hold()).
 			$this->vehicles->holdUnits($vehicle);
@@ -182,6 +184,14 @@ class TripService {
 
 			return $written;
 		}, $this->db);
+		$this->published($vehicle, $written, $userId);
+
+		return $written;
+	}
+
+	/** The trip's Activity Row: a Reconciliation Trip is a trip too, entered by who closed the Gap. */
+	private function published(Vehicle $vehicle, Trip $trip, string $userId): void {
+		$this->activity->publish($vehicle, Publisher::ENTRY, ['kind' => 'trip', 'entry' => $trip->getUuid()], $userId);
 	}
 
 	/**
@@ -249,7 +259,7 @@ class TripService {
 	public function reconcile(string $userId, string $vehicleUuid, string $tripUuid, int $distance, int $fromAt, int $toAt): Trip {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::LOG, $vehicleUuid);
 
-		return $this->atomicRetry(function () use ($userId, $vehicle, $tripUuid, $distance, $fromAt, $toAt): Trip {
+		$written = $this->atomicRetry(function () use ($userId, $vehicle, $tripUuid, $distance, $fromAt, $toAt): Trip {
 			// A second confirmation of the same Gap - another tab, another driver - waits here for
 			// this one to commit, and then finds nothing left to close.
 			$this->vehicles->hold((int)$vehicle->getId());
@@ -274,6 +284,9 @@ class TripService {
 
 			return $written;
 		}, $this->db);
+		$this->published($vehicle, $written, $userId);
+
+		return $written;
 	}
 
 	/**

@@ -30,8 +30,20 @@ Yours can be `apache`, `http` or `wwwrun`.
 NextFleet has no admin settings page.
 It uses these Nextcloud settings:
 
+- **Activity app**: optional.
+  With it, users see what others do with the vehicles they can see in the Activity stream, and can get it by mail ([Activity](../user/activity.md)).
+  Without it, NextFleet works the same and stores nothing for it.
+  The Activity app keeps its rows for 365 days; `activity_expire_days` in `config.php` changes that.
+  Each logged event writes one row for each user who can see the vehicle, except the one who did it.
+  So a vehicle shared with a large group gives a row for each member, and each write looks up the group's members once.
+  From Nextcloud 32, the Activity app ignores the mail defaults an administrator sets for NextFleet: a user gets mail only after ticking it in their own settings.
+  On Nextcloud 31, an administrator's default applies.
 - **Background jobs** (**Basic settings**): select **Cron**.
   Hourly jobs send the reminders and complete account and group deletions that an error stopped.
+  A queued job publishes the Activity rows that the system writes, such as a booking it cancels.
+  The rows of one change share a job, about 20 rows each.
+  With **AJAX** or **Webcron**, each page load or call runs one job, after the jobs that waited longer.
+  So a change that cancels many bookings holds back the reminders and the Activity mails for some loads; Cron runs all of them at once.
 - **Email server** (**Basic settings**): the reminder mails use it.
   Test it with [`nextfleet:mail-test`](occ.md#nextfleetmail-test).
 - **Sharing**: an owner can give access only to whom these settings let them share with.

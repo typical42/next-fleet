@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\AccountTables;
@@ -42,6 +43,7 @@ use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\UnitsChangedException;
 use OCA\NextFleet\Jurisdiction\IServiceTemplates;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
+use OCA\NextFleet\Service\Account\ActivityErasure;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\Pending;
@@ -240,8 +242,8 @@ class HoldOrderTest extends TestCase {
 	private function entry(string $kind, string $action, array $fields): void {
 		$this->calls = [];
 		$service = match ($kind) {
-			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class)),
-			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class)),
+			'energy' => new EnergyService($this->rows(EnergyMapper::class, $this->row(new Energy())), $this->odometer, $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class), $this->createMock(Publisher::class)),
+			'expense' => new ExpenseService($this->rows(ExpenseMapper::class, $this->row(new Expense())), $this->gate, $this->vehicles, $this->createMock(Jurisdictions::class), $this->db, $this->shown(), $this->createMock(CostCentreLinks::class), $this->createMock(Publisher::class)),
 			'maintenance' => $this->workshop(),
 		};
 		match ($action) {
@@ -277,6 +279,7 @@ class HoldOrderTest extends TestCase {
 			new AfterCommit($this->db, $this->createMock(LoggerInterface::class)),
 			$this->createMock(CostsShown::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(Publisher::class),
 		);
 	}
 
@@ -362,6 +365,7 @@ class HoldOrderTest extends TestCase {
 			$this->db,
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(Publisher::class),
 		);
 	}
 
@@ -668,6 +672,7 @@ class HoldOrderTest extends TestCase {
 			$this->db,
 			$this->createMock(NotificationService::class),
 			$this->createMock(UserZone::class),
+			$this->createMock(Publisher::class),
 		);
 		$fields = ['title' => 'Tyres', 'mode' => Reminder::DATE, 'due_date' => '2030-01-01'];
 
@@ -937,6 +942,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(SyncEpoch::class),
 			$pool ?? $this->createMock(BookingService::class),
+			$this->createMock(Publisher::class),
 		);
 	}
 
@@ -1143,7 +1149,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(GrantService::class),
 			$this->createMock(VehicleService::class),
 			$this->createMock(GrantNotices::class),
-			$this->createMock(Pending::class),
+			$this->pending(),
 			$this->createMock(LoggerInterface::class),
 			$grants,
 			$bookings,
@@ -1151,6 +1157,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(IJobList::class),
 			$this->createMock(ITimeFactory::class),
 			$this->createMock(Names::class),
+			$this->createMock(ActivityErasure::class),
 		);
 
 		$service->erase('bob');
@@ -1189,6 +1196,7 @@ class HoldOrderTest extends TestCase {
 			$this->db,
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(Publisher::class),
 		);
 
 		$this->assertSame([], $service->lapse($this->vehicle));
@@ -1232,7 +1240,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(GrantService::class),
 			$this->createMock(VehicleService::class),
 			$this->createMock(GrantNotices::class),
-			$this->createMock(Pending::class),
+			$this->pending(),
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(AccessMapper::class),
 			$this->createMock(BookingMapper::class),
@@ -1240,11 +1248,20 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(IJobList::class),
 			$this->createMock(ITimeFactory::class),
 			$this->createMock(Names::class),
+			$this->createMock(ActivityErasure::class),
 		);
 
 		$service->erase('bob');
 
 		$this->assertContains('lapse 7', $this->calls);
+	}
+
+	/** An erasure's marks, which these cases leave unread. */
+	private function pending(): Pending {
+		$pending = $this->createMock(Pending::class);
+		$pending->method('beginErasure')->willReturn(['mark', ErasureService::PREFIX . 'k3x9']);
+
+		return $pending;
 	}
 
 	/** @return iterable<string, array{bool, bool, list<string>}> */

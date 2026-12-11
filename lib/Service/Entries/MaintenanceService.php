@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReading;
@@ -69,6 +70,7 @@ class MaintenanceService {
 		private AfterCommit $after,
 		private CostsShown $costs,
 		private CostCentreLinks $costCentres,
+		private Publisher $activity,
 	) {
 	}
 
@@ -93,13 +95,16 @@ class MaintenanceService {
 
 		// Retried on a deadlock (docs/architecture.md#concurrency). Run through AfterCommit, so
 		// closing a reminder takes back its notice only once committed.
-		return $once->run(fn (): array => $this->after->run(function () use ($userId, $vehicle, $fields, $once): array {
+		$written = $once->run(fn (): array => $this->after->run(function () use ($userId, $vehicle, $fields, $once): array {
 			$this->vehicles->holdUnits($vehicle);
 			$once->check();
 			ShownUnits::check($vehicle, $fields);
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}));
+		$this->activity->publish($vehicle, Publisher::ENTRY, ['kind' => 'maintenance', 'entry' => $written['uuid']], $userId);
+
+		return $written;
 	}
 
 	/**

@@ -25,6 +25,7 @@ flowchart LR
     subgraph NextFleet
         read(["Read a vehicle, its timeline and figures<br/>view"])
         print(["Print the logbook, export CSV<br/>view"])
+        stream(["Read what others did in the Activity stream<br/>view"])
         costs(["See the costs, print the Mileage Claim<br/>costs"])
         log(["Log an Entry, change one they entered<br/>log"])
         book(["Book an active vehicle<br/>log"])
@@ -43,7 +44,7 @@ flowchart LR
         block(["Block one driver's Take it now<br/>own"])
         units(["Change a vehicle's units, and undo it<br/>own"])
     end
-    Viewer --- read & print
+    Viewer --- read & print & stream
     Viewer -.-|while the owner shares them| costs
     Driver --- log & book & seen
     Driver -.-|unless the owner blocked it| takeNow
@@ -272,9 +273,10 @@ flowchart LR
         occ["«component»<br/>occ"]
         app["«component»<br/>nextfleet<br/>custom_apps/nextfleet"]
         notifications["«component»<br/>notifications app"]
+        activity["«component»<br/>activity app, optional"]
         files[("«artifact»<br/>Files storage")]
     end
-    db[("«device» database<br/>MariaDB, MySQL, PostgreSQL,<br/>SQLite or Oracle<br/>oc_fleet_*")]
+    db[("«device» database<br/>MariaDB, MySQL, PostgreSQL,<br/>SQLite or Oracle<br/>oc_fleet_*, oc_activity*")]
     smtp["«device»<br/>mail server"]
     bundle -->|"HTTPS /apps/nextfleet"| web
     clientApp -->|"HTTPS /ocs/v2.php/apps/nextfleet/api/v1"| web
@@ -285,6 +287,9 @@ flowchart LR
     app -->|IRootFolder| files
     app -->|INotifier| notifications
     notifications -->|push| ncApp
+    app -->|"IManager publishes, IProvider words"| activity
+    activity -->|"oc_activity, oc_activity_mq"| db
+    activity -->|"the mails a user chose"| smtp
     app -->|"IMailer, SMTP"| smtp
 ```
 

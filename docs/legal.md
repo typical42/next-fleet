@@ -134,6 +134,16 @@ With a pooled car, an employer processes employee data.
   Erasure treats them like trips.
   A cancel notice to the booker names nobody, because a Nextcloud notification is not a row the app can rename.
   The notices of a booking made for a driver read both names from the booking when shown, so an erasure reaches them.
+- **The Activity stream keeps a copy of each row for each reader** ([ADR 0015](adr/0015-an-activity-row-holds-ids.md)).
+  Nextcloud's Activity app keeps them for 365 days by default (`activity_expire_days`).
+  A mail waits in its queue only until it is sent: a week at most.
+  A row holds ids: the vehicle, the record, who did it and, for access, who was given it.
+  For as long as the row, it also keeps what the record cannot tell later: a booking's times at the event, an access row's role and an import's count.
+  It holds no name, no place and no amount.
+  An erasure puts the pseudonym in place of the uid in NextFleet's rows and mails, by a background job: with Nextcloud's Cron at its next run, with AJAX or Webcron at a later page load ([background jobs](admin/README.md#configure-the-server)).
+  If that job fails, the hourly job retries it for a day; then an admin runs it by hand.
+  It deletes the copies the erased person held, which the Activity app does itself unless it was off.
+  Rows of other apps are not NextFleet's to change.
 - **A booking made for a driver names both.**
   It records who made it and for whom, and erasure pseudonymises both.
   It also records when the driver confirmed it, and nothing else about the driver.
@@ -146,6 +156,7 @@ With a pooled car, an employer processes employee data.
 - **An employer who pools cars has duties the app does not carry out.**
   In Germany, a system that can monitor employees needs the works council (§ 87 (1) no. 6 BetrVG).
   The app records; it asks nobody.
+  The Activity stream shows each role only what it already reads in the app, as a feed and, if chosen, by mail.
 - **Statistics sum each driver's trips, distance and business share** ([API](api.md#statistics)).
   That is a performance figure about a person, so it falls under the works council's say above.
   NextFleet ranks and scores no driver against another.

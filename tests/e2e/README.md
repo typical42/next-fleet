@@ -21,6 +21,8 @@ vehicle — and delete what they find under it before they start. The prefixes a
 purpose: the files run at once. The demo fleet's `NF-` survives all of them, so they share an
 instance. `pool.spec.js`, the newcomer's path through a pool car, keeps `POOL-` but deletes
 nothing: its owner is an account it makes each run, so no earlier run's vehicle is in its fleet.
+`activity.spec.js` (`STREAM-`, accounts `streame2e-`) reads Nextcloud's Activity app. Nextcloud
+ships it enabled, and the spec needs it so on every instance it runs against.
 
 `app.js` holds what more than one file needs: signing in, the app's API from inside the page, and
 the few locators every file reaches for. `server.js` and `job.php` run the reminder job at a moved

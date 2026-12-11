@@ -17,6 +17,7 @@ path = [
     "**.md",
     "LICENSE",
     "design/**.html",
+    "img/app-dark.png",
     "psalm-baseline.xml",
     "tests/Fixture/import/**.csv",
 ]

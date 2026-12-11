@@ -250,6 +250,21 @@ export async function opened(sheet) {
 }
 
 /**
+ * @param {import('@playwright/test').Page} screen - any page
+ * @param {number} days - from today on the browser's clock
+ * @param {string} time - `HH:MM`
+ * @return {Promise<string>} that moment as a datetime-local field takes it
+ */
+export function localMoment(screen, days, time) {
+	return screen.evaluate(({ days, time }) => {
+		const day = new Date()
+		day.setDate(day.getDate() + days)
+		const two = (/** @type {number} */ n) => String(n).padStart(2, '0')
+		return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}T${time}`
+	}, { days, time })
+}
+
+/**
  * Makes a vehicle with a first Reading through the API, for a test that is not about making one.
  *
  * @param {import('@playwright/test').Page} page - a page on a signed-in Nextcloud

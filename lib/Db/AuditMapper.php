@@ -53,7 +53,7 @@ class AuditMapper extends BaseMapper {
 	 * A transfer's diff names the owners it moved the vehicle between, so the uid goes there
 	 * too. Rewriting a row of an append-only trail is what an erasure is; nothing else does it.
 	 */
-	public function pseudonymise(string $uid, string $pseudonym): int {
+	public function pseudonymise(#[\SensitiveParameter] string $uid, #[\SensitiveParameter] string $pseudonym): int {
 		$changed = parent::pseudonymise($uid, $pseudonym);
 
 		$transfers = $this->transfersNaming($uid);
@@ -76,7 +76,7 @@ class AuditMapper extends BaseMapper {
 	 * A transfer that moved a vehicle to or from the account as well: its diff names the owners
 	 * it moved the vehicle between. That reads every transfer row, which an admin writes rarely.
 	 */
-	public function names(string $uid): bool {
+	public function names(#[\SensitiveParameter] string $uid): bool {
 		return parent::names($uid) || $this->transfersNaming($uid) !== [];
 	}
 

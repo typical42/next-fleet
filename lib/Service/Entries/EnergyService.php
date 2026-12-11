@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Energy;
 use OCA\NextFleet\Db\EnergyMapper;
 use OCA\NextFleet\Db\OdoReading;
@@ -90,6 +91,7 @@ class EnergyService {
 		private IDBConnection $db,
 		private CostsShown $costs,
 		private CostCentreLinks $costCentres,
+		private Publisher $activity,
 	) {
 	}
 
@@ -113,13 +115,16 @@ class EnergyService {
 		);
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
-		return $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
+		$written = $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
 			$this->vehicles->holdUnits($vehicle);
 			$once->check();
 			ShownUnits::check($vehicle, $fields);
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}, $this->db));
+		$this->activity->publish($vehicle, Publisher::ENTRY, ['kind' => 'energy', 'entry' => $written['uuid']], $userId);
+
+		return $written;
 	}
 
 	/**

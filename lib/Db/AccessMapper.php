@@ -27,7 +27,7 @@ class AccessMapper extends BaseMapper {
 	 * left under it would hand the vehicle to the next account of that name. Only a user grant: a
 	 * group may carry the same name and is not the one being erased.
 	 */
-	public function pseudonymise(string $uid, string $pseudonym): int {
+	public function pseudonymise(#[\SensitiveParameter] string $uid, #[\SensitiveParameter] string $pseudonym): int {
 		$changed = parent::pseudonymise($uid, $pseudonym);
 
 		$qb = $this->db->getQueryBuilder();
@@ -79,7 +79,7 @@ class AccessMapper extends BaseMapper {
 	 *
 	 * @return list<int>
 	 */
-	public function findVehicleIdsOf(string $userId): array {
+	public function findVehicleIdsOf(#[\SensitiveParameter] string $userId): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->selectDistinct('vehicle_id')
 			->from($this->tableName)

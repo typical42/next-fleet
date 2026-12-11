@@ -63,7 +63,7 @@ class PartnerMapper extends BaseMapper {
 	 *
 	 * @return int how many live records it deleted
 	 */
-	public function eraseListOf(string $userId): int {
+	public function eraseListOf(#[\SensitiveParameter] string $userId): int {
 		$now = $this->time->getTime();
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->tableName)

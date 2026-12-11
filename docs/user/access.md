@@ -52,6 +52,7 @@ They also see no receipt on the booking of another user and no receipt on the ve
 The other documents on the vehicle stay visible, for example the registration and the insurance.
 To hide a purchase invoice or a leasing contract, file it as a receipt on the vehicle.
 If it is already on the vehicle as a different kind, remove it first and attach it again.
+The [Activity](activity.md#who-sees-a-row) stream shows them no expense of another user either.
 The owner and managers always see the costs.
 
 ## Give access
@@ -252,6 +253,7 @@ You still get the requests that wait for approval.
 A person who is on the list two times, by name and through a group, gets each event one time.
 Only people who can see the vehicle get the notices.
 Nobody gets a notice of what they did themselves.
+The other users who can see the vehicle find the bookings in the [Activity](activity.md) stream, without a notice.
 
 ## Take and return a vehicle
 
@@ -280,4 +282,4 @@ It keeps the reading of the first try: if you corrected it in between, correct i
 
 For photos of the handover, attach them to the booking ([Documents](documents.md)).
 
-Next: [Documents and the receipt inbox](documents.md)
+Next: [Activity](activity.md)

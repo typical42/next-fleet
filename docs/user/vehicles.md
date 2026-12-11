@@ -29,7 +29,7 @@ The country sets the VAT rates, the inspection and the logbook rules.
 
 The display name shows under the plate, for all users who see the vehicle.
 It has 64 characters at most.
-Mails, notifications, exports and the logbook still use the plate.
+Mails, notifications, the Activity stream, exports and the logbook still use the plate.
 
 A vehicle without a plate shows its display name.
 A vehicle without a display name shows its manufacturer, model and body type under the plate.
