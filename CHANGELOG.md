@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — not released
+## 1.2.0 — 2026-12-11
 
 ### Activity
 
