@@ -295,7 +295,7 @@ class VehicleMapper extends BaseMapper {
 	 *
 	 * @return list<Vehicle>
 	 */
-	public function findAnyOwnedBy(string $userId): array {
+	public function findAnyOwnedBy(#[\SensitiveParameter] string $userId): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')
 			->from($this->tableName)

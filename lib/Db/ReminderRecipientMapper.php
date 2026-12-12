@@ -32,7 +32,7 @@ class ReminderRecipientMapper extends BaseMapper {
 	 *
 	 * @return list<int>
 	 */
-	public function findVehicleIds(?string $userId = null): array {
+	public function findVehicleIds(#[\SensitiveParameter] ?string $userId = null): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->selectDistinct('vehicle_id')
 			->from($this->tableName)
@@ -64,7 +64,7 @@ class ReminderRecipientMapper extends BaseMapper {
 	 * Takes one account off every vehicle's list, for good. A deleted account receives nothing,
 	 * so an erasure removes these rather than renaming them.
 	 */
-	public function deleteAccount(string $userId): void {
+	public function deleteAccount(#[\SensitiveParameter] string $userId): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->tableName)
 			->where($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)));

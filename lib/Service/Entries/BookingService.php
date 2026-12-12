@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
@@ -68,6 +69,7 @@ class BookingService {
 		private IDBConnection $db,
 		private LoggerInterface $logger,
 		private CostCentreLinks $costCentres,
+		private Publisher $activity,
 	) {
 	}
 
@@ -222,7 +224,6 @@ class BookingService {
 		$booking->setCreatedBy($userId);
 		$booking->setState(Booking::BOOKED);
 		$this->apply($booking, $fields);
-		$takenNow = $booking->getStartsAt() <= $this->time->getTime() + self::START_SLACK;
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
 		$written = $this->atomicRetry(function () use ($userId, $booker, $vehicle, $booking, $once): Booking {
@@ -244,11 +245,57 @@ class BookingService {
 			// The booker of a booking made for them hears of it in a notice of their own. Nobody took
 			// that car yet, whatever its start: the driver checks it out, and a check-out tells nobody.
 			$told = $written->madeByAnother() ? $this->notices->tellBookedFor($vehicle, $written) : [];
-			$taken = $takenNow && !$written->madeByAnother();
-			$this->notices->tell($vehicle, $written, $taken ? Vehicle::NOTICE_TAKEN : Vehicle::NOTICE_BOOKED, $userId, $told);
+			$this->notices->tell($vehicle, $written, self::atOnce($written) ? Vehicle::NOTICE_TAKEN : Vehicle::NOTICE_BOOKED, $userId, $told);
 		}
+		$this->publish($vehicle, match (true) {
+			$written->waits() => Publisher::REQUESTED,
+			self::atOnce($written) => Publisher::TAKEN_NOW,
+			default => Publisher::BOOKED,
+		}, $written, $userId);
 
 		return $this->wired($userId, $vehicle, [$written])[0];
+	}
+
+	/**
+	 * Whether the booker booked it to take the car at once (Take it now): their own, starting
+	 * within the slack of when it was made, and standing on no answer but their own. Its own take is
+	 * part of that step, so it tells nobody again (tookAtOnce()).
+	 */
+	private static function atOnce(Booking $booking): bool {
+		$approval = $booking->getApproval();
+
+		return !$booking->madeByAnother()
+			&& $booking->getStartsAt() <= $booking->getCreatedAt() + self::START_SLACK
+			&& ($approval === null || ($approval === Booking::APPROVED && $booking->getApprovalBy() === $booking->getUserId()));
+	}
+
+	/**
+	 * Whether the check-out was Take it now's own take, which the booking's row tells. The check-out
+	 * and the row's wording both ask this, so a move before an early take cannot say "took" twice;
+	 * nothing changes what it reads once the car is out.
+	 */
+	public static function tookAtOnce(Booking $booking): bool {
+		$out = $booking->getOutAt();
+
+		return self::atOnce($booking)
+			&& $out !== null
+			&& $booking->getOutBy() === $booking->getUserId()
+			&& $out <= $booking->getCreatedAt() + self::START_SLACK;
+	}
+
+	/**
+	 * Publishes the booking's Activity Row once the write has committed.
+	 *
+	 * @param ?string $actor null for a change the system made
+	 * @param array<string, int> $from a move's span before it (Publisher::span())
+	 */
+	private function publish(Vehicle $vehicle, string $subject, Booking $booking, ?string $actor, array $from = []): void {
+		$this->activity->publish($vehicle, $subject, self::rowOf($booking) + $from, $actor);
+	}
+
+	/** @return array<string, mixed> what a booking's row keeps of it */
+	private static function rowOf(Booking $booking): array {
+		return ['booking' => $booking->getUuid()] + Publisher::span($booking);
 	}
 
 	/**
@@ -267,11 +314,12 @@ class BookingService {
 	public function change(string $userId, string $vehicleUuid, string $bookingUuid, int $expectedUpdatedAt, array $fields): array {
 		$vehicle = $this->bookable($userId, $vehicleUuid);
 
-		/** @var array{Booking, bool, bool, bool, bool} $result */
+		/** @var array{Booking, bool, bool, bool, bool, array<string, int>} $result */
 		$result = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, $fields): array {
 			$booking = $this->inState($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, Booking::BOOKED);
 			$this->refuseLapsed($booking, $vehicle);
 			$was = [$booking->getStartsAt(), $booking->getEndsAt()];
+			$from = Publisher::span($booking, 'from_');
 			$wasPurpose = $booking->getPurpose();
 			[$heard, $waited] = [$booking->heard(), $booking->waits()];
 			$this->apply($booking, $fields);
@@ -289,9 +337,9 @@ class BookingService {
 			}
 			$this->claim($booking);
 
-			return [$this->bookings->updateChecked($booking, $expectedUpdatedAt), $moved, $replies, $heard, $waited];
+			return [$this->bookings->updateChecked($booking, $expectedUpdatedAt), $moved, $replies, $heard, $waited, $from];
 		}, $this->db);
-		[$changed, $moved, $replies, $heard, $waited] = $result;
+		[$changed, $moved, $replies, $heard, $waited, $from] = $result;
 		// A new purpose alone is no news to anybody, unless it is the booker's reply: that asks every
 		// approver again.
 		if ($moved || $replies) {
@@ -304,6 +352,14 @@ class BookingService {
 			if ($waited && !$changed->waits()) {
 				$this->notices->tellAnswered($vehicle, $changed, $userId);
 			}
+		}
+		// The stream tells where the booking is; a new purpose is not that.
+		if ($moved) {
+			$this->publish($vehicle, Publisher::MOVED, $changed, $userId, $from);
+		}
+		// approvalFor() answered it: the approver's move is their approval.
+		if ($waited && !$changed->waits()) {
+			$this->publish($vehicle, Publisher::APPROVED, $changed, $userId);
 		}
 
 		return $this->wired($userId, $vehicle, [$changed])[0];
@@ -336,6 +392,7 @@ class BookingService {
 			$told = $this->notices->tellCancelledByBooker($vehicle, $cancelled);
 		}
 		$this->notices->tellSettled($vehicle, $cancelled, $cancelled->heard(), $userId, $told);
+		$this->publish($vehicle, Publisher::CANCELLED, $cancelled, $userId);
 
 		return $this->wired($userId, $vehicle, [$cancelled])[0];
 	}
@@ -428,6 +485,11 @@ class BookingService {
 		// After the answer stands: a notification out before a rollback would go out again.
 		$this->notices->tellAnswered($vehicle, $answered, $userId);
 		$this->notices->tellSettled($vehicle, $answered, $heard, $userId);
+		$this->publish($vehicle, match ($answer) {
+			Booking::APPROVED => Publisher::APPROVED,
+			Booking::ASKED => Publisher::ASKED,
+			default => Publisher::DECLINED,
+		}, $answered, $userId);
 
 		return $this->wired($userId, $vehicle, [$answered])[0];
 	}
@@ -471,11 +533,15 @@ class BookingService {
 			return [$this->bookings->updateChecked($booking, $booking->getUpdatedAt()), $heard];
 		}, $this->db);
 		[$declined, $heard] = $result;
-		// A deleted vehicle's notices are taken back with it.
-		if ($declined !== null && $vehicle->getDeletedAt() === null) {
+		if ($declined === null) {
+			return;
+		}
+		// A deleted vehicle's notices are taken back with it. Its rows wait, unread, for a restore.
+		if ($vehicle->getDeletedAt() === null) {
 			$this->notices->tellAnswered($vehicle, $declined, '');
 			$this->notices->tellSettled($vehicle, $declined, $heard, '');
 		}
+		$this->publish($vehicle, Publisher::UNANSWERED, $declined, null);
 	}
 
 	/**
@@ -536,12 +602,16 @@ class BookingService {
 	 * @param string $actor who wrote, or '' for a job or the shell
 	 */
 	public function tellLapsed(Vehicle $vehicle, array $lapsed, string $actor): void {
+		$rows = [];
 		foreach ($lapsed as [$booking, $heard]) {
 			if ($this->users->userExists($booking->getUserId())) {
 				$this->notices->tellLapsed($vehicle, $booking);
 			}
 			$this->notices->tellSettled($vehicle, $booking, $heard, $actor);
+			$rows[] = [Publisher::LAPSED, self::rowOf($booking)];
 		}
+		// The rule cancelled them, not whoever wrote: the rows name nobody.
+		$this->activity->publishBySystem($vehicle, $rows);
 	}
 
 	/**
@@ -595,6 +665,9 @@ class BookingService {
 
 			return $this->bookings->updateChecked($booking, $booking->getUpdatedAt());
 		}, $this->db);
+		if (!self::tookAtOnce($out)) {
+			$this->publish($vehicle, Publisher::TAKEN, $out, $userId);
+		}
 
 		return $this->wired($userId, $vehicle, [$out])[0];
 	}
@@ -631,6 +704,7 @@ class BookingService {
 			return $this->bookings->updateChecked($booking, $booking->getUpdatedAt());
 		}, $this->db);
 		$this->notices->tell($vehicle, $in, Vehicle::NOTICE_RETURNED, $userId);
+		$this->publish($vehicle, Publisher::RETURNED, $in, $userId);
 
 		return $this->wired($userId, $vehicle, [$in])[0];
 	}

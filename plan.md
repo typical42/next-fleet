@@ -12,7 +12,8 @@ notifications, mail. Frontend: Nextcloud web UI. An Android client comes later, 
 | [docs/adr/](docs/adr/) | Decisions that are hard to reverse, each with its reasoning. Where a document and an ADR disagree, the ADR wins |
 | [docs/architecture.md](docs/architecture.md) | Layers, data model, Logbook Mode, Nextcloud integration, the reminder engine, the maths |
 | [docs/api.md](docs/api.md) | The OCS API a client is built against: signing in, answers, tokens, sync, what v1 promises |
-| [docs/features.md](docs/features.md) | Prior art and the backlog |
+| [docs/features.md](docs/features.md) | Prior art |
+| [Issues](https://github.com/typical42/next-fleet/issues) | The backlog: what is not built yet |
 | [docs/contributing.md](docs/contributing.md) | How someone adds a jurisdiction, an importer or a report — by merge request |
 | [docs/ui.md](docs/ui.md) | Screens, the entry flow, English and German |
 | [docs/security.md](docs/security.md) | Threat model, and the rules that follow from it |
@@ -42,7 +43,7 @@ HTML/print reports.
 **Built after v1 (M6–M9), not released:** access for others with roles, bookings, handover
 protocols, the receipt inbox, the OCS API, import from LubeLogger and Spritmonitor CSV exports.
 
-**Later:** the Android client, and the rest of the [backlog](docs/features.md#feature-backlog).
+**Later:** the Android client, and the rest of the backlog in the [issues](https://github.com/typical42/next-fleet/issues).
 
 **Out of scope:** telematics/OBD hardware, GPS tracking, route planning, OCR of receipts, and every
 fleet feature [ADR 0012](docs/adr/0012-nextfleet-also-serves-a-small-fleet.md) keeps out.
@@ -73,7 +74,7 @@ Every country-specific rule lives in one directory that someone else can add by 
 | M14 | Admin commands, nothing released: `occ nextfleet:` vehicles, check, recompute, access, audit, pending, reminders, mail-test and restore, each a thin shell over a service, and [docs/admin/](docs/admin/README.md) on where the data lives and what keeps it safe | An admin finds, checks, repairs and undoes without SQL |
 | M15 | Nextcloud's [AI policy](https://github.com/nextcloud/.github/blob/master/AI_POLICY.md), nothing released: comments that document the code and not the process behind it; helpers copied in several places shared once; flawed patterns fixed where they recurred; a test for what no suite ran; a licence check for every dependency the app ships; the disclosure in the README, the contributing guide and a pull request template; [`tools/release.sh`](tools/release.sh) for the release steps up to the upload | The release waits only for the app certificate |
 | M35 | Units ([#43](https://github.com/typical42/next-fleet/issues/43)): each vehicle keeps its values in the units they were measured in, defaulted from the owner's Nextcloud locale, and the Jurisdiction keeps the law only ([plan](#m35--units)) | A user with the locale `en_US` creates a vehicle and gets miles, US gallons, mpg and USD without choosing; five seeded vehicles (US, UK, Canada, Japan, a German vehicle in miles) show only their own units on every screen; every value comes back as entered; an upgrade from 1.0.0 changes no value; the owner relabels or converts with a preview and an undo |
-| Next | Not planned yet: the [feature backlog](docs/features.md#feature-backlog), which no milestone has claimed | — |
+| Next | Not planned yet: the [issues](https://github.com/typical42/next-fleet/issues) no milestone has claimed | — |
 
 **M0–M15 are built, and none is released.** M0–M5 are 0.2.0, M6–M11 are 0.3.0, M12 to M15 are
 0.3.1.
@@ -210,7 +211,7 @@ The field shows the amount that is saved before the user saves.
 - A unit per reader on any screen but Statistics and Partners.
 - Any conversion between currencies.
 
-The first three are in the [feature backlog](docs/features.md#feature-backlog).
+The first three wait in the [issues](https://github.com/typical42/next-fleet/issues).
 
 ### What can go wrong
 

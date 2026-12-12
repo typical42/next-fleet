@@ -31,6 +31,10 @@ trait Accounts {
 		$jobs = \OCP\Server::get(IJobList::class);
 		$data = \OCP\Server::get(IConfig::class)->getSystemValueString('datadirectory', (getenv('NEXTCLOUD_ROOT') ?: '/var/www/html') . '/data');
 		foreach ($uids as $uid) {
+			// The home of '' is the data directory itself.
+			if ($uid === '') {
+				throw new \LogicException('no uid to delete');
+			}
 			$users->get($uid)?->delete();
 			$jobs->remove(ErasureAgainJob::class, ['uid' => $uid]);
 			$home = $data . '/' . $uid;

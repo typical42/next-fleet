@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\BaseEntity;
 use OCA\NextFleet\Db\BaseMapper;
@@ -71,6 +72,7 @@ class ImportService {
 		private AfterCommit $after,
 		private LoggerInterface $logger,
 		private ITimeFactory $time,
+		private Publisher $activity,
 	) {
 	}
 
@@ -221,9 +223,37 @@ class ImportService {
 				'record_type' => $recordType,
 				'rows' => count($answer['created']),
 			]);
+			$this->published($vehicle, $userId, $answer['created']);
 		}
 
 		return $answer;
+	}
+
+	/**
+	 * The run's Activity Row. It names the first and the last entry of each kind it made, not each
+	 * entry: every reader holds a copy of it, and an undo takes all or nothing, so one of them
+	 * living says the run stands. Those deleted one by one take the row along, though entries
+	 * between them live. Each kind is named, as the reader's view of the row hangs on whether it
+	 * made expenses (Provider).
+	 *
+	 * @param list<array{type: value-of<Proposal::KINDS>, uuid: string}> $created
+	 */
+	private function published(Vehicle $vehicle, string $userId, array $created): void {
+		if ($created === []) {
+			return;
+		}
+		$ends = [];
+		foreach ($created as ['type' => $kind, 'uuid' => $uuid]) {
+			$ends[$kind][0] ??= $uuid;
+			$ends[$kind][1] = $uuid;
+		}
+		$entries = [];
+		foreach ($ends as $kind => $uuids) {
+			foreach (array_unique($uuids) as $uuid) {
+				$entries[] = ['kind' => $kind, 'uuid' => $uuid];
+			}
+		}
+		$this->activity->publish($vehicle, Publisher::IMPORTED, ['count' => count($created), 'entries' => $entries], $userId);
 	}
 
 	/**

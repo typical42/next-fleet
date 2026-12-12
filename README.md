@@ -22,7 +22,8 @@ users access to a vehicle. The owner, a driver or a manager can book it, take it
   administrator protects it against a damaged database
   ([data and backups](docs/admin/data.md)).
 - NextFleet itself sends only the reminder mails off the server. They use the mail account of the
-  server. Nextcloud can send notifications to phones through its push service.
+  server. Nextcloud can send notifications to phones through its push service, and its Activity
+  app mails NextFleet's rows to the users who switch that on.
 - An administrator can read the database. There is no client-side encryption.
 - The Nextcloud *User migration* app exports your NextFleet data with your account. An import of
   that archive restores nothing.

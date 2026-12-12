@@ -34,7 +34,7 @@ class BookingRecipientMapper extends BaseMapper {
 	 *
 	 * @return list<int>
 	 */
-	public function findVehicleIds(string $userId): array {
+	public function findVehicleIds(#[\SensitiveParameter] string $userId): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->selectDistinct('vehicle_id')
 			->from($this->tableName)
@@ -67,7 +67,7 @@ class BookingRecipientMapper extends BaseMapper {
 	 * @param Access::USER|Access::GROUP $type
 	 * @param int|null $until only the places given by then, as GrantService::forgetGroup() takes
 	 */
-	public function deleteEverywhere(string $type, string $name, ?int $until = null): void {
+	public function deleteEverywhere(string $type, #[\SensitiveParameter] string $name, ?int $until = null): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->tableName)
 			->where($qb->expr()->eq($type === Access::GROUP ? 'group_id' : 'user_id', $qb->createNamedParameter($name)));

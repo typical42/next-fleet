@@ -11,6 +11,7 @@ namespace OCA\NextFleet\BackgroundJob;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\QueuedJob;
+use OCP\IAppConfig;
 
 /**
  * An erasure's late pass (ErasureService::again()), queued by the erasure to run once the writes
@@ -21,6 +22,7 @@ class ErasureAgainJob extends QueuedJob {
 	public function __construct(
 		ITimeFactory $time,
 		private ErasureService $erasure,
+		private IAppConfig $config,
 	) {
 		parent::__construct($time);
 	}
@@ -28,7 +30,10 @@ class ErasureAgainJob extends QueuedJob {
 	/**
 	 * @param mixed $argument `uid`: the account that was deleted
 	 */
-	protected function run($argument): void {
+	protected function run(#[\SensitiveParameter] $argument): void {
+		// A job worker runs many jobs in one process: without this, a pass that failed since it
+		// first read the marks would leave its mark, and its pseudonym, unseen.
+		$this->config->clearCache();
 		/** @var array{uid: string} $argument */
 		$this->erasure->again($argument['uid']);
 	}

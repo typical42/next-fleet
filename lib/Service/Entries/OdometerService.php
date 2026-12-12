@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Trip;
@@ -48,6 +49,7 @@ class OdometerService {
 		private VehicleMapper $vehicles,
 		private VehicleGate $gate,
 		private IDBConnection $db,
+		private Publisher $activity,
 	) {
 	}
 
@@ -70,7 +72,7 @@ class OdometerService {
 		);
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
-		return $once->run(fn (): OdoReading => $this->atomicRetry(function () use ($vehicle, $userId, $fields, $once): OdoReading {
+		$written = $once->run(fn (): OdoReading => $this->atomicRetry(function () use ($vehicle, $userId, $fields, $once): OdoReading {
 			// Held before the distance is counted from the chain, as settle() asks.
 			$this->vehicles->holdUnits($vehicle);
 			$once->check();
@@ -78,6 +80,9 @@ class OdometerService {
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}, $this->db));
+		$this->activity->publish($vehicle, Publisher::ENTRY, ['kind' => 'odometer', 'entry' => $written->getUuid()], $userId);
+
+		return $written;
 	}
 
 	/**

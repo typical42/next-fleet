@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Integration;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\BackgroundJob\ForgetMemberJob;
 use OCA\NextFleet\BackgroundJob\PendingJob;
 use OCA\NextFleet\Db\Access;
@@ -1028,6 +1029,7 @@ class GrantTest extends TestCase {
 			\OCP\Server::get(LoggerInterface::class),
 			\OCP\Server::get(SyncEpoch::class),
 			\OCP\Server::get(BookingService::class),
+			\OCP\Server::get(Publisher::class),
 		);
 	}
 

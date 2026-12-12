@@ -86,6 +86,31 @@ class PendingTest extends TestCase {
 	}
 
 	/**
+	 * A retry that takes over an erasure's mark renames under its pseudonym. A mark that holds
+	 * none, as an older one, leaves the retry its own; so does an ended pass.
+	 */
+	public function testARetryTakesOverThePseudonymOfTheMarkItTakesOver(): void {
+		\OCP\Server::get(IAppConfig::class)->setValueString(Application::APP_ID, 'pending_erasure_' . md5(self::ID), json_encode(['id' => self::ID, 'since' => 86400], JSON_THROW_ON_ERROR), lazy: true);
+
+		[, $first] = $this->pending->beginErasure(self::ID, 'erased:first', 2 * 86400, true);
+		[$mark, $retried] = $this->pending->beginErasure(self::ID, 'erased:retry', null, true);
+		$this->pending->end($mark);
+		[, $later] = $this->pending->beginErasure(self::ID, 'erased:later', null, true);
+
+		$this->assertSame(['erased:first', 'erased:first', 'erased:later'], [$first, $retried, $later]);
+	}
+
+	/** A new deletion of the uid takes over the marks, but may be another person: its own pseudonym. */
+	public function testANewDeletionTakesOverTheMarksButNotThePseudonym(): void {
+		$this->pending->beginErasure(self::ID, 'erased:first', null, false);
+
+		[, $second] = $this->pending->beginErasure(self::ID, 'erased:second', null, false);
+
+		$this->assertSame('erased:second', $second);
+		$this->assertCount(1, $this->marked(Pending::ERASURE)['marks']);
+	}
+
+	/**
 	 * @param Pending::ERASURE|Pending::GROUP $kind
 	 * @return list<array{id: string, since: int}>
 	 */

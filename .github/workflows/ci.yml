@@ -206,7 +206,7 @@ jobs:
       matrix:
         db: [mariadb, pgsql]
         # The last release, the version users upgrade from. Each release moves it on.
-        base: [v1.0.0]
+        base: [v1.1.0]
     steps:
       # The base version is a commit, and the script builds it in a worktree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -403,6 +403,15 @@ jobs:
           ref: ${{ matrix.nextcloud }}
           path: apps/notifications
 
+      # Activity Rows are stored and read back through it; release, image and checkout differ as
+      # above. Its composer.json requires nothing at run time, and the server autoloads its lib/.
+      - name: Check out the activity app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nextcloud/activity
+          ref: ${{ matrix.nextcloud }}
+          path: apps/activity
+
       # apcu: the dev stack's image caches in it, and the import and OwnFiles remember through
       # the cache. gmp: the notifications app's web-push dependencies require it.
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
@@ -451,6 +460,10 @@ jobs:
       # The install has enabled it by default already; said here, the suite's need of it is too.
       - name: Enable the notifications app
         run: php occ app:enable notifications
+
+      # As above: core/shipped.json names it a default app.
+      - name: Enable the activity app
+        run: php occ app:enable activity
 
       # The migration runs here, and a class the server refuses takes the whole app down
       # with it - see tests/Unit/MigrationsTest.php.

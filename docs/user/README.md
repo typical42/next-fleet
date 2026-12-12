@@ -70,8 +70,9 @@ After the second full tank, NextFleet shows the consumption.
 5. [Partners, cost centres and budgets](partners.md): your partner list, your cost centres and the budget of each vehicle, and why the lists belong to the owner.
 6. [Reminders](reminders.md): get told before a service or an inspection.
 7. [Access and bookings](access.md): share a vehicle, set up a pool car, book it, take it and return it.
-8. [Documents and the receipt inbox](documents.md): attach files from your Files.
-9. [Import](import.md): bring your history from LubeLogger or Spritmonitor.
-10. [Settings](settings.md): your defaults, and app passwords.
+8. [Activity](activity.md): see what other people do with the vehicles that you can see, and get it by mail.
+9. [Documents and the receipt inbox](documents.md): attach files from your Files.
+10. [Import](import.md): bring your history from LubeLogger or Spritmonitor.
+11. [Settings](settings.md): your defaults, and app passwords.
 
 Next: [Vehicles](vehicles.md)

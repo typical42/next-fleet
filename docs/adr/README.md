@@ -17,6 +17,7 @@ A decision that no longer applies is removed, and the one that replaced it says 
 | [0012](0012-nextfleet-also-serves-a-small-fleet.md) | NextFleet also serves a small fleet |
 | [0013](0013-a-partner-is-a-record-the-trip-keeps-its-text.md) | A partner is a record; the trip keeps its text |
 | [0014](0014-a-measured-value-keeps-its-unit.md) | A measured value keeps its unit; the locale gives the default |
+| [0015](0015-an-activity-row-holds-ids.md) | An Activity Row holds ids; the erasure writes into the Activity app's tables |
 
 This is the end of the developer path.
 Back to the [developer guide](../developer/README.md).

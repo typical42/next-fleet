@@ -243,6 +243,21 @@ In one transaction, one random `erased:…` pseudonym replaces it in every accou
 - A new table that names an account declares `accountColumns()` and joins `AccountTables`.
   The erasure and the [personal data export](#personal-data-export) share that list.
 - Most accounts never used the app, so the erasure first asks each table for one row, and touches only the tables that answer.
+- The Activity app's tables are renamed by a job, not in the deletion request ([ADR 0015](adr/0015-an-activity-row-holds-ids.md)).
+  Those tables are large and have no index on the author or the parameters, and a busy driver has thousands of rows: the request would time out.
+  After the commit the pass asks each table for its highest row id, an index lookup, and stores it with its pseudonym in a pending mark of its own (`Pending::beginActivity()`).
+  `ActivityErasureJob` then renames the rows up to that id, in batches of 500 by id, each batch in its own transaction (`Activity\Erasure::batch()`).
+  The mark keeps the batch cursor, so a run that is cut short resumes where it stood.
+  A row above the stored id is no row of the erased person: an account made again under the uid wrote it, and keeps it.
+  Only NextFleet's rows are touched, and only if the tables exist.
+  The pseudonym replaces the uid as author (the column and the `actor` parameter, in one write per row) and as an access row's grantee, in `activity` and in the mails `activity_mq` still holds.
+  It reads only the account's own rows (by the `actor` parameter, or by the author column) and the access rows that name it as grantee; the match on the decoded value decides.
+  The copies the account held as reader are deleted: the Activity app deletes them itself, but not while it is off.
+  This part runs even when no NextFleet table names the account: a person who gave up their access and wrote nothing is still named in the owner's row.
+  Every uid and pseudonym parameter of NextFleet's on the erasure's path is `#[\SensitiveParameter]`, so from PHP 8.2 a logged failure shows neither in NextFleet's frames; PHP 8.1 ignores the attribute.
+  The frames inside Nextcloud carry no such attribute: a database error still shows the statement's values, and a failed write of the mark shows the mark.
+- `UserDeletedListener` logs a failed erasure and throws nothing: the account is gone by then, and a throw would skip core's clean-up and the other apps' listeners.
+  The pending mark brings the retry (below).
 - Renamed rows keep their `updated_at`, so every sync starts over (`SyncEpoch`).
 - Pseudonyms from before 0.3.0 (`erased-…`) are renamed by the repair step `ErasedPseudonyms`.
   One that a live account carries stays and is reported: it may be a real person.
@@ -277,8 +292,19 @@ A second run changes only what the first left.
 - A pass takes over the marks it finds that reach no later than its own, because its work includes theirs.
   A group's finish reaches to the group's first deletion, so it leaves the mark of a later deletion of a group made again under the id.
   So a pass that fails again and again leaves one mark.
+- An erasure's mark keeps its pseudonym, and a retry that takes the mark over renames under it: the job's finish, and the late pass.
+  So a retry leaves one pseudonym in NextFleet's rows and in the Activity rows, as one pass would.
+  A new deletion of the uid takes over the marks but draws its own pseudonym: an account made again under the uid may be another person.
+  The pseudonym stays next to the uid only while the mark does.
+  The mark is not stored as sensitive: Nextcloud 31 would read it back encrypted.
 
+- An erasure's Activity part has marks of its own, one per pass, which take over nothing.
+  The job, and the hourly retry, work a uid's marks in the order of their bounds, and the first that fails holds the later ones back: a later pass must not rename an earlier pass's rows under its own pseudonym.
+  A failure retries with the hourly job, not sooner: the job a later pass queues leaves a mark that failed alone.
+  Nothing locks a mark, so the job and the hourly retry can work one at once; renaming twice gives the same rows.
+  After 24 failures, a day, the hourly job gives up on the mark and logs once, at critical, that `occ nextfleet:pending --finish` runs it; the command still lists it.
 - A pending erasure whose uid an account holds again is dropped with a warning: that may be a real person.
+  Its Activity marks still run: each reaches only to the rows that were there when its pass ran.
 - A pending group is revoked even if the id exists again.
   A grant the owner can give again costs less than a new group that inherits the old one's cars.
 
@@ -295,6 +321,9 @@ A group reaches a vehicle through members Nextcloud removes before the erasure s
 And Nextcloud deletes the account outside this app's holds, so a write that asked just before can still commit.
 Such a write can commit the uid after the erasure: a booking for a driver whom a group lets book, a Reading under the author of the fill-up it follows, a transfer to the account.
 The late pass renames what it left under a pseudonym of its own, cancels its bookings and closes its vehicles.
+If the first pass is still pending, the late pass takes over its mark and its pseudonym.
+It reads the marks past the app config's cache, as `PendingJob` does: a job worker holds what it read hours ago.
+Only a deletion queues it; the hourly finish of a pending pass does not, since the writes in flight at the deletion are over by then.
 An account made again under the uid in between keeps its rows, as with a pending erasure.
 
 ### Bookings
@@ -1046,6 +1075,54 @@ The strongest row wins, and no row narrows another.
   Through a group there is nothing to leave: a personal opt-out would be a weaker row beating a stronger one.
 - A cancel by anyone but the booker notifies the booker, without naming who ([legal](legal.md)).
 - Once a vehicle has any `fleet_access` row, revoked ones too, each row names who entered it (`EnteredBy`).
+
+### Activity rows
+
+NextFleet publishes Activity Rows to Nextcloud's Activity app, in `lib/Activity` ([ADR 0015](adr/0015-an-activity-row-holds-ids.md), the user's view in [Activity](user/activity.md)).
+
+- **Each service publishes its own event**, after its transaction, beside the notices: `Publisher::publish()` defers to `AfterCommit`.
+  A rolled-back write publishes nothing; a failed publish is logged and swallowed, as the write stands.
+  Only a subject `Publisher` does not know throws: that is a bug in the caller.
+  A retried create (`client_uuid`) publishes nothing.
+  An Entry publishes from `record()`, not `add()`: an import calls `add()` for each row, and is one row with its count.
+- **The readers are fixed at publish**: the `view` holders then, groups expanded, minus the actor; for a change the system made, when its job publishes it (below).
+  An access row too ([ADR 0015](adr/0015-an-activity-row-holds-ids.md)).
+  Another's Expense, and an import that made one, skips a reader without `costs` (`mayCost()`, as `parse` decides it): the Activity app would queue a mail for a skipped copy and send it with nothing in it.
+  `VehicleAccess::viewers()` reads what each reader may from the vehicle's grants and its groups' members, so NextFleet asks no query per member.
+  Nextcloud's `IGroup::getUsers()` still looks up each member it has not cached.
+- **Nextcloud 32 writes all copies at once** (`bulkPublish`); on 31, `publish()` runs once per reader, and a failed copy costs the readers after it nothing.
+  `method_exists` picks, so Psalm passes against the OCP of 31.
+- **A row holds ids** and what the record cannot tell later: a booking's span then, an import's count, an access row's grantee and role.
+  Its parameters name the actor too (`actor`), because the Activity app builds a mail from `activity_mq`, which has no author column.
+  A change the system made, a request nobody answered or a booking whose booker lost `log`, has no `actor`.
+- **A change the system made waits for a job** (`SystemRowJob`): in a request, Nextcloud makes the session user the author of a row with none, so an owner's revoke would name the owner on the lapse it caused.
+  Cron runs the job with no session.
+  The rows of one write and vehicle share one job (`publishBySystem()`): in AJAX and webcron mode each request runs one job, so a revoke that cancels 150 bookings would otherwise hold back every other job for 150 requests.
+  A job's argument is split only where it would pass the 4000 characters of JSON that Nextcloud 31 takes, about 20 rows.
+  The job stamps each row when it runs, not at the change: the stream pages by row id, so a row dated back with a higher id would fall between two pages.
+  No system row's text shows the time of the change.
+  Its readers are the `view` holders when the job runs (`viewersNow()`), looked up once for all its rows, each group's members read from the group backends (`IGroup::searchUsers()`): Nextcloud keeps a group's members for the life of the process, and a worker can live for hours.
+- **`Provider::parse()` asks again on every read**, in the stream, the API and the mail.
+  It throws `UnknownActivityException`, which the Activity app drops, when the vehicle is in the trash, the reader lost `view`, the record is deleted or voided, an import was undone, or the row is about another's Expense and the reader lacks `costs`.
+  An import that made an Expense counts as one.
+  The server keeps one provider per process, so what it looked up - the vehicle, the reader's rights, each record - serves one reader for at most a minute: a background worker mails for hours.
+  The rights take the reader's groups from the group backends, once a minute (`groupIdsNow()`), past the group manager's cache, which lasts as long as the process: a member removed in a web request reads no row in a worker's next minute.
+  The database backend asks each time; LDAP keeps its own cache, as it does for the whole server.
+  It names the vehicle as a notice does (`VehicleWords`), with its uuid as the parameter's id (the row's object id stays the int id, [an accepted risk](security.md#accepted-risks)), a person by display name, and an `erased:` pseudonym, a gone account or a deleted group as a `highlight` parameter with no bubble.
+  No such value is written into the rich subject: the Activity mail takes it as HTML and escapes only the parameters.
+  A Take It Now row reads as a booking, since a check-out can be refused, until the booker checks the car out within five minutes of booking it while it is still Take It Now (`BookingService::tookAtOnce()`).
+  Any other check-out publishes a "taken" row of its own, by the same rule: one by another, a later one, or one after a move or an approval ended Take It Now.
+  So exactly one row of a Take It Now booking says "took".
+  The mail asks for a PNG icon (`IManager::getRequirePNG()`), so `img/app-dark.png` stands beside the SVG; the provider looks up each icon's URL once.
+- **Four types, one filter**, registered in `appinfo/info.xml`: Bookings, Entries, Reminders and Access, under the group NextFleet.
+  Each shows in the stream; mail is off until the reader turns it on, or on NC 31 until an admin's default does (from NC 32 the Activity app reads only the reader's own choice); push is never offered, as NextFleet's own notifications already are the push.
+- **No row for** a change, a delete or a void: the stream tells what was made, and the entry shows what it is now.
+  **No row for** the approvals of approval switched off, or a reminder's close, which the maintenance record's row covers.
+  **No access row for** a group deleted, a member removed, a transfer, an erasure.
+  Nobody did these by hand, or another row already tells them.
+  A booking that approval switched off or one of these four cancels is a LAPSED row (`BookingService::tellLapsed()`).
+- With the Activity app off, the publisher looks up no reader and queues no job, and every write works as before.
+- The erasure reaches these rows ([deleting and erasing](#deleting-and-erasing)).
 
 ### The other parts
 

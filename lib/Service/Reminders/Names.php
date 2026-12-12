@@ -41,7 +41,7 @@ class Names {
 	 *
 	 * @param Access::USER|Access::GROUP $type
 	 */
-	public function existsNow(string $type, string $name): bool {
+	public function existsNow(string $type, #[\SensitiveParameter] string $name): bool {
 		if ($type === Access::GROUP) {
 			foreach ($this->groups->getBackends() as $backend) {
 				$own = $backend instanceof INamedBackend && $backend->getBackendName() === self::OWN_BACKEND;

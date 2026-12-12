@@ -5,7 +5,7 @@
 
 import { expect, test } from '@playwright/test'
 
-import { appPage, audit, login, ocs, open, opened, toggle } from './app.js'
+import { appPage, audit, localMoment, login, ocs, open, opened, toggle } from './app.js'
 
 // Disjoint from every other file's prefix, as a substring too (tests/e2e/m2-slice.spec.js says why).
 const plates = 'POOL-'
@@ -76,21 +76,6 @@ async function pickPerson(sheet, label, name) {
 	await sheet.getByRole('combobox', { name: label }).fill(name)
 	// A long name is cut in two spans to ellipsise its middle (NcEllipsisedOption), so it is matched as text.
 	await sheet.page().getByRole('option').filter({ hasText: name }).click()
-}
-
-/**
- * @param {import('@playwright/test').Page} screen - a page on a vehicle's screen
- * @param {number} days - from today on the browser's clock
- * @param {string} time - `HH:MM`
- * @return {Promise<string>} that moment as a datetime-local field takes it
- */
-function localMoment(screen, days, time) {
-	return screen.evaluate(({ days, time }) => {
-		const day = new Date()
-		day.setDate(day.getDate() + days)
-		const two = (/** @type {number} */ n) => String(n).padStart(2, '0')
-		return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}T${time}`
-	}, { days, time })
 }
 
 /**

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Account;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
@@ -68,6 +69,7 @@ class GrantService {
 		private LoggerInterface $logger,
 		private SyncEpoch $epoch,
 		private BookingService $pool,
+		private Publisher $activity,
 	) {
 	}
 
@@ -185,6 +187,9 @@ class GrantService {
 				throw new \InvalidArgumentException('grantee is no ' . $type . ' you may grant to');
 			}
 			$this->notices->tell($vehicle, $new);
+			$this->publish($vehicle, Publisher::GIVEN, $grantee, $type, $role, $userId);
+		} elseif ($was !== $role) {
+			$this->publish($vehicle, Publisher::CHANGED, $grantee, $type, $role, $userId);
 		}
 		$this->bookingNotices->tellWaiting($vehicle, $answering);
 		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
@@ -209,17 +214,21 @@ class GrantService {
 		$takeNow = self::requestedTakeNow($fields);
 
 		/** @var list<string> $answering */
+		/** @var Access $grant */
 		/** @var string $was */
 		/** @var list<array{\OCA\NextFleet\Db\Booking, bool}> $lapsed */
-		[$answering, $was, $lapsed] = $this->atomicRetry(function () use ($vehicle, $grantUuid, $role, $takeNow): array {
+		[$answering, $grant, $was, $lapsed] = $this->atomicRetry(function () use ($vehicle, $grantUuid, $role, $takeNow): array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$grant = $this->grants->findOnVehicle((int)$vehicle->getId(), $grantUuid);
 			$answering = $this->answering($vehicle, $grant->getGrantee(), $grant->getGranteeType(), $role);
 			$was = $grant->getRole();
 			$this->recast($grant, $role, $takeNow);
 
-			return [$answering, $was, $this->lapse($vehicle, $was, $role)];
+			return [$answering, $grant, $was, $this->lapse($vehicle, $was, $role)];
 		}, $this->db);
+		if ($was !== $role) {
+			$this->publish($vehicle, Publisher::CHANGED, $grant->getGrantee(), $grant->getGranteeType(), $role, $userId);
+		}
 		$this->bookingNotices->tellWaiting($vehicle, $answering);
 		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 		$this->resync($vehicle, $was, $role);
@@ -238,7 +247,7 @@ class GrantService {
 	public function revoke(string $userId, string $vehicleUuid, string $grantUuid): array {
 		$vehicle = $this->gate->reach($userId, VehicleAccess::OWN, $vehicleUuid);
 
-		/** @var array{list<string>, string, list<array{\OCA\NextFleet\Db\Booking, bool}>}|null $revoked */
+		/** @var array{list<string>, Access, list<array{\OCA\NextFleet\Db\Booking, bool}>}|null $revoked */
 		$revoked = $this->atomicRetry(function () use ($vehicle, $grantUuid): ?array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$grant = $this->grants->findAnyOnVehicle((int)$vehicle->getId(), $grantUuid);
@@ -248,11 +257,13 @@ class GrantService {
 			$saw = $this->seeing($vehicle);
 			$this->grants->softDelete($grant, $grant->getUpdatedAt());
 
-			return [$this->prune($vehicle, $saw), $grant->getRole(), $this->lapse($vehicle, $grant->getRole(), null)];
+			return [$this->prune($vehicle, $saw), $grant, $this->lapse($vehicle, $grant->getRole(), null)];
 		}, $this->db);
 		if ($revoked !== null) {
-			[$pruned, $was, $lapsed] = $revoked;
+			[$pruned, $grant, $lapsed] = $revoked;
+			$was = $grant->getRole();
 			$this->notices->withdraw($grantUuid);
+			$this->publish($vehicle, Publisher::REVOKED, $grant->getGrantee(), $grant->getGranteeType(), $was, $userId);
 			$this->unremind((int)$vehicle->getId(), $pruned);
 			$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 			$this->resync($vehicle, $was, null);
@@ -287,11 +298,20 @@ class GrantService {
 			return [$grant, $this->prune($vehicle, $saw), $this->lapse($vehicle, $grant->getRole(), null)];
 		}, $this->db);
 		$this->notices->withdraw($grant->getUuid());
+		$this->publish($vehicle, Publisher::LEFT, $userId, Access::USER, $grant->getRole(), $userId);
 		$this->unremind((int)$vehicle->getId(), $pruned);
 		$this->pool->tellLapsed($vehicle, $lapsed, $userId);
 		$this->resync($vehicle, $grant->getRole(), null);
 
 		return $this->holding($userId, $vehicle);
+	}
+
+	/**
+	 * An access row, for an act a person did by hand: a group gone, a member out of it, an erasure
+	 * or a transfer is none.
+	 */
+	private function publish(Vehicle $vehicle, string $subject, string $grantee, string $type, string $role, string $actor): void {
+		$this->activity->publish($vehicle, $subject, ['grantee' => $grantee, 'grantee_type' => $type, 'role' => $role], $actor);
 	}
 
 	/**

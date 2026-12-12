@@ -135,6 +135,8 @@ class UpgradeCheckScriptTest extends TestCase {
 							esac
 							;;
 						'php -r')
+							# Oracle's login probe: the stub's Oracle takes a login at once.
+							case $3 in *oci_connect*) exit 0 ;; esac
 							mkdir -p "$state/$server"
 							cd "$state/$server" && exec "$@"
 							;;

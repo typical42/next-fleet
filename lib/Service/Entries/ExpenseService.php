@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Expense;
 use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -58,6 +59,7 @@ class ExpenseService {
 		private IDBConnection $db,
 		private CostsShown $costs,
 		private CostCentreLinks $costCentres,
+		private Publisher $activity,
 	) {
 	}
 
@@ -84,12 +86,15 @@ class ExpenseService {
 		// same row (docs/architecture.md#odometer-rules, rule 2). Retried: a deadlock the
 		// hold does not order would otherwise be a 500 that loses the write. The replay builds a
 		// fresh row.
-		return $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
+		$written = $once->run(fn (): array => $this->atomicRetry(function () use ($userId, $vehicle, $fields, $once): array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$once->check();
 
 			return $this->add($vehicle, $userId, $fields, $once);
 		}, $this->db));
+		$this->activity->publish($vehicle, Publisher::ENTRY, ['kind' => 'expense', 'entry' => $written['uuid']], $userId);
+
+		return $written;
 	}
 
 	/**

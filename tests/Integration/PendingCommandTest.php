@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Integration;
 
 use OCA\NextFleet\Command\PendingCommand;
+use OCA\NextFleet\Service\Account\ActivityErasure;
+use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\Pending;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -41,6 +43,7 @@ class PendingCommandTest extends TestCase {
 	private function forget(): void {
 		$this->pending->end($this->pending->begin(Pending::ERASURE, self::GHOST));
 		$this->pending->end($this->pending->begin(Pending::GROUP, self::GONE));
+		$this->pending->end(...array_column($this->pending->activity(self::GHOST), 'key'));
 	}
 
 	public function testItListsEachMarkWithWhenItWasMarked(): void {
@@ -71,6 +74,24 @@ class PendingCommandTest extends TestCase {
 		$this->assertSame([], $this->ours());
 		$this->assertNotContains(self::GHOST, array_column($this->pending->of(Pending::ERASURE), 'id'));
 		$this->assertNotContains(self::GONE, array_column($this->pending->of(Pending::GROUP), 'id'));
+	}
+
+	/**
+	 * The Activity rows of an erasure the hourly job gave up on are listed, and --finish runs them
+	 * still: it is what the log names for them.
+	 */
+	public function testFinishRunsTheActivityRowsTheJobGaveUpOn(): void {
+		$mark = $this->pending->beginActivity(self::GHOST, ErasureService::PREFIX . 'k3x9', ['activity' => 1]);
+		for ($try = 0; $try < ActivityErasure::TRIES; $try++) {
+			$this->pending->failed($mark);
+		}
+
+		$this->assertSame(0, $this->command->execute(['--output' => 'json']), $this->command->getDisplay());
+		$this->assertSame([[Pending::ACTIVITY, self::GHOST]], array_map(static fn (array $row): array => [$row['kind'], $row['id']], $this->ours()));
+
+		$this->assertSame(0, $this->command->execute(['--finish' => true, '--output' => 'json'], ['capture_stderr_separately' => true]), $this->command->getErrorOutput());
+		$this->assertSame([], $this->ours());
+		$this->assertSame([], $this->pending->activity(self::GHOST));
 	}
 
 	/** Two marks of one id are one row, at the earlier time. */

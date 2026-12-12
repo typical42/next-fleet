@@ -311,6 +311,34 @@ class CiWorkflowTest extends TestCase {
 	}
 
 	/**
+	 * An Activity Row is stored and read back through the activity app, which a release and the
+	 * image ship and a checkout of the server does not. It comes from the same branch as the
+	 * server, and on every run: each event runs the Activity tests.
+	 */
+	public function testTheServerJobRunsTheActivityAppBeforeTheIntegrationSuite(): void {
+		$steps = (array)$this->job('server')['steps'];
+		$checkouts = array_keys(array_filter(
+			$steps,
+			static fn (mixed $step): bool => (((array)$step)['with']['repository'] ?? null) === 'nextcloud/activity',
+		));
+		$this->assertCount(1, $checkouts, 'the server job never checks out the activity app');
+		$checkout = (array)$steps[$checkouts[0]];
+		$this->assertSame('${{ matrix.nextcloud }}', $checkout['with']['ref'] ?? null);
+		$this->assertSame('apps/activity', $checkout['with']['path'] ?? null);
+		$this->assertArrayNotHasKey('if', $checkout);
+
+		$enables = array_values(array_filter(
+			$steps,
+			static fn (mixed $step): bool => trim((string)(((array)$step)['run'] ?? '')) === 'php occ app:enable activity',
+		));
+		$this->assertCount(1, $enables, 'the server job never enables the activity app');
+		$this->assertArrayNotHasKey('if', (array)$enables[0]);
+
+		$script = $this->script('server');
+		$this->assertLessThan(strpos($script, 'composer run test:integration'), strpos($script, 'php occ app:enable activity'));
+	}
+
+	/**
 	 * The names of a vehicle's files live in the distributed cache. Without a memcache that is a NullCache, which remembers nothing. The dev stack's
 	 * image sets APCu, which the integration suite reaches from the command line.
 	 */
@@ -509,7 +537,7 @@ class CiWorkflowTest extends TestCase {
 		$this->assertSame(self::WEEKLY, $job['if'] ?? null);
 		$this->assertSame(['mariadb', 'pgsql'], $job['strategy']['matrix']['db'] ?? null);
 		// The last release, the version users upgrade from.
-		$this->assertSame(['v1.0.0'], $job['strategy']['matrix']['base'] ?? null);
+		$this->assertSame(['v1.1.0'], $job['strategy']['matrix']['base'] ?? null);
 
 		$checkout = $job['steps'][0] ?? [];
 		$this->assertStringStartsWith('actions/checkout@', (string)($checkout['uses'] ?? ''));

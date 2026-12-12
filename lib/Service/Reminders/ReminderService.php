@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Service\Reminders;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
 use OCA\NextFleet\Db\Reminder;
@@ -59,6 +60,7 @@ class ReminderService {
 		private IDBConnection $db,
 		private NotificationService $notifications,
 		private UserZone $zones,
+		private Publisher $activity,
 	) {
 	}
 
@@ -381,6 +383,7 @@ class ReminderService {
 			return $this->reminders->updateChecked($reminder, $expectedUpdatedAt);
 		}, $this->db);
 		$this->notifications->withdraw($snoozed);
+		$this->activity->publish($vehicle, Publisher::SNOOZED, ['reminder' => $snoozed->getUuid()], $userId);
 
 		return $snoozed->jsonSerialize();
 	}
@@ -413,6 +416,7 @@ class ReminderService {
 			return $this->reminders->updateChecked($reminder, $expectedUpdatedAt);
 		}, $this->db);
 		$this->notifications->withdraw($dismissed);
+		$this->activity->publish($vehicle, Publisher::DISMISSED, ['reminder' => $dismissed->getUuid()], $userId);
 
 		return $dismissed->jsonSerialize();
 	}

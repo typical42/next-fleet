@@ -150,6 +150,25 @@ class TranslationsTest extends TestCase {
 	}
 
 	/**
+	 * An Activity row names what the app's screens and notices name: "Rückfrage" for asking back,
+	 * "jetzt … bis … genommen" for Take It Now, as "Jetzt nehmen" and the notice "%1$s hat %2$s
+	 * bis %3$s genommen" say, and "diesmal" for a skip, as "Diesmal überspringen" says.
+	 */
+	public function testAnActivityRowUsesTheBookingScreensWordsInGerman(): void {
+		$words = [
+			'{actor} asked {booker} about the booking of {vehicle} from {start}' => 'Rückfrage',
+			'{actor} took {vehicle} now, until {end}' => '{actor} hat {vehicle} jetzt bis {end} genommen',
+			'{actor} skipped the reminder {reminder} of {vehicle} this time' => ' diesmal ',
+		];
+		foreach (['de', 'de_DE'] as $language) {
+			$catalogue = self::catalogue($language);
+			foreach ($words as $source => $word) {
+				$this->assertStringContainsString($word, $catalogue[$source] ?? '', $language . ': ' . $source);
+			}
+		}
+	}
+
+	/**
 	 * Every string the Vue sources hand to `t()`, and every one the PHP sources hand to an
 	 * IL10N's `->t()` - the notifier's, which translate late (docs/architecture.md#reminder-engine).
 	 * The app id is spelled out in the Vue pattern because a call naming another app would be

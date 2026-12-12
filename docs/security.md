@@ -166,6 +166,14 @@ Not `warning`: these are normal actions, and a sync client writes one every few 
 - **A grantee reads the uids of the people on the vehicle.**
   Rows carry `created_by`, which screens and sync need.
   Nextcloud's sharing autocomplete shows uids to the same people.
+- **An access row names its grantee to every holder of the vehicle.**
+  The grantee is a user or group bubble, so the Activity API hands each holder the grantee's uid or group id.
+  Rows of bookings and entries carry their authors' uids the same way, as Nextcloud's own user bubbles do.
+- **An Activity row hands its readers the vehicle's internal id.**
+  The Activity API returns it as `object_id`, and Nextcloud 31 takes only an int there.
+  Ids count up across the server, so a holder can guess how many vehicles were made, and how fast.
+  The Activity app's own row ids tell as much about the whole server.
+  Everything else a row shows names the vehicle by its uuid.
 - **Granting a group notifies every member.**
   A grant-revoke loop yields at most one notice per cron run, because a revoke withdraws its notice.
 

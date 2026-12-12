@@ -128,6 +128,26 @@ class ComposeStackTest extends TestCase {
 	}
 
 	/**
+	 * The image's opcache looks at a file again only once a minute, so a web request answers from
+	 * the code before an edit, and a suite that reads over HTTP tests what is no longer there.
+	 *
+	 * @dataProvider webServices
+	 */
+	public function testEveryNextcloudServiceServesAnEditAtOnce(string $name): void {
+		$mounted = array_values(array_filter(
+			(array)($this->service($name)['volumes'] ?? []),
+			static fn (array $v): bool => str_starts_with((string)($v['target'] ?? ''), '/usr/local/etc/php/conf.d/'),
+		));
+
+		$this->assertCount(1, $mounted, "$name mounts no PHP settings of its own");
+		$ini = parse_ini_file((string)$mounted[0]['source']);
+		$this->assertIsArray($ini, 'the mounted file is no ini file');
+		$this->assertSame('0', $ini['opcache.revalidate_freq'] ?? null);
+		// After the image's own opcache-recommended.ini, which sets 60: PHP reads them in name order.
+		$this->assertGreaterThan(0, strcmp(basename((string)$mounted[0]['target']), 'opcache-recommended.ini'));
+	}
+
+	/**
 	 * `docker compose up --wait` is what CI waits on, and without a healthcheck it waits for
 	 * apache, which starts even when the install failed. status.php says whether it stands.
 	 *

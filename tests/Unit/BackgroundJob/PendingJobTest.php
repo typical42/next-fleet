@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Tests\Unit\BackgroundJob;
 
 use OCA\NextFleet\BackgroundJob\PendingJob;
+use OCA\NextFleet\Service\Account\ActivityErasure;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Entries\BookingService;
@@ -30,7 +31,7 @@ class PendingJobTest extends TestCase {
 		$logger = $this->createMock(LoggerInterface::class);
 		$logger->expects($this->once())->method('error')->with('Pending work was not finished', ['app' => 'nextfleet', 'exception' => $failure]);
 
-		$job = new PendingJob($this->createMock(ITimeFactory::class), $erasure, $grants, $bookings, $this->createMock(IAppConfig::class), $logger);
+		$job = new PendingJob($this->createMock(ITimeFactory::class), $erasure, $grants, $bookings, $this->createMock(IAppConfig::class), $logger, $this->createMock(ActivityErasure::class));
 		// run() alone: start() asks the server for its logger.
 		(new \ReflectionMethod($job, 'run'))->invoke($job, null);
 	}

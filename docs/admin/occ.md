@@ -82,6 +82,10 @@ Usage: `occ nextfleet:pending [--finish] [--output <format>]`
 If an account with the same name exists again, the command warns and drops that deletion.
 The new account then keeps the rows.
 
+The kind `activity` is the part of an account deletion that renames the Activity rows.
+A background job does it after the deletion.
+The hourly job stops trying after 24 failures; `--finish` still runs it.
+
 ## Check and repair
 
 ### nextfleet:check

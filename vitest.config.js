@@ -6,6 +6,11 @@
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
+// The specs expect the dates and numbers CI formats under its C locale. Node fixes its
+// default locale when a worker starts, so it is set here, before the workers fork,
+// and a run in a German shell formats as CI does.
+process.env.LC_ALL = 'C.UTF-8'
+
 // This file shadows vite.config.js, so the Vue plugin @nextcloud/vite-config gives
 // the app build has to be declared again here.
 export default defineConfig({

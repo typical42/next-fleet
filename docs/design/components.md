@@ -54,13 +54,14 @@ flowchart LR
     NC["«component»<br/>Nextcloud server"]
     subgraph nextfleet
         Controllers["«component»<br/>Controller, Controller\Ocs"]
-        Jobs["«component»<br/>BackgroundJob<br/>ReminderJob, PendingJob,<br/>GrantNoticeJob, ForgetMemberJob,<br/>ErasureAgainJob"]
+        Jobs["«component»<br/>BackgroundJob<br/>ReminderJob, PendingJob,<br/>GrantNoticeJob, ForgetMemberJob,<br/>ErasureAgainJob, SystemRowJob,<br/>ActivityErasureJob"]
         Commands["«component»<br/>Command<br/>nextfleet:*"]
         Listeners["«component»<br/>Listener<br/>UserDeletedListener,<br/>GroupDeletedListener,<br/>GroupMemberAddedListener,<br/>GroupMemberRemovedListener"]
         Notifier["«component»<br/>Notification\Notifier"]
         Search["«component»<br/>VehicleSearchProvider"]
         Widget["«component»<br/>DueWidget"]
         Migrator["«component»<br/>FleetMigrator"]
+        Activity["«component»<br/>Activity<br/>Publisher, Provider, Erasure,<br/>Setting, Filter"]
         Repair["«component»<br/>Repair<br/>ErasedPseudonyms,<br/>StrangerRecipients,<br/>UnlinkedPartners,<br/>LapsedBookings,<br/>ReadingAuthors,<br/>InspectionMonthEnds"]
         Service["«component»<br/>Service"]
         Mappers["«component»<br/>Db mappers"]
@@ -73,9 +74,11 @@ flowchart LR
     NC -->|IProvider| Search
     NC -->|IAPIWidgetV2| Widget
     NC -->|IMigrator| Migrator
+    NC -->|"Activity IProvider"| Activity
     NC -->|IRepairStep| Repair
-    Controllers & Jobs & Commands & Listeners & Notifier & Search & Widget & Migrator & Repair --> Service
-    Jobs & Commands & Listeners & Notifier & Migrator --> Mappers
+    Controllers & Jobs & Commands & Listeners & Notifier & Search & Widget & Migrator & Repair & Activity --> Service
+    Service -->|"publish()"| Activity
+    Jobs & Commands & Listeners & Notifier & Migrator & Activity --> Mappers
 ```
 
 ### Services by area
@@ -318,6 +321,49 @@ flowchart LR
 ```
 
 `SyncService` reads the epoch that `SyncEpoch` writes from the app config, not through the class.
+
+### Activity rows
+
+In `lib/Activity`, outside the services: Nextcloud calls `Provider`, and the services call `Publisher` ([activity rows](../architecture.md#activity-rows)).
+`Publisher` sends a row once the write commits; `Provider` words it on each read and drops what the reader may no longer see.
+A change the system made goes through `SystemRowJob`, one per write and vehicle, so the request's user does not become its author.
+An erasure leaves its part in these tables to `ActivityErasure` (in `Service\Account`, beside `ErasureService`), which `ActivityErasureJob` and `PendingJob` run in batches.
+
+```mermaid
+flowchart LR
+    Entries["TripService, EnergyService,<br/>MaintenanceService, ExpenseService,<br/>OdometerService, ImportService"]
+    Booking["BookingService"]
+    Reminder["ReminderService"]
+    Grant["GrantService"]
+    ErasureService["ErasureService"]
+    ActivityErasure["ActivityErasure"]
+    ErasureJob["ActivityErasureJob"]
+    PendingJob["PendingJob"]
+    Publisher["Publisher"]
+    Provider["Provider"]
+    Erasure["Erasure"]
+    After["AfterCommit"]
+    Job["SystemRowJob"]
+    Access["VehicleAccess"]
+    Words["VehicleWords, ReminderWords"]
+    NC["«component»<br/>activity app"]
+    db[("«device» database<br/>oc_activity, oc_activity_mq")]
+    Entries & Booking & Reminder & Grant -->|"publish()"| Publisher
+    Booking -->|"publishBySystem()"| Publisher
+    Publisher -->|"defer()"| After
+    Publisher -->|"IJobList"| Job
+    Job -->|"publishQueued()"| Publisher
+    Publisher & Provider --> Access
+    Provider --> Words
+    Publisher -->|"IManager"| NC
+    NC -->|"parse()"| Provider
+    ErasureService -->|"leave()"| ActivityErasure
+    ActivityErasure -->|"IJobList"| ErasureJob
+    ErasureJob -->|"run()"| ActivityErasure
+    PendingJob -->|"finish()"| ActivityErasure
+    ActivityErasure -->|"bounds(), batch()"| Erasure
+    NC & Erasure --> db
+```
 
 ## Frontend
 

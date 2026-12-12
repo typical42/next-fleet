@@ -52,7 +52,7 @@ class BookingMapper extends BaseMapper {
 	 *
 	 * @return list<int>
 	 */
-	public function findVehicleIdsOf(string $userId): array {
+	public function findVehicleIdsOf(#[\SensitiveParameter] string $userId): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->selectDistinct('vehicle_id')
 			->from($this->tableName)

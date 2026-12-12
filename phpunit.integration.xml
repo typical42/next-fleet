@@ -19,6 +19,7 @@
   -->
   <extensions>
     <bootstrap class="OCA\NextFleet\Tests\Integration\ForgetOrphanedRecipients"/>
+    <bootstrap class="OCA\NextFleet\Tests\Integration\ForgetTestActivityRows"/>
   </extensions>
   <testsuites>
     <testsuite name="integration">

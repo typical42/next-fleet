@@ -33,6 +33,7 @@ use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Db\VehicleMapper;
 use OCA\NextFleet\Repair\ErasedPseudonyms;
+use OCA\NextFleet\Service\Account\ActivityErasure;
 use OCA\NextFleet\Service\Account\ErasureService;
 use OCA\NextFleet\Service\Account\GrantService;
 use OCA\NextFleet\Service\Account\Pending;
@@ -329,13 +330,23 @@ class ErasureTest extends TestCase {
 		$config = \OCP\Server::get(IAppConfig::class);
 		$epoch = $config->getValueString(Application::APP_ID, SyncService::EPOCH);
 		$erasure = \OCP\Server::get(ErasureService::class);
+		// Pending::of() loads every lazy app-config value, which the erasure's first lazy read would
+		// load otherwise, once per process: in a cold process that is one query more. A mark a
+		// failed case left would add its delete.
+		$pending = \OCP\Server::get(Pending::class);
+		foreach ($pending->of(Pending::ERASURE) as $mark) {
+			if ($mark['id'] === self::GHOST) {
+				$pending->end(...$mark['marks']);
+			}
+		}
 
 		$queries = self::queriesOf(fn () => $erasure->erase(self::GHOST));
 
 		// Beside the probes: the vehicles it owns, the two kinds of list it is on, its grants and its
 		// bookings, to hold first; the pending marker, set and removed; the audit's transfer rows;
-		// the late pass, looked up and queued.
-		$this->assertLessThanOrEqual($tables + 10, $queries);
+		// the late pass, looked up and queued; the Activity app's two tables, each asked whether it
+		// exists (two on MySQL) and how far it reaches; the Activity part's mark and its job.
+		$this->assertLessThanOrEqual($tables + 10 + 9, $queries);
 		$this->assertSame($epoch, $config->getValueString(Application::APP_ID, SyncService::EPOCH));
 	}
 
@@ -814,6 +825,7 @@ class ErasureTest extends TestCase {
 			$jobs ?? \OCP\Server::get(IJobList::class),
 			\OCP\Server::get(ITimeFactory::class),
 			new Names($users, \OCP\Server::get(IGroupManager::class), \OCP\Server::get(IDBConnection::class)),
+			\OCP\Server::get(ActivityErasure::class),
 		);
 	}
 

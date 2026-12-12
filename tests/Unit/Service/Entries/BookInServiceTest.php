@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace OCA\NextFleet\Tests\Unit\Service\Entries;
 
+use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\TripMapper;
@@ -165,6 +166,7 @@ class BookInServiceTest extends TestCase {
 			$this->createMock(IDBConnection::class),
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
+			$this->createMock(Publisher::class),
 		))->book($caller, $read->getUuid(), $request + [
 			'starts_at' => self::AFTERNOON + 86400,
 			'starts_at_off' => 60,

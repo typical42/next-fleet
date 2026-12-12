@@ -387,6 +387,13 @@ A year's Energy Entries times their emission factor, electricity at a grid facto
 estimate, and unavailable, not zero, where the jurisdiction sets no factor.
 _Avoid_: Emissions, carbon footprint
 
+### Activity
+
+**Activity Row**:
+A row NextFleet publishes to Nextcloud's Activity app: who did what on which Vehicle, one copy per
+reader. It holds ids, not names ([ADR 0015](docs/adr/0015-an-activity-row-holds-ids.md)).
+_Avoid_: Event, log entry
+
 ## Code words
 
 Words for mechanisms, not for the domain: the code uses them, and no user sees them. Each names the

@@ -12,6 +12,8 @@ use OCA\NextFleet\Db\Access;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
+use OCP\GroupInterface;
+use OCP\IGroup;
 use OCP\IGroupManager;
 use OCP\IUser;
 use OCP\IUserManager;
@@ -31,6 +33,14 @@ class VehicleAccessTest extends TestCase {
 	/** @var list<string> */
 	private array $groupIds = [];
 	private bool $hasAccount = true;
+	/** @var array<string, list<string>> each group's members, by group id */
+	private array $members = [];
+	/** How often a member's groups were looked up: one query each on a database backend. */
+	private int $memberships = 0;
+	/** @var ?list<string> what the backends answer now, past the manager's cache; null: as $groupIds */
+	private ?array $groupIdsNow = null;
+	/** @var ?array<string, list<string>> each group's members as the backends answer now; null: as $members */
+	private ?array $membersNow = null;
 
 	protected function setUp(): void {
 		$this->grants = $this->createMock(AccessMapper::class);
@@ -42,9 +52,39 @@ class VehicleAccessTest extends TestCase {
 		$users->method('get')->willReturn($this->hasAccount ? $this->createMock(IUser::class) : null);
 
 		$groups = $this->createMock(IGroupManager::class);
-		$groups->method('getUserGroupIds')->willReturnCallback(fn () => $this->groupIds);
+		$groups->method('getUserGroupIds')->willReturnCallback(function () {
+			$this->memberships++;
+
+			return $this->groupIds;
+		});
+		$groups->method('get')->willReturnCallback(function (string $gid): ?IGroup {
+			if (!array_key_exists($gid, $this->members)) {
+				return null;
+			}
+			$group = $this->createMock(IGroup::class);
+			$group->method('getUsers')->willReturn($this->users($this->members[$gid]));
+			$group->method('searchUsers')->willReturnCallback(fn (string $search): array => $this->users(($this->membersNow ?? $this->members)[$gid] ?? []));
+
+			return $group;
+		});
+		$backend = $this->createMock(GroupInterface::class);
+		$backend->method('getUserGroups')->willReturnCallback(fn (): array => $this->groupIdsNow ?? $this->groupIds);
+		$groups->method('getBackends')->willReturn([$backend]);
 
 		return new VehicleAccess($this->grants, $users, $groups);
+	}
+
+	/**
+	 * @param list<string> $uids
+	 * @return list<IUser>
+	 */
+	private function users(array $uids): array {
+		return array_map(function (string $uid): IUser {
+			$user = $this->createMock(IUser::class);
+			$user->method('getUID')->willReturn($uid);
+
+			return $user;
+		}, $uids);
 	}
 
 	private function vehicle(bool $costsShared = true): Vehicle {
@@ -404,5 +444,80 @@ class VehicleAccessTest extends TestCase {
 		$this->assertFalse($access->mayApprove($erased, $owned));
 		$this->assertSame([], $access->listed($erased, $owned, [self::VEHICLE_ID => ['view']]));
 		$this->assertSame([], $access->reachable($erased));
+	}
+
+	/**
+	 * Every write publishes to all who see the vehicle, in the writer's request: a group of 500
+	 * must not cost a grant query and a group lookup per member. What getUsers() costs is
+	 * Nextcloud's; AccessActivityTest counts the whole.
+	 */
+	public function testHoldersExpandAGroupWithoutAQueryPerMember(): void {
+		$this->members = ['crew' => ['carl', 'dora', 'erik']];
+		$this->grants = $this->createMock(AccessMapper::class);
+		$this->grants->method('findByVehicle')->willReturn([$this->grant('driver'), $this->grant('viewer', 'crew', Access::GROUP)]);
+		$this->grants->expects($this->never())->method('findGrants');
+
+		$holders = $this->access()->holders($this->vehicle(), VehicleAccess::VIEW);
+
+		$this->assertSame([self::OWNER, self::STRANGER, 'carl', 'dora', 'erik'], $holders);
+		$this->assertSame(0, $this->memberships);
+	}
+
+	/** Read from the grants at once, a holder still gets the answer may() gives them. */
+	public function testHoldersAreWhoMayAndViewersCarryWhatEachMay(): void {
+		$erased = 'erased:k3x9qk3x9qk3x9qk3x9q';
+		$this->members = ['crew' => ['carl', 'dora', '42']];
+		$this->grants = $this->createMock(AccessMapper::class);
+		$this->grants->method('findByVehicle')->willReturn([
+			$this->grant('driver', 'crew', Access::GROUP, takeNow: false),
+			$this->grant('driver', 'carl'),
+			$this->grant('manager', $erased),
+			$this->grant('manager', 'gone', Access::GROUP),
+			$this->grant('viewer'),
+		]);
+		$access = $this->access();
+
+		$this->assertSame([self::OWNER, 'carl'], $access->holders($this->vehicle(), VehicleAccess::TAKE_NOW));
+		$this->assertSame([self::OWNER, 'carl', 'dora', '42', self::STRANGER], $access->holders($this->vehicle(costsShared: true), VehicleAccess::COSTS));
+		$this->assertSame([self::OWNER], $access->holders($this->vehicle(costsShared: false), VehicleAccess::COSTS));
+		$this->assertSame([self::OWNER, 'carl', 'dora', '42', self::STRANGER], $access->holders($this->vehicle(), VehicleAccess::VIEW));
+		$this->assertSame([
+			self::OWNER => ['view', 'log', 'edit', 'delete', 'own', 'costs', 'take_now'],
+			'carl' => ['view', 'log', 'costs', 'take_now'],
+			'dora' => ['view', 'log', 'costs'],
+			42 => ['view', 'log', 'costs'],
+			self::STRANGER => ['view', 'costs'],
+		], $access->viewers($this->vehicle(costsShared: true)));
+		$this->assertSame(['view'], $access->viewers($this->vehicle(costsShared: false))[self::STRANGER]);
+	}
+
+	/**
+	 * Nextcloud keeps each user's groups for the life of the process, and a background worker lives
+	 * for hours: a member removed in another process must lose the vehicle in its next mail.
+	 */
+	public function testOperationsNowAsksTheGroupsPastNextcloudsCache(): void {
+		$this->groupIds = ['drivers'];
+		$this->groupIdsNow = [];
+		$this->grants = $this->createMock(AccessMapper::class);
+		$this->grants->method('findGrants')->willReturnCallback(fn (int $vehicleId, string $uid, array $groupIds): array => in_array('drivers', $groupIds, true)
+			? [$this->grant('driver', 'drivers', Access::GROUP)]
+			: []);
+		$access = $this->access();
+
+		$this->assertSame(['view', 'log', 'take_now'], $access->operations(self::STRANGER, $this->vehicle(costsShared: false)));
+		$this->assertSame([], $access->groupIdsNow(self::STRANGER));
+		$this->assertSame([], $access->operationsNow(self::STRANGER, $this->vehicle(costsShared: false), $access->groupIdsNow(self::STRANGER)));
+	}
+
+	/** The same for a background job that resolves who gets a row: a removed member gets no copy. */
+	public function testViewersNowExpandAGroupPastNextcloudsCache(): void {
+		$this->members = ['crew' => ['carl', 'dora']];
+		$this->membersNow = ['crew' => ['dora']];
+		$this->grants = $this->createMock(AccessMapper::class);
+		$this->grants->method('findByVehicle')->willReturn([$this->grant('viewer', 'crew', Access::GROUP)]);
+		$access = $this->access();
+
+		$this->assertSame([self::OWNER, 'carl', 'dora'], array_keys($access->viewers($this->vehicle(costsShared: false))));
+		$this->assertSame([self::OWNER => ['view', 'log', 'edit', 'delete', 'own', 'costs', 'take_now'], 'dora' => ['view']], $access->viewersNow($this->vehicle(costsShared: false)));
 	}
 }

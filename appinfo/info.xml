@@ -37,6 +37,9 @@ service and inspection dates, a trip log, and who has the car when.
   approval by the owner or a manager, and you choose who gets a notification of them. To run a
   pool of cars, set approval for all your vehicles in one place, book a car for a driver, and
   choose which drivers may take a car without approval.
+- **In the Activity stream.** A booking, a new entry, a snoozed reminder or a change of access
+  shows in Nextcloud's Activity app to the others who see the vehicle, without amounts, and by mail
+  for those who switch it on.
 - **Papers from Files.** Attach the registration or a workshop invoice to the vehicle, or to the
   entry it belongs to. Everyone who may see the vehicle can open it, except receipts while the
   costs are kept from them.
@@ -49,8 +52,8 @@ service and inspection dates, a trip log, and who has the car when.
 - **A QR sticker** for the glovebox opens the entry sheet on that vehicle.
 - **Nextcloud's search** finds a vehicle by its plate, manufacturer or model.
 
-Your data stays on your server, except reminder mails, which go out through the server's mail
-account. No tracking, no GPS, no cloud service in between.
+Your data stays on your server, except reminder mails and the Activity mails a user switches on,
+which go out through the server's mail account. No tracking, no GPS, no cloud service in between.
 
 **No legal review.** NextFleet helps you keep a logbook. It does not promise the result satisfies
 any tax office, auditor or court. The rules and rates come from public sources, may be wrong and
@@ -89,6 +92,9 @@ hat.
   Sie wählen, wer zu ihnen benachrichtigt wird. Für einen Fahrzeugpool legen Sie die Genehmigung
   für alle Ihre Fahrzeuge an einer Stelle fest, buchen ein Fahrzeug für einen Fahrer und wählen,
   welche Fahrer ein Fahrzeug ohne Genehmigung sofort nehmen dürfen.
+- **Im Aktivitäten-Stream.** Eine Buchung, ein neuer Eintrag, eine zurückgestellte Erinnerung
+  oder ein geänderter Zugriff erscheint in der Nextcloud-App Aktivität für die anderen, die das
+  Fahrzeug sehen, ohne Beträge, und per Mail für alle, die sie einschalten.
 - **Unterlagen aus Dateien.** Fahrzeugschein oder Werkstattrechnung hängen am Fahrzeug oder am
   Eintrag, zu dem sie gehören. Alle, die das Fahrzeug sehen dürfen, können sie öffnen, außer Belegen,
   solange die Kosten vor ihnen verborgen sind.
@@ -103,15 +109,15 @@ hat.
 - **Ein QR-Aufkleber** fürs Handschuhfach öffnet die Eingabe für genau dieses Fahrzeug.
 - **Die Suche von Nextcloud** findet ein Fahrzeug nach Kennzeichen, Hersteller oder Modell.
 
-Die Daten bleiben auf Ihrem Server, bis auf Erinnerungsmails, die über das Mailkonto des Servers
-verschickt werden. Kein Tracking, kein GPS, kein Dienst dazwischen.
+Die Daten bleiben auf Ihrem Server, bis auf Erinnerungsmails und eingeschaltete Aktivitätsmails,
+die über das Mailkonto des Servers verschickt werden. Kein Tracking, kein GPS, kein Dienst dazwischen.
 
 **Keine juristische Prüfung.** NextFleet hilft beim Führen eines Fahrtenbuchs. Es sichert nicht zu,
 dass das Ergebnis von einem Finanzamt, einer Prüferin oder einem Gericht anerkannt wird. Die Regeln
 und Sätze stammen aus öffentlichen Quellen, können falsch sein und veralten. Fragen Sie Ihre eigene
 Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
   ]]></description>
-  <version>1.1.0</version>
+  <version>1.2.0</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Johannes Kolb</author>
   <namespace>NextFleet</namespace>
@@ -169,6 +175,20 @@ Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
   <settings>
     <personal>OCA\NextFleet\Settings\Personal</personal>
   </settings>
+  <activity>
+    <settings>
+      <setting>OCA\NextFleet\Activity\BookingSetting</setting>
+      <setting>OCA\NextFleet\Activity\EntrySetting</setting>
+      <setting>OCA\NextFleet\Activity\ReminderSetting</setting>
+      <setting>OCA\NextFleet\Activity\AccessSetting</setting>
+    </settings>
+    <filters>
+      <filter>OCA\NextFleet\Activity\Filter</filter>
+    </filters>
+    <providers>
+      <provider>OCA\NextFleet\Activity\Provider</provider>
+    </providers>
+  </activity>
   <navigations>
     <navigation>
       <name>NextFleet</name>
