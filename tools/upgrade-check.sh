@@ -228,6 +228,15 @@ put() {
 # package.
 install() {
 	if [ "$db" = oracle ]; then
+		# Oracle reports healthy before its listener serves FREEPDB1; an install then fails with
+		# ORA-28547. So the server first waits, up to five minutes, until a login goes through.
+		tries=0
+		until $compose exec -T "$1" php -r \
+			'exit(@oci_connect("nextcloud", "nextcloud", "//db/FREEPDB1") ? 0 : 1);' 2>/dev/null; do
+			tries=$((tries + 1))
+			[ "$tries" -lt 60 ] || fail "$1 cannot log in to Oracle after five minutes"
+			sleep 5
+		done
 		occ "$1" maintenance:install --database=oci --database-host=db --database-name=FREEPDB1 \
 			--database-user=nextcloud --database-pass=nextcloud --admin-user=admin --admin-pass=admin
 	fi
