@@ -72,7 +72,8 @@ test('the owner sets, switches and ends a status on a phone, and a viewer reads 
 		await fits(viewer, 'the overview')
 		await audit(viewer, 'the overview')
 		await viewer.goto(`${appPage}?vehicle=${vehicle.uuid}`)
-		await expect(viewer.getByText('Workshop: Werkstatt Huber')).toBeVisible()
+		// The history names the workshop as well.
+		await expect(viewer.locator('.vehicle__outage')).toContainText('Workshop: Werkstatt Huber')
 		await expect(viewer.getByRole('button', { name: 'Change status' })).toHaveCount(0)
 	} finally {
 		await context.close()

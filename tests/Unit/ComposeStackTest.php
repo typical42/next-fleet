@@ -148,6 +148,21 @@ class ComposeStackTest extends TestCase {
 	}
 
 	/**
+	 * Left to the image, each server may grow to 150 processes with a PHP in each.
+	 *
+	 * @dataProvider webServices
+	 */
+	public function testEveryNextcloudServiceBoundsItsApache(string $name): void {
+		$mounted = array_values(array_filter(
+			(array)($this->service($name)['volumes'] ?? []),
+			static fn (array $v): bool => str_starts_with((string)($v['target'] ?? ''), '/etc/apache2/conf-enabled/'),
+		));
+
+		$this->assertCount(1, $mounted, "$name mounts no Apache settings of its own");
+		$this->assertMatchesRegularExpression('/^MaxRequestWorkers \d{1,2}$/m', (string)file_get_contents((string)$mounted[0]['source']));
+	}
+
+	/**
 	 * `docker compose up --wait` is what CI waits on, and without a healthcheck it waits for
 	 * apache, which starts even when the install failed. status.php says whether it stands.
 	 *

@@ -230,6 +230,11 @@ export async function audit(page, screen, within = ['#nextfleet']) {
 		builder.include(selector)
 	}
 
+	// A button just pressed still fades to its new colour; axe would measure it halfway.
+	// A transition may be cancelled by the next, so wait for none rather than for each.
+	await expect.poll(() => page.evaluate(() => document.getAnimations()
+		.filter((one) => 'transitionProperty' in one).length), { message: `${screen}: still fading` }).toBe(0)
+
 	const audited = await builder.analyze()
 
 	// The offending element is in the message, because the rule alone rarely says which one it is.
