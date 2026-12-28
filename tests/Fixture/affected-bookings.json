@@ -1,0 +1,14 @@
+[
+	{ "case": "a ready vehicle", "status": null, "expected_back": null, "today": "2031-03-04", "starts": "2031-03-04T14:00:00+01:00", "affected": false },
+	{ "case": "a defective one, today", "status": "defective", "expected_back": null, "today": "2031-03-04", "starts": "2031-03-04T14:00:00+01:00", "affected": true },
+	{ "case": "a defective one, months ahead", "status": "defective", "expected_back": null, "today": "2031-03-04", "starts": "2031-09-01T08:00:00+02:00", "affected": true },
+	{ "case": "in the workshop without a day, months ahead", "status": "workshop", "expected_back": null, "today": "2031-03-04", "starts": "2031-09-01T08:00:00+02:00", "affected": true },
+	{ "case": "a start the day before it is expected back", "status": "workshop", "expected_back": "2031-03-06", "today": "2031-03-04", "starts": "2031-03-05T08:00:00+01:00", "affected": true },
+	{ "case": "a start on the day it is expected back", "status": "workshop", "expected_back": "2031-03-06", "today": "2031-03-04", "starts": "2031-03-06T18:00:00+01:00", "affected": true },
+	{ "case": "a start the day after it is expected back", "status": "workshop", "expected_back": "2031-03-06", "today": "2031-03-04", "starts": "2031-03-07T08:00:00+01:00", "affected": false },
+	{ "case": "a start after the day, expected back today", "status": "workshop", "expected_back": "2031-03-04", "today": "2031-03-04", "starts": "2031-03-05T08:00:00+01:00", "affected": false },
+	{ "case": "a start after the day, overdue since yesterday", "status": "workshop", "expected_back": "2031-03-03", "today": "2031-03-04", "starts": "2031-03-05T08:00:00+01:00", "affected": true },
+	{ "case": "overdue, months ahead", "status": "workshop", "expected_back": "2031-03-03", "today": "2031-03-04", "starts": "2031-09-01T08:00:00+02:00", "affected": true },
+	{ "case": "the day after there, still the day itself in UTC", "status": "workshop", "expected_back": "2031-03-06", "today": "2031-03-04", "starts": "2031-03-07T00:30:00+02:00", "affected": false },
+	{ "case": "the day itself there, the day after in UTC", "status": "workshop", "expected_back": "2031-03-06", "today": "2031-03-04", "starts": "2031-03-06T20:30:00-05:00", "affected": true }
+]

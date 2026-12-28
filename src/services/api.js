@@ -30,6 +30,7 @@ import { newUuid } from '../utils/uuid.js'
 /** @typedef {import('./api.types.js').Inbox} Inbox */
 /** @typedef {import('./api.types.js').Kpis} Kpis */
 /** @typedef {import('./api.types.js').MaintenancePrefill} MaintenancePrefill */
+/** @typedef {import('./api.types.js').Outage} Outage */
 /** @typedef {import('./api.types.js').Partner} Partner */
 /** @typedef {import('./api.types.js').PartnerTrips} PartnerTrips */
 /** @typedef {import('./api.types.js').Reading} Reading */
@@ -102,6 +103,23 @@ export class BookingConflictError extends Error {
 	constructor(message, booking) {
 		super(message)
 		this.booking = booking
+	}
+
+}
+
+/**
+ * Another outage of the vehicle is open, or covers part of the time. It carries that outage, as
+ * BookingConflictError does its booking.
+ */
+export class OutageConflictError extends Error {
+
+	/**
+	 * @param {string} message - the server's words
+	 * @param {Outage} outage - the outage in the way
+	 */
+	constructor(message, outage) {
+		super(message)
+		this.outage = outage
 	}
 
 }
@@ -964,6 +982,88 @@ export async function deleteBudget(uuid, budget) {
 }
 
 /**
+ * One vehicle's outages, the newest first. The one without an end is its status.
+ *
+ * @param {string} uuid - the vehicle
+ * @return {Promise<Outage[]>} the list
+ */
+export async function listOutages(uuid) {
+	return request('GET', `/api/vehicles/${uuid}/outages`)
+}
+
+/**
+ * Set a vehicle's status, which starts an outage. A switch names the open one in `replaces`, with
+ * its token as `updated_at`, and ends it at the new one's start.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {Record<string, unknown> & Retried} fields - the status, its start and what else the sheet holds
+ * @return {Promise<Outage>} the outage as the server wrote it
+ * @throws {OutageConflictError} when another outage is open, or covers part of the time
+ * @throws {ConflictError} when the outage to replace moved on since it was read
+ * @throws {RefusedError} `disposed`, `same_status` or `in_future`
+ */
+export async function setStatus(uuid, fields) {
+	return request('POST', `/api/vehicles/${uuid}/outages`, fields)
+}
+
+/**
+ * Change an outage under the status it has. A field left out stays; an end is changed only on one
+ * that is over.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {{uuid: string, updated_at: number}} outage - as it was read
+ * @param {Record<string, unknown>} fields - its start and what else the sheet holds
+ * @return {Promise<Outage>} the outage as it now stands
+ * @throws {ConflictError} when it moved on since it was read
+ * @throws {OutageConflictError} when another outage covers part of the time
+ * @throws {RefusedError} `in_future` or `ends_before_start`
+ */
+export async function changeOutage(uuid, outage, fields) {
+	return request('PUT', `/api/vehicles/${uuid}/outages/${outage.uuid}`, { ...fields, updated_at: outage.updated_at })
+}
+
+/**
+ * End the open outage: the vehicle is ready again.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {{uuid: string, updated_at: number}} outage - as it was read
+ * @param {Record<string, unknown>} fields - the end; without `ended_at`, the server's now
+ * @return {Promise<Outage>} the outage as it now stands
+ * @throws {ConflictError} when it moved on since it was read
+ * @throws {RefusedError} `ended`, `in_future` or `ends_before_start`
+ */
+export async function endOutage(uuid, outage, fields) {
+	return request('POST', `/api/vehicles/${uuid}/outages/${outage.uuid}/end`, { ...fields, updated_at: outage.updated_at })
+}
+
+/**
+ * Delete an outage. Without its open one the vehicle is ready. The answer carries the token the
+ * undo is checked against.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {{uuid: string, updated_at: number}} outage - as it was read
+ * @return {Promise<Outage>} the outage as the delete left it
+ * @throws {ConflictError} when it moved on since it was read
+ */
+export async function deleteOutage(uuid, outage) {
+	return request('DELETE', `/api/vehicles/${uuid}/outages/${outage.uuid}?updated_at=${outage.updated_at}`)
+}
+
+/**
+ * Undo a delete, on the token the delete answered with.
+ *
+ * @param {string} uuid - the vehicle
+ * @param {{uuid: string, updated_at: number}} outage - as the delete answered with it
+ * @return {Promise<Outage>} the outage, back
+ * @throws {ConflictError} when it moved on since, or was never deleted
+ * @throws {OutageConflictError} when another outage covers part of the time by now
+ * @throws {RefusedError} `disposed`, for one without an end
+ */
+export async function restoreOutage(uuid, outage) {
+	return request('POST', `/api/vehicles/${uuid}/outages/${outage.uuid}/restore`, { updated_at: outage.updated_at })
+}
+
+/**
  * One vehicle's papers (docs/architecture.md#documents).
  *
  * @param {string} uuid - the vehicle
@@ -1418,6 +1518,9 @@ function refusal(response, answer) {
 	}
 	if (response.status === 409 && answer?.booking) {
 		return new BookingConflictError(answer.message, answer.booking)
+	}
+	if (response.status === 409 && answer?.outage) {
+		return new OutageConflictError(answer.message, answer.outage)
 	}
 	if (response.status === 409) {
 		return new ChangedError(answer?.message ?? 'Changed meanwhile')

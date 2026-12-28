@@ -88,6 +88,7 @@ use OCP\DB\Types;
  * @method void setBookingApproval(?bool $bookingApproval)
  *
  * @psalm-import-type NextFleetVehicle from \OCA\NextFleet\ResponseDefinitions
+ * @psalm-import-type NextFleetVehicleStatus from \OCA\NextFleet\ResponseDefinitions
  */
 class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 	use NamesCostCentre;
@@ -201,6 +202,12 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 	 * @var array{user_id: string, user_name: string, ends_at: int, ends_at_off: int}|null
 	 */
 	private ?array $outWith = null;
+	/**
+	 * Its Status (CONTEXT.md), or null while it is Ready. Not a column, like `may`.
+	 *
+	 * @var NextFleetVehicleStatus|null
+	 */
+	private ?array $status = null;
 	/**
 	 * The reader's own next booking of it within a week, its uuid, span and answer. Not a column, like `may`.
 	 *
@@ -343,6 +350,11 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 		$this->outWith = $outWith;
 	}
 
+	/** @param NextFleetVehicleStatus|null $status */
+	public function setStatus(?array $status): void {
+		$this->status = $status;
+	}
+
 	public function setEverGranted(bool $everGranted): void {
 		$this->everGranted = $everGranted;
 	}
@@ -427,6 +439,7 @@ class Vehicle extends BaseEntity implements \JsonSerializable, CostCentred {
 			'may' => $this->wiredMay(),
 			'owned_by' => $this->ownedBy,
 			'out_with' => $this->outWith,
+			'status' => $this->status,
 			'my_next_booking' => $this->myNextBooking,
 			'ever_granted' => $this->everGranted,
 			'uses_cost_centres' => $this->usesCostCentres,

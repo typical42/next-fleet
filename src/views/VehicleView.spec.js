@@ -14,9 +14,11 @@ import EntrySheet from '../components/EntrySheet.vue'
 import ImportSheet from '../components/ImportSheet.vue'
 import KpiHeader from '../components/KpiHeader.vue'
 import LeaveVehicle from '../components/LeaveVehicle.vue'
+import StatusSheet from '../components/StatusSheet.vue'
 import Timeline from '../components/Timeline.vue'
 import VehicleBookings from '../components/VehicleBookings.vue'
 import VehicleDocuments from '../components/VehicleDocuments.vue'
+import VehicleOutages from '../components/VehicleOutages.vue'
 import VehicleSheet from '../components/VehicleSheet.vue'
 import VehicleSticker from '../components/VehicleSticker.vue'
 import { getVehicle, readKpis, readTimeline } from '../services/api.js'
@@ -109,7 +111,7 @@ describe('the vehicle screen', () => {
 
 		// First in the markup too: reading, tab and wrapping order are the same order.
 		expect(wrapper.findAllComponents(NcButton).map((one) => one.text()))
-			.toEqual(['New entry', 'Costs', 'Edit vehicle'])
+			.toEqual(['New entry', 'Change status', 'Costs', 'Edit vehicle'])
 		expect(button(wrapper, 'New entry').props('variant')).toBe('primary')
 		expect(button(wrapper, 'Edit vehicle').props('variant')).not.toBe('primary')
 	})
@@ -437,6 +439,89 @@ describe('who has the car', () => {
 		await flushPromises()
 
 		expect(getVehicle).toHaveBeenCalledWith('v-1')
+	})
+})
+
+describe('the status', () => {
+	const STATUS = { outage: 'o-1', value: 'workshop', started_at: 1930000000, started_at_off: 0, expected_back: null, workshop: 'Müller', note: 'Gearbox\nnoisy', updated_at: 1930000000 }
+
+	it('says a vehicle is ready, and nothing more', () => {
+		const wrapper = screen({ vehicle: { ...VEHICLE, status: null } })
+
+		expect(wrapper.find('.vehicle__status').text()).toBe('Ready')
+		expect(wrapper.find('.vehicle__outage').exists()).toBe(false)
+	})
+
+	/** A driver reads all of it, the note too. */
+	it('says where it is, since when and why, to whoever sees the vehicle', () => {
+		const wrapper = screen({ vehicle: { ...VEHICLE, may: ['view'], status: STATUS } })
+
+		expect(wrapper.find('.vehicle__status').text()).toBe('In the workshop')
+		expect(wrapper.find('.vehicle__status').classes()).toContain('vehicle__status--amber')
+		expect(wrapper.find('.vehicle__outage').text()).toMatch(/^Since Feb 27, 2031, 11:06\sPM · Workshop: Müller$/)
+		expect(wrapper.find('.vehicle__note').text()).toBe('Gearbox\nnoisy')
+		expect(button(wrapper, 'Change status')).toBeUndefined()
+	})
+
+	it('offers no change on a vehicle disposed of, which has no status', () => {
+		const wrapper = screen({ vehicle: { ...VEHICLE, lifecycle: 'disposed', status: null } })
+
+		expect(wrapper.find('.vehicle__status').exists()).toBe(false)
+		expect(button(wrapper, 'Change status')).toBeUndefined()
+	})
+
+	it('opens the sheet, and reads the vehicle back once it saved', async () => {
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ ({ ...VEHICLE, status: STATUS }))
+		const wrapper = screen({ vehicle: { ...VEHICLE, status: null } })
+		await button(wrapper, 'Change status').vm.$emit('click')
+
+		await wrapper.findComponent(StatusSheet).vm.$emit('saved')
+		await flushPromises()
+
+		expect(getVehicle).toHaveBeenCalledWith('v-1')
+		expect(wrapper.findComponent(StatusSheet).exists()).toBe(false)
+	})
+
+	it('opens the same sheet from the history, for the outage that is open', async () => {
+		const wrapper = screen({ vehicle: { ...VEHICLE, status: STATUS } })
+
+		await wrapper.getComponent(VehicleOutages).vm.$emit('restate')
+
+		expect(wrapper.findComponent(StatusSheet).exists()).toBe(true)
+	})
+
+	/** The section went with its last row, and focus would fall to the page. */
+	it('takes the focus once the history is empty', async () => {
+		const wrapper = shallowMount(VehicleView, { props: { vehicle: { ...VEHICLE, status: null } }, attachTo: document.body })
+
+		await wrapper.getComponent(VehicleOutages).vm.$emit('emptied')
+
+		expect(document.activeElement).toBe(wrapper.get('h2').element)
+		wrapper.unmount()
+	})
+
+	/** Its draft is about the vehicle it was opened on. */
+	it('closes the sheet when the shell swaps the vehicle under it', async () => {
+		const wrapper = screen({ vehicle: { ...VEHICLE, status: null } })
+		await button(wrapper, 'Change status').vm.$emit('click')
+
+		await wrapper.setProps({ vehicle: { ...VEHICLE, uuid: 'v-2', status: null } })
+
+		expect(wrapper.findComponent(StatusSheet).exists()).toBe(false)
+	})
+
+	/** A save whose answer was lost may stand. */
+	it.each([[true, 1], [false, 0]])('closed with a save tried: %s, it reads the vehicle back %i times', async (tried, times) => {
+		vi.mocked(getVehicle).mockResolvedValue(/** @type {any} */ (VEHICLE))
+		const wrapper = screen({ vehicle: { ...VEHICLE, status: null } })
+		await button(wrapper, 'Change status').vm.$emit('click')
+		vi.mocked(getVehicle).mockClear()
+
+		await wrapper.findComponent(StatusSheet).vm.$emit('close', tried)
+		await flushPromises()
+
+		expect(getVehicle).toHaveBeenCalledTimes(times)
+		expect(wrapper.findComponent(StatusSheet).exists()).toBe(false)
 	})
 })
 

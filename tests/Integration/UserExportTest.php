@@ -24,6 +24,7 @@ use OCA\NextFleet\Service\Entries\BookingService;
 use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -61,7 +62,7 @@ class UserExportTest extends TestCase {
 	private const TABLES = [
 		'fleet_vehicles', 'fleet_access', 'fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_expenses',
 		'fleet_reminders', 'fleet_reminder_receipts', 'fleet_reminder_recipients', 'fleet_documents', 'fleet_audit', 'fleet_bookings',
-		'fleet_booking_recipients',
+		'fleet_booking_recipients', 'fleet_outages',
 	];
 	private const WITHHELD_BY_ROLE = 'Your access to this vehicle no longer shows the rest of this row.';
 
@@ -197,6 +198,44 @@ class UserExportTest extends TestCase {
 		]], $files['nextfleet/fleet_vehicles.json']);
 		$this->assertSame([$driven->getUuid()], array_column($files['nextfleet/fleet_trips.json'], 'uuid'));
 		$this->assertSame(12000, $files['nextfleet/fleet_trips.json'][0]['end_odo']);
+	}
+
+	/** A manager's outage is theirs whole while they see the vehicle, a deleted one too. */
+	public function testAnOutageTheAccountSetIsExportedWhole(): void {
+		$vehicle = $this->vehicle(self::OWNER, 'B-XY 123');
+		\OCP\Server::get(GrantService::class)->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::MANAGER, 'grantee_type' => 'user', 'role' => 'manager']);
+		$outages = \OCP\Server::get(OutageService::class);
+		$made = $outages->set(self::MANAGER, $vehicle->getUuid(), ['status' => 'workshop', 'started_at' => 1750000000, 'started_at_off' => 120, 'expected_back' => '2031-05-06', 'workshop' => 'Autohaus Becker', 'note' => 'Brakes']);
+		$outages->delete(self::MANAGER, $vehicle->getUuid(), $made['uuid'], $made['updated_at']);
+
+		$rows = $this->export(self::MANAGER)['nextfleet/fleet_outages.json'];
+
+		$this->assertCount(1, $rows);
+		$this->assertSame(
+			[$made['uuid'], 'workshop', 1750000000, '2031-05-06', 'Autohaus Becker', 'Brakes', self::MANAGER],
+			[$rows[0]['uuid'], $rows[0]['status'], $rows[0]['started_at'], $rows[0]['expected_back'], $rows[0]['workshop'], $rows[0]['note'], $rows[0]['created_by']],
+		);
+		$this->assertNotNull($rows[0]['deleted_at']);
+		$this->assertArrayNotHasKey('withheld', $rows[0]);
+		$this->assertSame([], $this->export(self::OWNER)['nextfleet/fleet_outages.json'], 'the manager\'s, not the owner\'s');
+	}
+
+	/** What another set and the account ended: the note and who set it are not the account's own. */
+	public function testAnOutageTheAccountOnlyEndedKeepsOnlyThatOnceTheGrantIsGone(): void {
+		$vehicle = $this->vehicle(self::OWNER, 'B-XY 123');
+		$grants = \OCP\Server::get(GrantService::class);
+		[$grant] = $grants->grant(self::OWNER, $vehicle->getUuid(), ['grantee' => self::MANAGER, 'grantee_type' => 'user', 'role' => 'manager']);
+		$outages = \OCP\Server::get(OutageService::class);
+		$made = $outages->set(self::OWNER, $vehicle->getUuid(), ['status' => 'defective', 'started_at_off' => 120, 'note' => 'No brakes']);
+		$ended = $outages->end(self::MANAGER, $vehicle->getUuid(), $made['uuid'], $made['updated_at'], ['ended_at_off' => 120]);
+		$grants->revoke(self::OWNER, $vehicle->getUuid(), $grant['uuid']);
+
+		$this->assertSame([[
+			'uuid' => $made['uuid'],
+			'ended_by' => self::MANAGER,
+			'ended_at' => $ended['ended_at'],
+			'withheld' => 'The rest of this row belongs to a vehicle you can no longer see.',
+		]], $this->export(self::MANAGER)['nextfleet/fleet_outages.json']);
 	}
 
 	/**

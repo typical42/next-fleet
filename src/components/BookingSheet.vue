@@ -12,6 +12,7 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { computed, onMounted, ref } from 'vue'
 
+import StatusWarning from './StatusWarning.vue'
 import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings } from '../services/api.js'
 import { may } from '../utils/access.js'
 import { formatSpan, formatWhen, fromPicker, toPicker } from '../utils/dates.js'
@@ -20,6 +21,7 @@ import { refusalWords, spanFault, waiting } from '../utils/pool.js'
 import { placeDropdown } from '../utils/dropdown.js'
 import { retriedCreate, retriedEdit } from '../utils/retried.js'
 import { failureReason, failureWords } from '../utils/failures.js'
+import { affects } from '../utils/status.js'
 
 const props = defineProps({
 	/** @type {import('vue').PropType<import('../services/api.types.js').Vehicle>} */
@@ -47,6 +49,13 @@ const heldStart = props.booking === null ? null : { at: props.booking.starts_at,
 const heldEnd = props.booking === null ? null : { at: props.booking.ends_at, off: props.booking.ends_at_off, tz: props.booking.ends_at_tz ?? null }
 const start = ref(heldStart === null ? soon : toPicker(heldStart.at, heldStart.off))
 const end = ref(heldEnd === null ? new Date(soon.getTime() + 2 * HOUR) : toPicker(heldEnd.at, heldEnd.off))
+/** Read off the picker with each change, as the save reads it: the day is the booking's own. */
+const affected = computed(() => {
+	// A year below 1000 is one still being typed.
+	const typed = isMoment(start.value) && start.value.getFullYear() >= 1000
+
+	return affects(props.vehicle.status, typed ? fromPicker(start.value, heldStart) : null)
+})
 const purpose = ref(props.booking?.purpose ?? '')
 
 const saving = ref(false)
@@ -262,11 +271,19 @@ async function current() {
  * @return {Date} the moment
  */
 function stated(moment, complaint) {
-	if (!(moment instanceof Date) || Number.isNaN(moment.getTime())) {
+	if (!isMoment(moment)) {
 		throw new Error(complaint)
 	}
 
 	return moment
+}
+
+/**
+ * @param {unknown} moment - what a picker holds
+ * @return {moment is Date} it is filled in
+ */
+function isMoment(moment) {
+	return moment instanceof Date && !Number.isNaN(moment.getTime())
 }
 
 /** Esc in a date field belongs to the picker the browser opened (VehicleSheet.vue says why). */
@@ -313,6 +330,9 @@ function requestClose() {
 				:label="t('nextfleet', 'End')"
 				:disabled="saving"
 				@keydown.esc.stop="keepPicker" />
+			<StatusWarning :vehicle="vehicle"
+				:shown="affected"
+				:advice="t('nextfleet', 'The vehicle may not be ready for this booking. You can book it all the same.')" />
 			<NcNoteCard v-if="asked"
 				type="info"
 				:heading="question"

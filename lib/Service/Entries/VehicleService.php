@@ -14,6 +14,7 @@ use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
@@ -182,6 +183,8 @@ class VehicleService {
 		private CostCentreLinks $costCentres,
 		private UnitRows $units,
 		private UnitDefaults $defaults,
+		private OutageMapper $outages,
+		private OutageService $status,
 	) {
 	}
 
@@ -366,6 +369,9 @@ class VehicleService {
 			}
 			$written = $this->mapper->updateChecked($vehicle, $expectedUpdatedAt);
 			$this->trail($userId, $written, $was);
+			if ($written->getLifecycle() === Vehicle::DISPOSED && $was->getLifecycle() !== Vehicle::DISPOSED) {
+				$this->status->endDisposed($userId, $written);
+			}
 			// With nobody left to ask, whatever waited is the owner's yes, or cancelled where its
 			// booker may no longer book (BookingService::approveWaiting()). The write above holds
 			// the vehicle's row, and a booking reads approval under that hold
@@ -574,7 +580,7 @@ class VehicleService {
 
 	/**
 	 * Takes back what a deleted vehicle's reminders have sent: the job no longer reads a deleted
-	 * vehicle, so nothing else ever would. Its live grants' and its bookings' notices go
+	 * vehicle, so nothing else ever would. Its live grants', its bookings' and its Status's notices go
 	 * too, as litter of the same kind. After the delete stands: a withdrawal before a rollback
 	 * would take back notices that still hold.
 	 */
@@ -584,6 +590,7 @@ class VehicleService {
 		}
 		$this->grantNotices->withdrawAll($deleted);
 		$this->bookingNotices->withdrawAll($deleted);
+		$this->status->withdraw($deleted);
 	}
 
 	/**
@@ -653,11 +660,11 @@ class VehicleService {
 	}
 
 	/**
-	 * Who has each car, the reader's own next booking of it within a week, and whether anybody was
-	 * ever given access, the rule its Bookings show by (docs/ui.md#the-bookings-section), which
-	 * units are frozen, and to the owner the newest unit change: a fixed number of queries for the
-	 * whole list rather than per vehicle. A booking is seen with `view`, which every vehicle handed
-	 * out is.
+	 * The Status of each car, who has it, the reader's own next booking of it within a week, and
+	 * whether anybody was ever given access, the rule its Bookings show by
+	 * (docs/ui.md#the-bookings-section), which units are frozen, and to the owner the newest unit
+	 * change: a fixed number of queries for the whole list rather than per vehicle. A booking and
+	 * a Status are seen with `view`, which every vehicle handed out is.
 	 *
 	 * @param list<Vehicle> $vehicles
 	 * @param array<string, string> $names the names already looked up, by uid
@@ -685,6 +692,9 @@ class VehicleService {
 				// An undo is no change a client sent, nor one an undo takes back.
 				$byId[$id]->setUnitChange(isset($change->getDiffJson()['undoes']) ? null : (int)$change->getId());
 			}
+		}
+		foreach ($this->outages->findOpenAmong(array_keys($byId)) as $id => $outage) {
+			$byId[$id]->setStatus($outage->asStatus());
 		}
 		$now = $this->time->getTime();
 		foreach ($this->bookings->findPooled(array_keys($byId), $userId, $now, $now + self::WEEK) as $booking) {

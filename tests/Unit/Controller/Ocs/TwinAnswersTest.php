@@ -10,6 +10,7 @@ namespace OCA\NextFleet\Tests\Unit\Controller\Ocs;
 
 use OCA\NextFleet\AppInfo\Application;
 use OCA\NextFleet\Controller;
+use OCA\NextFleet\Db\Outage;
 use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Exception\AccessDeniedException;
@@ -18,6 +19,7 @@ use OCA\NextFleet\Exception\CurrencyInUseException;
 use OCA\NextFleet\Exception\FileChangedException;
 use OCA\NextFleet\Exception\ImportChangedException;
 use OCA\NextFleet\Exception\ImportRefusedException;
+use OCA\NextFleet\Exception\OutageConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UndoEndedException;
@@ -31,6 +33,7 @@ use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\ImportService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Figures\TimelineService;
@@ -284,6 +287,8 @@ class TwinAnswersTest extends TestCase {
 		// The service does not say which of the two it missed.
 		yield 'a budget' => [Controller\BudgetController::class, BudgetService::class, 'update',
 			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle or budget'];
+		yield 'an outage' => [Controller\OutageController::class, OutageService::class, 'end',
+			static fn (object $c): DataResponse => $c->end(self::UUID, self::ROW), 'No such vehicle or outage'];
 		yield 'a trip' => [Controller\TripController::class, TripService::class, 'update',
 			static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW), 'No such vehicle, trip or booking'];
 		// A trip logged from a booking ties to it, so the booking can be what is gone.
@@ -348,6 +353,28 @@ class TwinAnswersTest extends TestCase {
 
 		$this->assertSame([Http::STATUS_CONFLICT, ['message' => 'Still out', 'booking' => self::BOOKING]], $internal);
 		$this->assertSame($internal, $ocs);
+	}
+
+	/** @dataProvider outageWrites */
+	public function testAnOutageInTheWayIsTheSame409NamingIt(string $method, \Closure $call): void {
+		$outage = (new Outage())->jsonSerialize();
+		[$internal, $ocs] = $this->bothDoors(
+			Controller\OutageController::class,
+			OutageService::class,
+			['updated_at' => 1750000000],
+			$call,
+			static fn (object $mock) => $mock->method($method)->willThrowException(new OutageConflictException('In the way', $outage)),
+		);
+
+		$this->assertSame([Http::STATUS_CONFLICT, ['message' => 'In the way', 'outage' => $outage]], $internal);
+		$this->assertSame($internal, $ocs);
+	}
+
+	/** @return iterable<string, array{string, \Closure(object): DataResponse}> */
+	public static function outageWrites(): iterable {
+		yield 'a status set' => ['set', static fn (object $c): DataResponse => $c->create(self::UUID)];
+		yield 'a start moved' => ['update', static fn (object $c): DataResponse => $c->update(self::UUID, self::ROW)];
+		yield 'a delete undone' => ['restore', static fn (object $c): DataResponse => $c->restore(self::UUID, self::ROW)];
 	}
 
 	/** The checks that sit in the controller - a reconcile's numbers, a query word - are shared too. */

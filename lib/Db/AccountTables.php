@@ -34,8 +34,9 @@ class AccountTables {
 		PartnerMapper $partners,
 		CostCentreMapper $costCentres,
 		BudgetMapper $budgets,
+		OutageMapper $outages,
 	) {
-		$this->all = [$vehicles, $access, $readings, $trips, $energy, $maintenance, $expenses, $reminders, $receipts, $recipients, $documents, $audit, $bookings, $bookingRecipients, $partners, $costCentres, $budgets];
+		$this->all = [$vehicles, $access, $readings, $trips, $energy, $maintenance, $expenses, $reminders, $receipts, $recipients, $documents, $audit, $bookings, $bookingRecipients, $partners, $costCentres, $budgets, $outages];
 	}
 
 	/** @return list<BaseMapper> */

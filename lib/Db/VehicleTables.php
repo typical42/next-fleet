@@ -32,8 +32,9 @@ class VehicleTables {
 		BookingMapper $bookings,
 		BookingRecipientMapper $bookingRecipients,
 		BudgetMapper $budgets,
+		OutageMapper $outages,
 	) {
-		$this->all = [$access, $readings, $trips, $energy, $maintenance, $expenses, $reminders, $recipients, $documents, $bookings, $bookingRecipients, $budgets];
+		$this->all = [$access, $readings, $trips, $energy, $maintenance, $expenses, $reminders, $recipients, $documents, $bookings, $bookingRecipients, $budgets, $outages];
 	}
 
 	/** @return list<BaseMapper> */

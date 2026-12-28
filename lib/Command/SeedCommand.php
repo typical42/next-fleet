@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace OCA\NextFleet\Command;
 
 use OCA\NextFleet\Db\Budget;
+use OCA\NextFleet\Db\Outage;
 use OCA\NextFleet\Db\Vehicle;
 use OCA\NextFleet\Notification\VehicleWords;
 use OCA\NextFleet\Service\Account\GrantService;
@@ -18,6 +19,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Pool\BudgetService;
@@ -43,7 +45,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  *
  * @psalm-type Paper = array{kind: string, name: string, says: string, belongs_to?: string}
  * @psalm-type Handover = array{out: int, in: int, purpose: string}
- * @psalm-type Seeded = array{vehicle: array<string, mixed>, disposed?: int, readings: list<array<string, int|string>>, fill?: array<string, mixed>, energy?: list<array<string, mixed>>, maintenance?: list<array<string, mixed>>, expenses?: list<array<string, mixed>>, trips?: list<array<string, mixed>>, papers?: list<Paper>, reminders?: list<array<string, mixed>>, handover?: Handover}
+ * @psalm-type OutOfUse = array{days: int, until?: int, back_in_days?: int, status: string, workshop?: string, note?: string}
+ * @psalm-type Seeded = array{vehicle: array<string, mixed>, outages?: list<OutOfUse>, disposed?: int, readings: list<array<string, int|string>>, fill?: array<string, mixed>, energy?: list<array<string, mixed>>, maintenance?: list<array<string, mixed>>, expenses?: list<array<string, mixed>>, trips?: list<array<string, mixed>>, papers?: list<Paper>, reminders?: list<array<string, mixed>>, handover?: Handover}
  */
 class SeedCommand extends Command {
 	/**
@@ -65,6 +68,9 @@ class SeedCommand extends Command {
 	 *
 	 * A reminder is days or months ahead instead, since what a reminder is worth is that it has
 	 * not fallen due yet. Its interval is the template's, never written down here.
+	 *
+	 * An outage counts its start and its end, `until`, back like a reading, the oldest first; one
+	 * without an end is the vehicle's Status. The day it is expected back is ahead.
 	 *
 	 * @var list<Seeded>
 	 */
@@ -161,6 +167,11 @@ class SeedCommand extends Command {
 			// sheet has an open reminder to close.
 			'reminders' => [
 				['template_key' => 'oil_change', 'mode' => 'odo', 'due_odo' => 112900],
+			],
+			// The breakdown that led to the service above: two outages, end to start.
+			'outages' => [
+				['days' => 243, 'until' => 241, 'status' => Outage::DEFECTIVE, 'note' => 'Loses oil'],
+				['days' => 241, 'until' => 240, 'status' => Outage::WORKSHOP, 'workshop' => 'Autohaus Becker'],
 			],
 		],
 		[
@@ -286,6 +297,9 @@ class SeedCommand extends Command {
 			'expenses' => [
 				['days' => 300, 'category' => 'insurance', 'amount' => 41000, 'vat_rate' => 0],
 			],
+			'outages' => [
+				['days' => 1, 'status' => Outage::DEFECTIVE, 'note' => 'Front hydraulics leak. Do not use.'],
+			],
 		],
 		[
 			'vehicle' => [
@@ -409,6 +423,9 @@ class SeedCommand extends Command {
 			// and this reminder carries: the interval is a vehicle's, not a country's constant.
 			'reminders' => [
 				['template_key' => 'hu_au', 'due_in_months' => 5],
+			],
+			'outages' => [
+				['days' => 2, 'back_in_days' => 5, 'status' => Outage::WORKSHOP, 'workshop' => 'MAN Truck & Bus Service', 'note' => 'New brake discs, front axle'],
 			],
 		],
 		// Four vehicles that measure the way their owners' pumps and dashboards do, each in units of
@@ -733,6 +750,7 @@ class SeedCommand extends Command {
 		private ITimeFactory $time,
 		private BudgetService $budgets,
 		private BudgetWarnings $warnings,
+		private OutageService $outages,
 	) {
 		parent::__construct();
 	}
@@ -786,6 +804,7 @@ class SeedCommand extends Command {
 		$trips = 0;
 		$papers = 0;
 		$reminders = 0;
+		$outages = 0;
 		/** @var array<string, Vehicle> $vehicles by plate */
 		$vehicles = [];
 		/** @var array<string, Handover> $handed by vehicle uuid, taken once somebody else may drive it */
@@ -829,6 +848,8 @@ class SeedCommand extends Command {
 			foreach ($entry['reminders'] ?? [] as $row) {
 				$this->reminders->create($userId, $uuid, $this->planned($row));
 			}
+			$this->takeOut($userId, $uuid, $entry['outages'] ?? []);
+			$outages += count($entry['outages'] ?? []);
 			if (isset($entry['handover'])) {
 				$handed[$uuid] = $entry['handover'];
 			}
@@ -843,13 +864,14 @@ class SeedCommand extends Command {
 		}
 
 		$output->writeln(sprintf(
-			'Seeded %d vehicles, %d readings, %d costs, %d trips, %d papers and %d reminders for %s.',
+			'Seeded %d vehicles, %d readings, %d costs, %d trips, %d papers, %d reminders and %d outages for %s.',
 			count(self::FLEET),
 			$readings,
 			$costs,
 			$trips,
 			$papers,
 			$reminders,
+			$outages,
 			$userId,
 		));
 
@@ -1065,6 +1087,29 @@ class SeedCommand extends Command {
 		]);
 		$this->bookings->checkOut($userId, $uuid, $booking['uuid'], ['odo' => $handover['out'], 'level' => 80, 'at_off' => $off]);
 		$this->bookings->checkIn($userId, $uuid, $booking['uuid'], ['odo' => $handover['in'], 'level' => 70, 'at_off' => $off]);
+	}
+
+	/**
+	 * A vehicle's outages as the sheet would send them, each ended where it is over. All count back
+	 * from one reading of the clock, so two that meet share their moment.
+	 *
+	 * @param list<OutOfUse> $rows
+	 */
+	private function takeOut(string $userId, string $uuid, array $rows): void {
+		$now = $this->time->getTime();
+		foreach ($rows as $row) {
+			$start = $now - $row['days'] * self::DAY;
+			$fields = array_diff_key($row, ['days' => true, 'until' => true, 'back_in_days' => true])
+				+ ['started_at' => $start, 'started_at_off' => $this->offsetAt($start)];
+			if (isset($row['back_in_days'])) {
+				$fields['expected_back'] = $this->dayOf($now + $row['back_in_days'] * self::DAY);
+			}
+			$outage = $this->outages->set($userId, $uuid, $fields);
+			if (isset($row['until'])) {
+				$end = $now - $row['until'] * self::DAY;
+				$this->outages->end($userId, $uuid, $outage['uuid'], $outage['updated_at'], ['ended_at' => $end, 'ended_at_off' => $this->offsetAt($end)]);
+			}
+		}
 	}
 
 	/**

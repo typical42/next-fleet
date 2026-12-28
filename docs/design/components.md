@@ -128,6 +128,8 @@ flowchart LR
     Reminder -->|"list()"| Vehicle
     Gate & Vehicle --> Access
     Booking & Document & Recipient & Grant --> Access
+    Outage["OutageService"] --> Gate
+    Vehicle -->|"endDisposed()"| Outage
 ```
 
 #### The owner's lists and budgets
@@ -255,6 +257,8 @@ flowchart LR
     Engine["ReminderEngine"]
     GrantNotices["GrantNotices"]
     BookingNotices["BookingNotices"]
+    Outage["OutageService"]
+    OutageNotices["OutageNotices"]
     Lookalike["LookalikeNotices"]
     Sharable["Sharable"]
     Names["Names"]
@@ -273,10 +277,14 @@ flowchart LR
     Grant & Vehicle --> GrantNotices
     Grant --> BookingNotices
     Booking & Vehicle --> BookingNotices
+    Booking & Outage --> OutageNotices
+    Outage --> Zone
+    Vehicle -->|"withdraw()"| Outage
+    OutageNotices & Notifier --> Zone
     Recipient & Grant --> Sharable
-    Recipient & Grant & GrantNotices & BookingNotices & Lookalike --> Names
-    Mail & Notifier & BookingNotices --> Access
-    Notifier -.->|OBJECT| GrantNotices & BookingNotices & Lookalike
+    Recipient & Grant & GrantNotices & BookingNotices & OutageNotices & Lookalike --> Names
+    Mail & Notifier & BookingNotices & OutageNotices --> Access
+    Notifier -.->|OBJECT| GrantNotices & BookingNotices & OutageNotices & Lookalike
 ```
 
 #### Accounts, checks and sync
@@ -335,6 +343,7 @@ flowchart LR
     Booking["BookingService"]
     Reminder["ReminderService"]
     Grant["GrantService"]
+    Outage["OutageService"]
     ErasureService["ErasureService"]
     ActivityErasure["ActivityErasure"]
     ErasureJob["ActivityErasureJob"]
@@ -348,7 +357,7 @@ flowchart LR
     Words["VehicleWords, ReminderWords"]
     NC["«component»<br/>activity app"]
     db[("«device» database<br/>oc_activity, oc_activity_mq")]
-    Entries & Booking & Reminder & Grant -->|"publish()"| Publisher
+    Entries & Booking & Reminder & Grant & Outage -->|"publish()"| Publisher
     Booking -->|"publishBySystem()"| Publisher
     Publisher -->|"defer()"| After
     Publisher -->|"IJobList"| Job
@@ -417,6 +426,7 @@ flowchart LR
     Bookings["VehicleBookings"]
     BookingSheet["BookingSheet"]
     Handover["HandoverSheet"]
+    Warning["StatusWarning"]
     Documents["VehicleDocuments"]
     Timeline["Timeline"]
     Row["TimelineRow"]
@@ -426,10 +436,17 @@ flowchart LR
     Inspection["InspectionSticker"]
     UnitHint["UnitHint"]
     UnitSheet["UnitSheet"]
-    VehicleView --> Sticker & Kpi & Due & Bookings & Documents & Timeline & Entry & ImportSheet & Leave & UnitHint & UnitSheet
+    StatusSheet["StatusSheet"]
+    Outages["VehicleOutages"]
+    OutageSheet["OutageSheet"]
+    Workshop["WorkshopField"]
+    VehicleView --> Sticker & Kpi & Due & Bookings & Documents & Outages & Timeline & Entry & ImportSheet & Leave & UnitHint & UnitSheet & StatusSheet
+    Outages --> OutageSheet
+    StatusSheet & OutageSheet --> Workshop
     Kpi --> Tile
     Due --> ReminderSheet & Inspection
     Bookings --> BookingSheet & Handover
+    BookingSheet & Handover --> Warning
     Timeline --> Row
 ```
 

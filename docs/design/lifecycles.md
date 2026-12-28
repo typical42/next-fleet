@@ -138,6 +138,32 @@ stateDiagram-v2
     disposed --> laid_up : update
 ```
 
+## A vehicle's Status
+
+`status` in `fleet_outages`, on the row without an `ended_at`.
+It stands beside `lifecycle` and moves with it only at `disposed`.
+A switch ends one row and starts the next at the same moment, so each stay is a row of its own ([data model](../architecture.md#data-model)).
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "null<br/>Ready, no open Outage" as none
+    state "workshop<br/>Outage::WORKSHOP<br/>with workshop, expected_back" as workshop
+    state "defective<br/>Outage::DEFECTIVE" as defective
+    [*] --> none : create the vehicle
+    none --> workshop : set, or restore of an open one
+    none --> defective : set, or restore of an open one
+    workshop --> defective : set, replaces the open one
+    defective --> workshop : set, replaces the open one
+    workshop --> workshop : update
+    defective --> defective : update
+    workshop --> none : end, delete, or endDisposed
+    defective --> none : end, delete, or endDisposed
+```
+
+`set` and the `restore` of an open Outage are refused on a disposed vehicle.
+No job moves a Status: a passed `expected_back` leaves it as it is.
+
 ## A receipt in the inbox
 
 No column holds this state: `InboxService` works it out on each read.

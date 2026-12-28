@@ -313,6 +313,37 @@ classDiagram
     BookingNotices ..> VehicleAccess : view, edit
 ```
 
+## Status and outages
+
+A vehicle's Status is its one open `Outage`; without one it is ready ([data model](../architecture.md#data-model), [lifecycles](lifecycles.md#a-vehicles-status)).
+An Outage is no Entry and writes no Reading.
+`affects()` is the rule that says which bookings it touches, and `OutageNotices` tells their bookers ([status notices](../architecture.md#status-notices)).
+
+```mermaid
+classDiagram
+    class Outage {
+        status
+        started_at
+        ended_at
+        ended_by
+        expected_back
+        workshop
+        note
+        told
+        affects(startsAt, startsAtOff, today)
+    }
+    class OutageService
+    class BookingService
+    class OutageNotices
+    Vehicle "1" --> "*" Outage : one open at most, none overlap
+    OutageService --> Outage : sets, changes, ends, deletes, restores
+    OutageService ..> OutageNotices : whom to tell, then after the commit
+    BookingService ..> OutageNotices : a booking made or moved for a driver
+    OutageNotices ..> Outage : affects, told
+    OutageNotices ..> Booking : booked and not over
+    OutageNotices ..> VehicleAccess : view
+```
+
 ## Partners, cost centres and budgets
 
 A `Partner` and a `CostCentre` are in the list of the vehicle owner, `user_id`, shared by all their vehicles ([data model](../architecture.md#data-model)).

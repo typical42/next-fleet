@@ -21,6 +21,7 @@ use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
 use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -167,6 +168,7 @@ class BookInServiceTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(Publisher::class),
+			$this->createMock(OutageNotices::class),
 		))->book($caller, $read->getUuid(), $request + [
 			'starts_at' => self::AFTERNOON + 86400,
 			'starts_at_off' => 60,

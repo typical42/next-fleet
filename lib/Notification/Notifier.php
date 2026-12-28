@@ -14,6 +14,8 @@ use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\BudgetMapper;
+use OCA\NextFleet\Db\Outage;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
@@ -26,8 +28,11 @@ use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\BudgetWarnings;
 use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
@@ -37,7 +42,7 @@ use OCP\Notification\INotifier;
 use OCP\Notification\UnknownNotificationException;
 
 /**
- * Turns what the reminder job, a budget's warning, a grant or a booking stored into words, in the
+ * Turns what the reminder job, a budget's warning, a grant, a booking or a status stored into words, in the
  * recipient's language, when the list is read (docs/architecture.md#reminder-engine). Each stores
  * parameters only, so a language changed later is the one shown.
  *
@@ -78,6 +83,9 @@ class Notifier implements INotifier {
 		private ReminderRecipientMapper $recipients,
 		private ReminderMapper $reminders,
 		private BudgetMapper $budgets,
+		private OutageMapper $outages,
+		private ITimeFactory $time,
+		private UserZone $zones,
 	) {
 	}
 
@@ -91,7 +99,7 @@ class Notifier implements INotifier {
 	}
 
 	/**
-	 * @throws UnknownNotificationException if it is not a reminder, a budget's warning, a grant, a booking or a lookalike of this app
+	 * @throws UnknownNotificationException if it is not a reminder, a budget's warning, a grant, a booking, a status or a lookalike of this app
 	 * @throws AlreadyProcessedException if its vehicle, its grant, its cancel or its account is gone, its reminder has moved on from where it rang, or the reader is off the list
 	 */
 	public function prepare(INotification $notification, string $languageCode): INotification {
@@ -124,6 +132,7 @@ class Notifier implements INotifier {
 			BookingNotices::EVENT => $this->bookingEvent($l, $user, $vehicle, $notification->getObjectId(), $notification->getSubject(), $p),
 			BookingNotices::APPROVAL => $this->approval($l, $user, $vehicle, $notification, $p),
 			BookingNotices::MADE_FOR => $this->madeFor($l, $user, $vehicle, $notification, $p),
+			OutageNotices::OBJECT => $this->outOfUse($l, $user, $vehicle, $notification->getSubjectParameters()),
 			BudgetWarnings::OBJECT => $this->budgeted($l, $user, $vehicle, (int)$notification->getObjectId(), $notification->getSubjectParameters()),
 			default => $this->reminded($l, $user, $vehicle, (int)$notification->getObjectId(), $notification->getSubject(), $p),
 		};
@@ -463,6 +472,60 @@ class Notifier implements INotifier {
 			default:
 				throw new UnknownNotificationException();
 		}
+	}
+
+	/**
+	 * That the vehicle of a booking is out of use (OutageNotices), as its Status stands now: a
+	 * switch or a moved day is read by whoever was told before it. It speaks for all the booker's
+	 * bookings, so it names the first still affected. Where none is, it stays only while the one it
+	 * was sent for stands where it stood: the day moved, and may move again without a new notice.
+	 *
+	 * @param array<array-key, mixed> $p
+	 * @throws AlreadyProcessedException if the vehicle is ready, or out of use anew, no booking is left to name, or the reader lost the vehicle
+	 */
+	private function outOfUse(IL10N $l, string $user, Vehicle $vehicle, array $p): string {
+		if (!$this->sees($user, $vehicle)) {
+			throw new AlreadyProcessedException();
+		}
+		$vehicleId = (int)$vehicle->getId();
+		$outage = $this->outages->findOpenAmong([$vehicleId])[$vehicleId] ?? throw new AlreadyProcessedException();
+		$now = $this->time->getTime();
+		$today = (new \DateTimeImmutable('@' . $now))->setTimezone($this->zones->of($user))->format('Y-m-d');
+		try {
+			$sent = $this->bookings->findOnVehicle($vehicleId, (string)($p['booking'] ?? ''));
+		} catch (DoesNotExistException) {
+			throw new AlreadyProcessedException();
+		}
+		// `told` goes along with a switch, so a notice it does not know is of an earlier outage.
+		if (!in_array((int)$sent->getId(), $outage->getTold() ?? [], true)) {
+			throw new AlreadyProcessedException();
+		}
+		$booking = null;
+		foreach ($this->bookings->findSpanning($vehicleId, $now, null) as $one) {
+			if ($one->getState() !== Booking::BOOKED || $one->getUserId() !== $user) {
+				continue;
+			}
+			if ($outage->affects($one->getStartsAt(), $one->getStartsAtOff(), $today)) {
+				$booking = $one;
+				break;
+			}
+			if ($one->getId() === $sent->getId() && $one->getStartsAt() === ($p['starts_at'] ?? null)) {
+				$booking = $one;
+			}
+		}
+		if ($booking === null) {
+			throw new AlreadyProcessedException();
+		}
+		$name = VehicleWords::name($l, $vehicle);
+		$start = self::at($l, BookingNotices::span($booking))('starts_at');
+		if ($outage->getStatus() === Outage::DEFECTIVE) {
+			return $l->t('Your booking of %1$s from %2$s: the vehicle is defective', [$name, $start]);
+		}
+		$back = $outage->getExpectedBack();
+
+		return $back === null
+			? $l->t('Your booking of %1$s from %2$s: the vehicle is in the workshop', [$name, $start])
+			: $l->t('Your booking of %1$s from %2$s: the vehicle is in the workshop, expected back on %3$s', [$name, $start, (string)$l->l('date', $back, ['width' => 'medium'])]);
 	}
 
 	/** A notice is a line, not a letter: the booking shows the whole text. */

@@ -14,6 +14,7 @@ use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\OdoReading;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Trip;
@@ -27,6 +28,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
@@ -115,6 +117,8 @@ class SeedCommandTest extends TestCase {
 	 * @var array<string, array{by: string, plate: string, booked: array<string, mixed>, out?: array<string, mixed>, in?: array<string, mixed>}>
 	 */
 	private array $handed = [];
+	/** Every outage the command set, in order. @var list<array{plate: string, started_at: int, ended_at: ?int}> */
+	private array $outOfUse = [];
 
 	protected function setUp(): void {
 		$this->written = [];
@@ -262,8 +266,9 @@ class SeedCommandTest extends TestCase {
 	 * miles or gallons (UnitDefaults).
 	 *
 	 * @param string $setting the jurisdiction the seeding account has chosen for itself
+	 * @param int $tick how many seconds pass between two reads of the clock
 	 */
-	private function tester(string $setting = 'de', ?RecipientService $recipients = null): CommandTester {
+	private function tester(string $setting = 'de', ?RecipientService $recipients = null, int $tick = 0): CommandTester {
 		$config = $this->createMock(IConfig::class);
 		$config->method('getUserValue')->willReturnCallback(
 			static fn (string $uid, string $app, string $key): string => $app === 'core' ? 'en_US' : $setting,
@@ -275,7 +280,12 @@ class SeedCommandTest extends TestCase {
 		$access->method('reachable')->willReturn([]);
 
 		$time = $this->createMock(ITimeFactory::class);
-		$time->method('getTime')->willReturn(1767225600);
+		$now = 1767225600;
+		$time->method('getTime')->willReturnCallback(static function () use (&$now, $tick): int {
+			$now += $tick;
+
+			return $now;
+		});
 
 		// The real service and registration list: the invented fleet must pass the validation and
 		// take the country defaults every other write does. It is only created, never updated, so
@@ -302,6 +312,8 @@ class SeedCommandTest extends TestCase {
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(UnitRows::class),
 			new UnitDefaults($config, $this->createMock(IFactory::class), $this->users, RegisteredProfiles::jurisdictions()),
+			$this->createMock(OutageMapper::class),
+			$this->createMock(OutageService::class),
 		);
 
 		return new CommandTester(new SeedCommand(
@@ -323,7 +335,35 @@ class SeedCommandTest extends TestCase {
 			$time,
 			$this->createMock(BudgetService::class),
 			$this->createMock(BudgetWarnings::class),
+			$this->outages(),
 		));
+	}
+
+	/** Each outage answers with what its end names; SeedTest reads them back for real. */
+	private function outages(): OutageService&MockObject {
+		$outages = $this->createMock(OutageService::class);
+		$outages->method('set')->willReturnCallback(function (string $userId, string $uuid, array $fields): array {
+			$this->outOfUse[] = ['plate' => $this->plateOf($uuid), 'started_at' => $fields['started_at'], 'ended_at' => null];
+
+			return ['uuid' => (string)array_key_last($this->outOfUse), 'updated_at' => 1];
+		});
+		$outages->method('end')->willReturnCallback(function (string $userId, string $uuid, string $outage, int $updatedAt, array $fields): array {
+			$this->outOfUse[(int)$outage]['ended_at'] = $fields['ended_at'];
+
+			return ['uuid' => $outage];
+		});
+
+		return $outages;
+	}
+
+	/** The breakdown ends as the workshop begins, also when the clock moves on between the writes. */
+	public function testThePassatsOutagesMeetWhileTheClockTicks(): void {
+		$tester = $this->tester(tick: 1);
+
+		$this->assertSame(0, $tester->execute(['user' => self::OWNER]), $tester->getDisplay());
+		[$breakdown, $workshop] = array_values(array_filter($this->outOfUse, static fn (array $one): bool => $one['plate'] === 'NF-DE 100'));
+		$this->assertSame($breakdown['ended_at'], $workshop['started_at']);
+		$this->assertStringContainsString('and 4 outages for', $tester->getDisplay());
 	}
 
 	/** An owner's list with nothing in it yet: each cost centre the seed adds is answered by its code. */
@@ -362,6 +402,7 @@ class SeedCommandTest extends TestCase {
 			$this->createMock(ITimeFactory::class),
 			$this->createMock(BudgetService::class),
 			$this->createMock(BudgetWarnings::class),
+			$this->outages(),
 		);
 
 		$this->assertSame('nextfleet:seed', $command->getName());

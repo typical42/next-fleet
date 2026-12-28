@@ -21,6 +21,8 @@ use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
+use OCA\NextFleet\Db\Outage;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\Trip;
@@ -464,6 +466,40 @@ class ProviderTest extends TestCase {
 		$this->assertSame('Ben gave up access to B-XY 123', $this->set['setParsedSubject']);
 	}
 
+	/** @return array<string, array{string, string}> */
+	public static function statusEvents(): array {
+		return [
+			'the workshop' => [Publisher::WORKSHOP, 'Anna set B-XY 123 to In the workshop'],
+			'defective' => [Publisher::DEFECTIVE, 'Anna set B-XY 123 to Defective'],
+			'ready' => [Publisher::READY, 'Anna set B-XY 123 back to Ready'],
+		];
+	}
+
+	/** The Status as it was set: the outage may have ended since. The note is read in the app. */
+	#[DataProvider('statusEvents')]
+	public function testEachStatusEventNamesTheStatusAndNotTheNote(string $subject, string $expected): void {
+		$this->live('outage', 'o-1', 'anna');
+		$outage = $this->rows['outage:o-1'];
+		$this->assertInstanceOf(Outage::class, $outage);
+		$outage->setNote('Brakes gone');
+		$outage->setEndedAt(self::AT);
+
+		$this->parse($subject, ['outage' => 'o-1'], author: 'anna', reader: 'carl');
+
+		$this->assertSame($expected, $this->set['setParsedSubject']);
+		$this->assertStringNotContainsString('Brakes', (string)json_encode($this->set));
+	}
+
+	/** The delete made the vehicle Ready, so its row stands while the outage is deleted. */
+	public function testReadyByADeleteShowsWhileThatDeleteStands(): void {
+		$this->live('outage', 'o-1', 'anna');
+		$this->rows['outage:o-1']->setDeletedAt(self::AT);
+
+		$this->parse(Publisher::READY, ['outage' => 'o-1', 'deleted_at' => self::AT], author: 'anna', reader: 'carl');
+
+		$this->assertSame('Anna set B-XY 123 back to Ready', $this->set['setParsedSubject']);
+	}
+
 	/** Each reason a row is not shown. @return array<string, array{\Closure(self): array{string, array<string, mixed>, string}}> */
 	public static function skipped(): array {
 		return [
@@ -502,6 +538,19 @@ class ProviderTest extends TestCase {
 				return [Publisher::IMPORTED, ['count' => 3, 'entries' => [['kind' => 'maintenance', 'uuid' => 'm-1'], ['kind' => 'expense', 'uuid' => 'e-1']]], 'carl'];
 			}],
 			'the reminder is gone' => [static fn (): array => [Publisher::SNOOZED, ['reminder' => 'r-1'], 'anna']],
+			'the outage is deleted' => [static fn (): array => [Publisher::DEFECTIVE, ['outage' => 'o-1'], 'anna']],
+			'the outage that ended is deleted' => [static fn (): array => [Publisher::READY, ['outage' => 'o-1'], 'anna']],
+			'the delete that made it ready was undone' => [static function (self $test): array {
+				$test->live('outage', 'o-1', 'anna');
+
+				return [Publisher::READY, ['outage' => 'o-1', 'deleted_at' => self::AT], 'anna'];
+			}],
+			'the delete that made it ready was undone, and another followed' => [static function (self $test): array {
+				$test->live('outage', 'o-1', 'anna');
+				$test->rows['outage:o-1']->setDeletedAt(self::AT + 60);
+
+				return [Publisher::READY, ['outage' => 'o-1', 'deleted_at' => self::AT], 'anna'];
+			}],
 			'a subject it does not know' => [static fn (): array => ['booking_painted', self::SPAN, 'anna']],
 			'a role it does not know' => [static fn (): array => [Publisher::GIVEN, ['grantee' => 'ben', 'grantee_type' => 'user', 'role' => 'pilot'], 'anna']],
 		];
@@ -546,6 +595,7 @@ class ProviderTest extends TestCase {
 			'energy' => new Energy(),
 			'expense' => new Expense(),
 			'maintenance' => new Maintenance(),
+			'outage' => new Outage(),
 			default => new OdoReading(),
 		};
 		if ($row instanceof Energy) {
@@ -632,17 +682,23 @@ class ProviderTest extends TestCase {
 		return new Provider($catalogues, $urls, $vehicles, $access, $users, $groups, $bookings, $reminders,
 			$this->rowsOf(TripMapper::class, 'trip'), $this->rowsOf(EnergyMapper::class, 'energy'),
 			$this->rowsOf(MaintenanceMapper::class, 'maintenance'), $this->rowsOf(ExpenseMapper::class, 'expense'),
-			$this->rowsOf(OdoReadingMapper::class, 'odometer'), $activity, $time);
+			$this->rowsOf(OdoReadingMapper::class, 'odometer'), $this->rowsOf(OutageMapper::class, 'outage'), $activity, $time);
 	}
 
 	/**
-	 * @template M of TripMapper|EnergyMapper|MaintenanceMapper|ExpenseMapper|OdoReadingMapper
+	 * @template M of TripMapper|EnergyMapper|MaintenanceMapper|ExpenseMapper|OdoReadingMapper|OutageMapper
 	 * @param class-string<M> $class
 	 * @return M
 	 */
 	private function rowsOf(string $class, string $kind): object {
 		$mapper = $this->createMock($class);
-		$mapper->method('findOnVehicle')->willReturnCallback(fn (int $vehicleId, string $uuid): BaseEntity => $this->rows[$kind . ':' . $uuid] ?? throw new DoesNotExistException('gone'));
+		$any = fn (int $vehicleId, string $uuid): BaseEntity => $this->rows[$kind . ':' . $uuid] ?? throw new DoesNotExistException('gone');
+		$mapper->method('findAnyOnVehicle')->willReturnCallback($any);
+		$mapper->method('findOnVehicle')->willReturnCallback(static function (int $vehicleId, string $uuid) use ($any): BaseEntity {
+			$row = $any($vehicleId, $uuid);
+
+			return $row->getDeletedAt() === null ? $row : throw new DoesNotExistException('deleted');
+		});
 
 		return $mapper;
 	}

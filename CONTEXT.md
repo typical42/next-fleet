@@ -101,6 +101,18 @@ A vehicle is `active`, `laid_up` (seasonal or off the road — reminders pause) 
 scrapped — reminders stop, records stay).
 _Avoid_: Active flag, archived, inactive
 
+**Status**:
+Whether a Vehicle can be used now: Ready, In the workshop (`workshop`) or Defective (`defective`).
+It is the Vehicle's open Outage, and Ready is none. Set by the owner or a manager, seen by everyone
+who sees the Vehicle, and never changed by the clock. A disposed Vehicle has none.
+_Avoid_: Lifecycle, availability, in service (that is the Lifecycle `active`)
+
+**Outage**:
+One stay of a Vehicle out of use, with a start, an end once it is over, and why. Table
+`fleet_outages`. A Vehicle has one open at most, and two never overlap; a switch of the Status ends
+one and starts the next at the same moment.
+_Avoid_: Downtime, workshop visit (a Defective Vehicle is at none), Maintenance Record
+
 ### Odometer
 
 **Reading**:
@@ -413,7 +425,8 @@ class that owns it.
 - **wired**: rows in their wire form, as their route answers them (`ReminderService::wired()`,
   `BookingService`, `DocumentService`, `GrantService`, `SyncService`).
 - **tell / told**: send a notice (`GrantNotices::tell()`, `BookingNotices::tell()`,
-  `LookalikeNotices::tell()`); told are those who hear it (`BudgetWarnings::told()`).
+  `LookalikeNotices::tell()`, `OutageNotices::tell()`); told are those who hear it
+  (`BudgetWarnings::told()`). An Outage's `told` holds the ids of the bookings it was sent for.
 - **ring**: a Warning Point falls due: its Notification Receipt is claimed and the notice goes out
   (`NotificationService::sweep()`).
 - **rearm**: let a notice ring again after an edit moved where it falls

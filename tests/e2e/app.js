@@ -35,6 +35,34 @@ export async function login(page, user = runAccount().uid, password = runAccount
 }
 
 /**
+ * A new account, signed in with cookies of its own, as the administrator makes it for a member of
+ * the firm. A first sign-in took 30 s on an idle stack, so a test that makes some needs more time.
+ *
+ * @param {import('@playwright/test').Page} page - the run account's page, which may make accounts
+ * @param {import('@playwright/test').Browser} browser - for the account's own context
+ * @param {string} uid - the account to make
+ * @param {string} name - its display name, which every list shows
+ * @param {import('@playwright/test').BrowserContextOptions} [options] - of its context, such as a phone's viewport
+ * @return {Promise<import('@playwright/test').Page>} its page, on the app; the caller closes its context
+ */
+export async function member(page, browser, uid, name, options) {
+	const password = `${uid}-Secret-2026!`
+	await ocs(page, 'POST', '/cloud/users', { userid: uid, password, displayName: name, language: 'en' })
+	const context = await browser.newContext(options)
+	try {
+		const screen = await context.newPage()
+		await login(screen, uid, password)
+		await screen.goto(appPage)
+
+		return screen
+	} catch (error) {
+		// The caller has no page to close it by.
+		await context.close()
+		throw error
+	}
+}
+
+/**
  * Signs out, which deletes the session's token: a sign-in that never signs out leaves it among the
  * account's devices until it expires.
  *

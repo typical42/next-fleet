@@ -11,6 +11,7 @@ namespace OCA\NextFleet\Controller;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
 use OCA\NextFleet\Exception\BookingConflictException;
+use OCA\NextFleet\Exception\OutageConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UnitsChangedException;
@@ -45,6 +46,8 @@ trait EntryAnswers {
 		} catch (BookingConflictException $e) {
 			// The booking in the way travels with the refusal, so the sheet names it.
 			return new DataResponse(['message' => $e->getMessage(), 'booking' => $e->booking], Http::STATUS_CONFLICT);
+		} catch (OutageConflictException $e) {
+			return new DataResponse(['message' => $e->getMessage(), 'outage' => $e->outage], Http::STATUS_CONFLICT);
 		} catch (UnitsChangedException $e) {
 			return new DataResponse(
 				['message' => 'The units of the vehicle changed since you read it', 'conflict' => true, 'reason' => $e->reason],

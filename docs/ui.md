@@ -34,8 +34,9 @@ Flagged records are resolved on their own row: a counter that went backwards ask
 
 ```
 ┌─ NextFleet ──────────────────────────────────────────────────────────┐
-│ Overview        │  M-AB 1234   [New entry][Costs][Edit][QR sticker]  │
+│ Overview        │  M-AB 1234  [New entry][Status][Costs][Edit][QR]   │
 │ Inbox       (3) │  VW Passat Variant                                 │
+│                 │  Ready                                             │
 │                 │  148 320 km · 6,4 l/100 km · 42,10 €/100 km        │
 │ M-AB 1234       │  ┌────────────────────────────────────────────┐   │
 │ VW Passat Vari… │  │ ● Coming up · HU/AU · due 24.09.2026 [Done]│   │
@@ -89,8 +90,8 @@ Drawn in [design/components.md#frontend](design/components.md#frontend).
 
 | Screen | Purpose | Primary action |
 |---|---|---|
-| **Overview** | All vehicles, sorted by urgency: laid-up ones last, then by the most urgent reminder. A traffic light with its word. A shared vehicle says "Owned by". A car that is out says who has it. Disposed vehicles in a list below. | Open a vehicle |
-| **Vehicle** | Header, due banner, bookings, documents, timeline | **New entry** |
+| **Overview** | All vehicles, sorted by urgency: laid-up ones last, then by the most urgent reminder. A traffic light with its word. Its [status](#the-vehicles-status). A shared vehicle says "Owned by". A car that is out says who has it. Disposed vehicles in a list below. | Open a vehicle |
+| **Vehicle** | Header with the status, due banner, bookings, documents, status history, timeline | **New entry** |
 | **Entry sheet** | Trip, Energy, Maintenance, Odometer or Expense ([below](#the-entry-sheet-in-detail)) | Save |
 | **Vehicle sheet** | Create with a few fields; edit everything, in [four sections](#the-edit-sheets-sections) | Save |
 | **Statistics** | Every vehicle or one, over a range ([below](#the-statistics-screen)); the vehicle's *Costs* opens it on that vehicle | Pick a range |
@@ -211,11 +212,12 @@ Rules for all five:
   If that edit, or any later try, is refused, by a clash or a 412 as much as by a refusal, the sheet says the entry is saved already, without the last changes.
   It claims nothing when the edit's own answer is lost: that edit may have gone through.
   After a lost answer the entry type stays until a save succeeds, and the chooser says why: the lost try may have written that kind's row.
-  The reminder, booking, take-now and vehicle sheets retry the same way, and say the same.
+  The reminder, booking, take-now, status and vehicle sheets retry the same way, and say the same.
   A reminder saved already shows in the due banner at once, though its sheet stays open.
   The vehicle sheet says it of the vehicle and of its first Reading.
   So does the HU/AU question. An edit replaces every field, so its edit sends the rest of the reminder as the retry answered it.
   An edit changes neither a reminder's template nor whom a booking is for, so after a lost answer each stays, and the sheet says why.
+  So does the status that a new outage was started with.
   The new vehicle's engine stays too: only a create derives the energies from it.
   Taking the car now keeps the start the lost try booked; only a changed end goes out as an edit.
   The budget and cost-centre forms send each new row under one uuid until it is answered; a budget for another year is another row, and the list is read again if a lost one may stand.
@@ -269,12 +271,20 @@ Rules for all five:
   A new maintenance record drops the undo of a deleted or edited record that closed the same reminder, before or after the edit: that change is no longer the reminder's latest.
   So does a create or an edit that closes, or closed, that reminder and whose answer is lost (offline, a server fault, a page that is not the server's): it may have landed.
   An undo still on its way leaves a toast that came meanwhile as it is: it neither takes it away when it lands nor shows its refusal on it.
-- **A refused undo leaves only _Dismiss_**, since the row moved on and the same click would be refused again.
+- **A new maintenance record offers _Back to Ready_**, in the same toast, while the vehicle is out of use and the person may edit it.
+  The status never changes without the click: the record may be of other work.
+  The toast names the vehicle, and it waits for an answer where a bare "Saved." leaves on its own.
+  It stands beside an undo and does not replace it; the next change that has an undo replaces both.
+  An import or an edit offers nothing.
+  When somebody else changed the status first, the toast says so and the vehicle is read again; the button stays only while the same outage is still open.
+  After a lost answer, a vehicle that reads as ready counts as done.
+- **A refused undo takes _Undo_ away**, since the row moved on and the same click would be refused again.
+  *Dismiss* stays, and *Back to Ready* where it is offered.
   One rule sorts every failure (`failureKind()`, `src/utils/failures.js`), the same as the sheets use for a lost answer.
   The rate limit took nothing, so *Undo* stays.
   It also stays on a plain 412 for the undo of a unit change or of an import: the store read the vehicle again, or the undo names no token.
   An undo whose answer was lost (offline, a server fault, a page that is not the server's) may have landed, and then the same click would be refused by the token it spent.
-  So the store reads the row first: a deleted Entry, reminder or vehicle that is back counts as undone, and the toast closes.
+  So the store reads the row first: a deleted Entry, reminder, outage or vehicle that is back counts as undone, and the toast closes.
   An edited Entry whose token moved and that holds what the undo writes back was undone.
   One that holds something else was changed by somebody else, before the undo or after it: the toast says both, with only *Dismiss*, and the timeline shows the Entry as it is.
   Otherwise *Undo* stays, and the next click reads again before it sends.
@@ -352,6 +362,11 @@ It shows only once anybody else has or had access (`ever_granted`): alone with a
   A clash keeps the sheet open and names the booking in the way: "Booked by Anna, Fri 02/10, 14:00–18:00", or "With Anna until …" when it is out.
   For an approver, a new booking also asks *For*: "Me" first, then everybody else who may book the car, by name ([booking for a driver](architecture.md#booking-for-a-driver)).
   It shows only when somebody else may book; if the list cannot be read, the sheet says so and books for the approver.
+- **A vehicle out of use warns and never blocks.**
+  The warning names the Status with its day, and the note.
+  *Book* and *Change* show it when the Status [affects](architecture.md#data-model) the booking, and it follows the start as that changes.
+  *Take the car* and *Take it now* always show it; *Return the car* never does.
+  Opening one of these sheets reads the vehicle again, because the page may be older than the Status.
 - A booking made for a driver reads "Booked for you by Anna" to the driver.
   An approver reads "Not seen yet by Ben" on it until the driver presses *Seen* in their notification, and only while the car is still to be taken.
 - *Cancel booking* asks once, because a cancel has no undo.
@@ -382,6 +397,27 @@ It shows only once anybody else has or had access (`ever_granted`): alone with a
 
 **Who has the car** shows twice, so nobody has to open the section: on the overview row and under the name in the header.
 Overdue shows in the warning colour.
+
+### The vehicle's status
+
+Whether the car can be used now shows on the overview row and under the name, beside who has it: a car can be both out and defective.
+Amber is the workshop, red is *Defective* or a workshop day that has passed, and the words say the same.
+*Ready* has no colour.
+The overview's order does not follow it.
+
+- **A sheet of its own**, *Change status*, not a field of *Edit vehicle*.
+  It asks only what the chosen status has; everything but the time is optional.
+  *Defective* without a note gets a hint, never a refusal.
+  Each choice keeps its own draft, so trying another loses nothing.
+- **The sheet says who reads it.**
+  Everyone who sees the vehicle sees the note.
+- **A time nobody touched is the server's now**, since the reader's clock may run ahead and a moment in the future is refused.
+- ***Workshop* completes** from this vehicle's maintenance records and past stays, and takes any text.
+- **The status history is a list of its own** under the documents, because the timeline holds Entries.
+  It opens folded when the vehicle is ready or the list holds more than five, and is absent when there is none.
+  *Change* on the present status opens *Change status*, on a past one a sheet with its start and end.
+  *Delete* asks nothing and offers *Undo*.
+- **An overlap is refused by naming the other stay**, as a booking's clash is.
 
 ### The Inbox screen
 
@@ -447,7 +483,8 @@ Drawn in [design/context.md#by-role](design/context.md#by-role).
 | *Book*, *Take it now* | `book`: `log` on a car in service |
 | *Change*, *Cancel booking*, *Take the car*, *Return the car*, *Log the trip*, *Answer* | the booking's own `may` |
 | *Edit vehicle*, the reminder sheet, the recipients, the HU/AU question, *For* and "Not seen yet" on a booking | `edit` |
-| *Import from a file…* | `edit`, on a vehicle not disposed of |
+| *Change status*, *Import from a file…* | `edit`, on a vehicle not disposed of |
+| *Change* and *Delete* in the status history, *Back to Ready* | `edit` |
 | A timeline row that opens | the row's `edit` |
 | *Delete* or *Void trip* | the row's `delete` |
 | *Delete vehicle*, the Access section, *Drivers and viewers see costs*, *Bookings need approval*, the booking notices, adding and changing a budget | `own` |

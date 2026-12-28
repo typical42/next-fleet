@@ -29,6 +29,8 @@ use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReadingMapper;
+use OCA\NextFleet\Db\Outage;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\Partner;
 use OCA\NextFleet\Db\PartnerMapper;
 use OCA\NextFleet\Db\Reminder;
@@ -58,6 +60,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\OwnFiles;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
@@ -73,6 +76,7 @@ use OCA\NextFleet\Service\Reminders\BudgetWarnings;
 use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\Names;
 use OCA\NextFleet\Service\Reminders\NotificationService;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
 use OCA\NextFleet\Service\Reminders\RecipientService;
 use OCA\NextFleet\Service\Reminders\ReminderCloses;
 use OCA\NextFleet\Service\Reminders\ReminderService;
@@ -184,11 +188,11 @@ class HoldOrderTest extends TestCase {
 	/**
 	 * A row as the mapper hands it back: the vehicle's, entered by the owner, read at TOKEN.
 	 *
-	 * @template E of Energy|Expense|Maintenance|Booking|Document|Reminder|Budget
+	 * @template E of Energy|Expense|Maintenance|Booking|Document|Reminder|Budget|Outage
 	 * @param E $row
 	 * @return E
 	 */
-	private function row(Energy|Expense|Maintenance|Booking|Document|Reminder|Budget $row): Energy|Expense|Maintenance|Booking|Document|Reminder|Budget {
+	private function row(Energy|Expense|Maintenance|Booking|Document|Reminder|Budget|Outage $row): Energy|Expense|Maintenance|Booking|Document|Reminder|Budget|Outage {
 		$row->setId(11);
 		$row->setUuid(self::ROW);
 		$row->setVehicleId(7);
@@ -350,6 +354,9 @@ class HoldOrderTest extends TestCase {
 		$names->method('spelled')->willReturn('bob');
 		$names->method('existsNow')->willReturnCallback($this->noted('exists', $exists));
 		$this->vehicles->method('findAnyById')->willReturn($this->vehicle);
+		$outages = $this->createMock(OutageNotices::class);
+		$outages->method('chooseBookedFor')->willReturnCallback($this->noted('affected', []));
+		$outages->method('tell')->willReturnCallback($this->noted('tell'));
 
 		return new BookingService(
 			$bookings,
@@ -366,6 +373,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(Publisher::class),
+			$outages,
 		);
 	}
 
@@ -387,13 +395,14 @@ class HoldOrderTest extends TestCase {
 
 		$this->pool($this->booking(Booking::BOOKED))->book(self::OWNER, self::VEHICLE, $span + ['client_uuid' => self::CLIENT_UUID]);
 
-		$this->assertSame(['begin', 'hold', 'client uuid', 'may', 'overlapping', 'insert', 'commit'], $this->transaction());
+		$this->assertSame(['begin', 'hold', 'client uuid', 'may', 'overlapping', 'insert', 'affected', 'commit'], $this->transaction());
 	}
 
 	/**
 	 * Whom a booking is for is asked again under the hold (BookingService::mayStillBook()): a
 	 * revoke that committed after the gate's check cancelled the booker's bookings and would
 	 * leave this one standing, and an erasure would leave a raw uid a new account could take.
+	 * Whether they are told of the vehicle's Status is chosen under it too, and sent after the commit.
 	 *
 	 * @param list<string> $expected
 	 * @dataProvider bookers
@@ -416,7 +425,7 @@ class HoldOrderTest extends TestCase {
 	/** @return iterable<string, array{bool, bool, list<string>}> */
 	public static function bookers(): iterable {
 		// The last `may` is the answer's: whether the booker may still book decides what it offers.
-		yield 'still there' => [true, true, ['begin', 'hold', 'exists', 'may', 'overlapping', 'insert', 'commit', 'may']];
+		yield 'still there' => [true, true, ['begin', 'hold', 'exists', 'may', 'overlapping', 'insert', 'affected', 'commit', 'tell', 'may']];
 		yield 'deleted meanwhile' => [false, true, ['begin', 'hold', 'exists', 'rollback']];
 	}
 
@@ -462,8 +471,8 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, list<string>}> */
 	public static function takenNow(): iterable {
-		yield 'book' => ['book', ['begin', 'hold', 'may', 'take now', 'overlapping', 'insert', 'commit']];
-		yield 'change' => ['change', ['begin', 'hold', 'find', 'may', 'take now', 'overlapping', 'update', 'commit']];
+		yield 'book' => ['book', ['begin', 'hold', 'may', 'take now', 'overlapping', 'insert', 'affected', 'commit']];
+		yield 'change' => ['change', ['begin', 'hold', 'find', 'may', 'take now', 'overlapping', 'update', 'affected', 'commit']];
 	}
 
 	/**
@@ -490,7 +499,7 @@ class HoldOrderTest extends TestCase {
 
 	/** @return iterable<string, array{string, string, list<string>}> */
 	public static function bookingChanges(): iterable {
-		yield 'change' => ['change', Booking::BOOKED, ['begin', 'hold', 'find', 'may', 'overlapping', 'update', 'commit']];
+		yield 'change' => ['change', Booking::BOOKED, ['begin', 'hold', 'find', 'may', 'overlapping', 'update', 'affected', 'commit']];
 		yield 'cancel' => ['cancel', Booking::BOOKED, ['begin', 'hold', 'find', 'update', 'commit']];
 		yield 'check out' => ['check out', Booking::BOOKED, ['begin', 'hold', 'find', 'may', 'out', 'update', 'commit']];
 		yield 'check in' => ['check in', Booking::OUT, ['begin', 'hold', 'find', 'update', 'commit']];
@@ -800,6 +809,53 @@ class HoldOrderTest extends TestCase {
 		yield 'create' => ['create', ['begin', 'hold', 'client uuid', 'vehicle', 'year', 'insert', 'commit']];
 		yield 'update' => ['update', ['begin', 'hold', 'find', 'update', 'commit']];
 		yield 'delete' => ['delete', ['begin', 'hold', 'find', 'delete', 'commit']];
+	}
+
+	/**
+	 * An outage is written under the hold, after the vehicle, its open outage and the span are read
+	 * there: two at once are one open outage and a conflict. A retry's uuid is looked for first,
+	 * since its own outage is the open one. Whom it tells is read under the hold too, and told after
+	 * the commit, as is the Activity Row of a change of the present Status.
+	 *
+	 * @param list<string> $expected
+	 * @dataProvider outageWrites
+	 */
+	public function testAnOutageIsWrittenUnderTheHold(string $action, array $expected): void {
+		$outage = $this->row(new Outage());
+		$outage->setStatus(Outage::DEFECTIVE);
+		$outage->setStartedAt(self::NOW - 3600);
+		$outages = $this->rows(OutageMapper::class, $outage);
+		$outages->method('findOpenAmong')->willReturnCallback($this->noted('open', $action === 'switch' ? [7 => $outage] : []));
+		$outages->method('findOverlapping')->willReturnCallback($this->noted('span'));
+		$this->vehicles->method('findByUuid')->willReturnCallback($this->noted('vehicle', $this->vehicle));
+		$notices = $this->createMock(OutageNotices::class);
+		$notices->method('choose')->willReturnCallback($this->noted('bookers', []));
+		$notices->method('tell')->willReturnCallback($this->noted('tell'));
+		$publisher = $this->createMock(Publisher::class);
+		$publisher->method('publish')->willReturnCallback($this->noted('row'));
+		$service = new OutageService($outages, $this->gate, $this->vehicles, $this->clock(), $this->db, $this->createMock(UserZone::class), $notices, $publisher);
+		$fields = ['status' => Outage::WORKSHOP, 'started_at_off' => 120, 'client_uuid' => self::CLIENT_UUID];
+
+		match ($action) {
+			'set' => $service->set(self::OWNER, self::VEHICLE, $fields),
+			'switch' => $service->set(self::OWNER, self::VEHICLE, $fields + ['replaces' => self::ROW, 'updated_at' => self::TOKEN]),
+			'update' => $service->update(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, ['started_at' => self::NOW - 60, 'started_at_off' => 120]),
+			'end' => $service->end(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN, ['ended_at_off' => 120]),
+			'delete' => $service->delete(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+			'restore' => $service->restore(self::OWNER, self::VEHICLE, self::ROW, self::TOKEN),
+		};
+
+		$this->assertSame($expected, array_slice($this->calls, -count($expected)));
+	}
+
+	/** @return iterable<string, array{string, list<string>}> */
+	public static function outageWrites(): iterable {
+		yield 'set' => ['set', ['begin', 'hold', 'client uuid', 'vehicle', 'open', 'span', 'bookers', 'insert', 'commit', 'tell', 'row']];
+		yield 'switch' => ['switch', ['begin', 'hold', 'client uuid', 'vehicle', 'open', 'span', 'update', 'bookers', 'insert', 'commit', 'tell', 'row']];
+		yield 'update' => ['update', ['begin', 'hold', 'find', 'span', 'bookers', 'update', 'commit', 'tell']];
+		yield 'end' => ['end', ['begin', 'hold', 'find', 'update', 'commit', 'row']];
+		yield 'delete' => ['delete', ['begin', 'hold', 'find', 'delete', 'commit', 'row']];
+		yield 'restore' => ['restore', ['begin', 'hold', 'find', 'restore', 'vehicle', 'span', 'commit']];
 	}
 
 	/**
@@ -1197,6 +1253,7 @@ class HoldOrderTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(Publisher::class),
+			$this->createMock(OutageNotices::class),
 		);
 
 		$this->assertSame([], $service->lapse($this->vehicle));

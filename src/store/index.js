@@ -4,11 +4,13 @@
  */
 
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 
 // A namespace, so an action may share its name with the call beneath it: `deleteEntry` here calls
 // `api.deleteEntry`. The creates do not: `createTrip` calls `api.recordTrip`.
 import * as api from '../services/api.js'
+import { may } from '../utils/access.js'
+import { fromPicker } from '../utils/dates.js'
 import { failureKind } from '../utils/failures.js'
 import { rewrite } from '../utils/reminders.js'
 import { holds, retriedEdit } from '../utils/retried.js'
@@ -27,6 +29,7 @@ import { useInboxStore } from './inbox.js'
  * - `entry`: a deleted Entry or Reminder, and the delete's answer.
  * - `import`: what an import created, which is all its undo names (docs/architecture.md#import).
  * - `paper`: a paper taken off. No token: nothing edits a document (docs/architecture.md#documents).
+ * - `outage`: a deleted outage, and the delete's answer.
  * - `units`: a unit change, by the id it answered with, so the undo takes back this change and
  *   never one made since (docs/architecture.md#the-unit-change).
  * - `save`: the entry sheet's last save, for the toast's "Saved.". An edit carries its new token and
@@ -37,6 +40,7 @@ import { useInboxStore } from './inbox.js'
  *   | {kind: 'entry', vehicle: string, type: Written, entry: Answered}
  *   | {kind: 'import', vehicle: string, counts: import('../services/api.types.js').ImportCounts, created: {type: string, uuid: string}[]}
  *   | {kind: 'paper', vehicle: string, document: string}
+ *   | {kind: 'outage', vehicle: string, outage: Answered}
  *   | {kind: 'units', vehicle: string, change: number}
  *   | {kind: 'save', vehicle: string, type: Written, entry: Answered|null, before: object|null}} Offer
  */
@@ -70,6 +74,24 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	const offer = ref(null)
 
 	/**
+	 * The outage a new Maintenance Record may have been the end of. Beside the offer, not one of its
+	 * kinds: it stands with an undo and does not take its place.
+	 *
+	 * @type {import('vue').ShallowRef<{vehicle: string, outage: string}|null>}
+	 */
+	const mended = shallowRef(null)
+
+	/**
+	 * The vehicle the toast offers *Back to Ready* for: while that outage is its status and the
+	 * session may end it.
+	 */
+	const ready = computed(() => {
+		const vehicle = byUuid.value.get(mended.value?.vehicle ?? '')
+
+		return vehicle?.status && vehicle.status.outage === mended.value?.outage && may(vehicle, 'edit') ? vehicle : null
+	})
+
+	/**
 	 * The list the last paper's undo answered, for the papers section to show: the toast that makes
 	 * the undo knows no section, as with `restored`.
 	 *
@@ -94,6 +116,16 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	const visible = computed(() => list.value
 		.filter((vehicle) => vehicle.lifecycle !== 'disposed')
 		.sort((a, b) => (RANK[a.lifecycle ?? 'active'] ?? 0) - (RANK[b.lifecycle ?? 'active'] ?? 0)))
+
+	/**
+	 * Put a way back in the toast. What stood there goes, *Back to Ready* included.
+	 *
+	 * @param {Offer} next - the way back
+	 */
+	function propose(next) {
+		offer.value = next
+		mended.value = null
+	}
 
 	/**
 	 * @param {Vehicle} vehicle - the vehicle to add or replace
@@ -153,7 +185,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @return {Promise<void>} when it is out of the fleet and the way back is held
 	 */
 	async function remove(vehicle) {
-		offer.value = { kind: 'vehicle', vehicle: vehicle.uuid, deleted: await api.deleteVehicle(vehicle) }
+		propose({ kind: 'vehicle', vehicle: vehicle.uuid, deleted: await api.deleteVehicle(vehicle) })
 		byUuid.value.delete(vehicle.uuid)
 	}
 
@@ -228,7 +260,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 */
 	async function deleteEntry(uuid, type, entry) {
 		const left = await moving(uuid, type, () => api.deleteEntry(uuid, type, entry))
-		offer.value = { kind: 'entry', vehicle: uuid, type, entry: left }
+		propose({ kind: 'entry', vehicle: uuid, type, entry: left })
 	}
 
 	/**
@@ -241,11 +273,24 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 */
 	async function detach(uuid, paper) {
 		const list = await api.detachDocument(uuid, paper.uuid)
-		offer.value = { kind: 'paper', vehicle: uuid, document: paper.uuid }
+		propose({ kind: 'paper', vehicle: uuid, document: paper.uuid })
 		// The file may wait in the inbox folder again. Not awaited: the list is the answer.
 		useInboxStore().refresh()
 
 		return list
+	}
+
+	/**
+	 * Delete an outage and hold the way back, one offer at a time. It may have been the vehicle's
+	 * status, so the vehicle is read again. A refusal is not caught, as with `save()`.
+	 *
+	 * @param {string} uuid - the vehicle
+	 * @param {Answered} outage - as it was read
+	 * @return {Promise<void>} when it is gone and the way back is held
+	 */
+	async function deleteOutage(uuid, outage) {
+		propose({ kind: 'outage', vehicle: uuid, outage: await api.deleteOutage(uuid, outage) })
+		await refresh(uuid)
 	}
 
 	/**
@@ -259,7 +304,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 */
 	async function runImport(uuid, asked) {
 		const result = await counted(uuid, () => api.runImport(uuid, asked))
-		offer.value = { kind: 'import', vehicle: uuid, counts: result.counts, created: result.created }
+		propose({ kind: 'import', vehicle: uuid, counts: result.counts, created: result.created })
 
 		return result
 	}
@@ -300,7 +345,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		lostUnits.delete(uuid)
 		const { vehicle, change } = answer
 		upsert(vehicle)
-		offer.value = { kind: 'units', vehicle: uuid, change }
+		propose({ kind: 'units', vehicle: uuid, change })
 		restored.value++
 
 		return vehicle
@@ -375,6 +420,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 				found = 'yes'
 			} catch (error) {
 				if (failureKind(error) !== 'unsure') {
+					// The refusal may name a status set since, which the header has to show.
+					if (taken.kind === 'outage') {
+						await refresh(taken.vehicle)
+					}
 					throw error
 				}
 				unsure.add(taken)
@@ -412,6 +461,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 			return
 		case 'paper':
 			refiled.value = { vehicle: taken.vehicle, list: await api.restoreDocument(taken.vehicle, taken.document) }
+			return
+		case 'outage':
+			await api.restoreOutage(taken.vehicle, taken.outage)
+			await refresh(taken.vehicle)
 			return
 		case 'save': {
 			const { entry, before } = taken
@@ -459,6 +512,12 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 				// first that the undo would not take back.
 				return holds(row, /** @type {Record<string, unknown>} */ (taken.before)) ? 'yes' : 'moved'
 			}
+			case 'outage':
+				if (!(await api.listOutages(taken.vehicle)).some((one) => one.uuid === taken.outage.uuid)) {
+					return 'no'
+				}
+				await refresh(taken.vehicle)
+				return 'yes'
 			case 'units':
 				await refresh(taken.vehicle)
 				return 'no'
@@ -536,9 +595,10 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		}
 	}
 
-	/** Let go of the way back, which is what closing the toast means. */
+	/** Let go of the way back, and of the one to Ready, which is what closing the toast means. */
 	function forget() {
 		offer.value = null
+		mended.value = null
 	}
 
 	/**
@@ -562,7 +622,77 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		if (before === null && standing && !reclosed(uuid, type === 'maintenance' ? entry?.closes ?? null : null)) {
 			return
 		}
+		if (before !== null) {
+			propose({ kind: 'save', vehicle: uuid, type, entry, before })
+			return
+		}
+		// Holds no way back, so it takes none away.
 		offer.value = { kind: 'save', vehicle: uuid, type, entry, before }
+	}
+
+	/**
+	 * Offer *Back to Ready* after a new Maintenance Record, when the vehicle is out of use. Nothing
+	 * ends the outage but the click: the record may be of other work, or of part of it.
+	 *
+	 * @param {string} uuid - the vehicle the work was done on
+	 */
+	function offerReady(uuid) {
+		const outage = byUuid.value.get(uuid)?.status?.outage
+		// The same offer again keeps what is known of its lost answers.
+		if (outage !== undefined && outage !== mended.value?.outage) {
+			mended.value = { vehicle: uuid, outage }
+		}
+	}
+
+	/**
+	 * What offerReady() offered for whose end an answer was lost. It may have landed, and then the
+	 * next try is refused by the token it spent.
+	 *
+	 * @type {WeakSet<object>}
+	 */
+	const unsureReady = new WeakSet()
+
+	/**
+	 * End the outage offered, from now on. A refusal is thrown once the vehicle is read again, so the
+	 * page shows what came in between and the next click carries the token as it is now; a vehicle out
+	 * of reach by then leaves the fleet. After a lost answer, a vehicle that reads as Ready is one the
+	 * click made so.
+	 *
+	 * @return {Promise<void>} when the vehicle is Ready
+	 */
+	async function backToReady() {
+		const taken = mended.value
+		const vehicle = ready.value
+		if (taken === null || !vehicle?.status) {
+			return
+		}
+		const open = { uuid: vehicle.status.outage, updated_at: vehicle.status.updated_at }
+		const { off, tz } = fromPicker(new Date(), null)
+		try {
+			await api.endOutage(vehicle.uuid, open, { ended_at_off: off, ended_at_tz: tz })
+		} catch (error) {
+			if (failureKind(error) === 'unsure') {
+				unsureReady.add(taken)
+			}
+			if (error instanceof api.ForbiddenError || error instanceof api.NotFoundError) {
+				await stillReached(vehicle.uuid)
+			} else {
+				await refresh(vehicle.uuid)
+			}
+			const held = byUuid.value.get(vehicle.uuid)
+			if (!unsureReady.has(taken) || held === undefined || held.status) {
+				throw error
+			}
+		}
+		await refresh(vehicle.uuid)
+		// The end stands though that read failed, and the old status would say it does not.
+		const held = byUuid.value.get(vehicle.uuid)
+		if (held?.status?.outage === open.uuid) {
+			upsert({ ...held, status: null })
+		}
+		if (mended.value === taken) {
+			mended.value = null
+		}
 	}
 
 	/**
@@ -719,7 +849,7 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 			written = await counted(uuid, write)
 		} catch (error) {
 			if (failureKind(error) === 'unsure' && closes.some((one) => reclosed(uuid, one ?? null))) {
-				forget()
+				offer.value = null
 			}
 			throw error
 		}
@@ -783,6 +913,14 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		}
 	}
 
+	let reads = 0
+	/**
+	 * The latest read of each vehicle that was answered.
+	 *
+	 * @type {Map<string, number>}
+	 */
+	const answered = new Map()
+
 	/**
 	 * Read one vehicle again after a write moved what it carries: its counter, or who has it. A
 	 * failed read leaves it stale until the next load: the write has landed, and a retry would
@@ -792,8 +930,14 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 	 * @return {Promise<Vehicle|null>} the vehicle as read, or null when the read failed
 	 */
 	async function refresh(uuid) {
+		const read = ++reads
 		try {
-			upsert(await api.getVehicle(uuid))
+			const vehicle = await api.getVehicle(uuid)
+			// Two reads may answer in the other order, and the later one asked knows more.
+			if (read > (answered.get(uuid) ?? 0)) {
+				answered.set(uuid, read)
+				upsert(vehicle)
+			}
 		} catch {
 			// See counted(): the write stands, only this view of it is behind.
 			return null
@@ -802,5 +946,5 @@ export const useVehiclesStore = defineStore('vehicles', () => {
 		return byUuid.value.get(uuid) ?? null
 	}
 
-	return { byUuid, changeUnits, create, createEnergy, createExpense, createMaintenance, createReading, createReminder, createTrip, deleteEntry, detach, forget, leave, list, load, measured, offer, refiled, refresh, reminded, remove, restored, revise, runImport, save, undo, upsert, visible, wrote }
+	return { backToReady, byUuid, changeUnits, create, createEnergy, createExpense, createMaintenance, createReading, createReminder, createTrip, deleteEntry, deleteOutage, detach, forget, leave, list, load, measured, offer, offerReady, ready, refiled, refresh, reminded, remove, restored, revise, runImport, save, undo, upsert, visible, wrote }
 })

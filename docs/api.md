@@ -44,11 +44,11 @@ Its HTTP status is the envelope's `statuscode`.
 | Status | Means | The reason is in |
 | --- | --- | --- |
 | 200, 201 | Done; 201 for a new row | `data` is the row |
-| 400 | The request is wrong | `data.message`; `data.reason` where a client may word it: `code_taken`, `currency_in_use`, `end_below_start`, `ends_in_future`, `in_use`, `logbook_kept`, `name_taken`, `not_in_question`, `not_undoable`, `no_currency`, `no_energy`, `target_gone`, `unit_in_use`, `year_taken` |
+| 400 | The request is wrong | `data.message`; `data.reason` where a client may word it: `code_taken`, `currency_in_use`, `disposed`, `end_below_start`, `ended`, `ends_before_start`, `ends_in_future`, `in_future`, `in_use`, `logbook_kept`, `name_taken`, `not_in_question`, `not_undoable`, `no_currency`, `no_energy`, `same_status`, `target_gone`, `unit_in_use`, `year_taken` |
 | 401 | No login, or a bad app password. Nextcloud answers it, before the app runs. | `meta.message` |
 | 403 | The role does not cover this | `meta.message` |
-| 404 | No such vehicle or row, or not on this vehicle; an edit of a row deleted since it was read too | `meta.message`: `No such vehicle or <row>` on every route of a kind of row the vehicle has, its list and create included, since its service does not say which it missed: `fill-up`, `maintenance record`, `expense`, `reading`, `reminder` (and on `reminder-templates`), `booking` (and on `bookers`), `grant` (and on `access`), `budget`, `document`, and `entry` on the timeline's; `No such vehicle, trip or booking` on a trip's, which ties to its booking; `No such partner` or `No such cost centre` on theirs; else `No such vehicle` |
-| 409 | A booking in the way, an import file changed since its preview, or an undo that names a foreign entry | `data.message`, `data.booking` |
+| 404 | No such vehicle or row, or not on this vehicle; an edit of a row deleted since it was read too | `meta.message`: `No such vehicle or <row>` on every route of a kind of row the vehicle has, its list and create included, since its service does not say which it missed: `fill-up`, `maintenance record`, `expense`, `reading`, `reminder` (and on `reminder-templates`), `booking` (and on `bookers`), `grant` (and on `access`), `budget`, `outage`, `document`, and `entry` on the timeline's; `No such vehicle, trip or booking` on a trip's, which ties to its booking; `No such partner` or `No such cost centre` on theirs; else `No such vehicle` |
+| 409 | A booking or an outage in the way, an import file changed since its preview, or an undo that names a foreign entry | `data.message`, and `data.booking` or `data.outage` for one in the way |
 | 412 | Changed since the client read it | `data.conflict` is `true`; `data.reason` is `units_changed` when the vehicle's units moved ([units the sheet showed](#units-the-sheet-showed)) |
 | 422 | An import file that will not be read | `data.reason`, such as `too_large`; `data.row` |
 | 423 | Somebody is writing the import file; send again | `data.message` |
@@ -84,7 +84,7 @@ A handover still takes the [units its form showed](#units-the-sheet-showed).
 ## Retried creates
 
 A phone that loses the answer to a create cannot tell whether the row landed.
-So each create of a row takes an optional `client_uuid`, a uuid the client picks: a vehicle, an Entry, a reminder, a booking, a document, a grant, a budget and a cost centre.
+So each create of a row takes an optional `client_uuid`, a uuid the client picks: a vehicle, an Entry, a reminder, a booking, a document, a grant, a budget, an outage and a cost centre.
 The row gets it as its `uuid`.
 
 - The same `client_uuid` again on the same vehicle, or for a cost centre in the same list, writes nothing and answers the row as it now stands.
@@ -152,7 +152,7 @@ The wire carries what the database stores ([data model](architecture.md#data-mod
 - **An instant** is a unix second with `<name>_off` beside it, the offset in minutes where it happened ([ADR 0007](adr/0007-time-is-an-instant-plus-an-offset.md)).
   Show the local time the offset gives, not your own.
   The server stores the offset it is sent, and the local day follows it, so an edit sends the stored offset back, whether the time changed or not ([time](architecture.md#time) says when the web client sends another).
-  The moments of a trip, a fill-up, a maintenance record, an expense and a booking, and a handover's `at_tz`, also take `<name>_tz`, the IANA zone the moment was stated in; a time moved later takes that zone's offset at its new instant.
+  The moments of a trip, a fill-up, a maintenance record, an expense, a booking and an outage, and a handover's `at_tz`, also take `<name>_tz`, the IANA zone the moment was stated in; a time moved later takes that zone's offset at its new instant.
   The server keeps a zone only where it gives the offset sent at that instant, and stores any other as `null`.
 - **A calendar day**, such as `first_reg`, is a `YYYY-MM-DD` string.
   A snooze lasts until midnight at the start of `until` where the caller is: in their Nextcloud time zone, or at `off`, the offset in minutes they send with it; with both, the later of the two midnights; with neither, midnight UTC ([time](architecture.md#time)).
@@ -400,6 +400,36 @@ A budget is the amount the owner plans for one vehicle in one calendar year: `ye
   Costs that pass both shares at once are told the 100 % share only.
   An edit that leaves the costs below a share it told arms that share again.
 
+## Status and outages
+
+An outage is one stay of a vehicle out of use.
+The one without an end is the vehicle's status ([architecture](architecture.md#data-model)).
+
+| Route | Does | Who |
+| --- | --- | --- |
+| `GET /vehicles/{uuid}/outages` | The vehicle's outages, the newest first | Whoever sees the vehicle |
+| `POST /vehicles/{uuid}/outages` | Sets the status: starts an outage | The owner and the managers |
+| `PUT /vehicles/{uuid}/outages/{outage}` | Changes the times, the day, the workshop or the note | The owner and the managers |
+| `POST /vehicles/{uuid}/outages/{outage}/end` | Ends the open one: the vehicle is ready | The owner and the managers |
+| `DELETE /vehicles/{uuid}/outages/{outage}` | Deletes one; without its open one the vehicle is ready | The owner and the managers |
+| `POST /vehicles/{uuid}/outages/{outage}/restore` | Takes the delete back | The owner and the managers |
+
+- **`status` on a vehicle**, read-only, is null while it is ready, and always on one that is disposed of.
+  Else it holds the open outage: `outage` is its uuid, `value` is `workshop` or `defective`, and `updated_at` is the outage's token, not the vehicle's.
+- **`expected_back` is a calendar day.**
+  The server never says that it has passed: the client compares it with the reader's day.
+- **A `defective` outage keeps no `workshop` and no `expected_back`**, whatever is sent.
+- **One is open at a time, and none overlap.**
+  A `POST` while one is open is a 409 that names it.
+  To switch, send its uuid as `replaces` with its `updated_at`: it ends at the moment the new one starts.
+- **No moment is in the future.**
+  A start or an end left out of a `POST` is now; its offset is always required.
+- **An edit keeps a field left out**, unlike an Entry's, and never changes the `status` or reopens an outage.
+- **A status blocks nothing.**
+  A booking and a check-out go through; warning the driver is the client's part.
+- **A `POST`, a moved `expected_back` and a booking made or moved for somebody else tell the bookers they affect**, once each, by a Nextcloud notification ([architecture](architecture.md#status-notices)).
+- Everyone who sees the vehicle reads the note.
+
 ## The unit change
 
 The owner alone changes `odo_unit`, `volume_unit` or `gas_unit` once values are stored in them ([architecture](architecture.md#the-unit-change)).
@@ -448,7 +478,7 @@ Each answer hands out the next one.
 | Key | Holds |
 | --- | --- |
 | `vehicles` | Every vehicle the caller reaches, in full, on every call. Their caches move without a token. |
-| `changes` | Per table, the rows changed since the cursor: `vehicle_uuid`, `uuid`, `updated_at`, `deleted_at` and `row`, which is null for a deleted row. `budgets` is one of them, left out for a caller without [costs](#costs). |
+| `changes` | Per table, the rows changed since the cursor: `vehicle_uuid`, `uuid`, `updated_at`, `deleted_at` and `row`, which is null for a deleted row. `budgets` is one of them, left out for a caller without [costs](#costs). `outages` is another, and comes to everyone who sees the vehicle. Skip a table you do not know: v1 may add more. |
 | `partners` | The [partner](#partners) lists of every owner on one of whose vehicles the caller may `log`, as `changes` holds rows but with the owner's `user_id` for `vehicle_uuid`. A viewer gets none: a name is personal data, and only a trip needs it. `address` and `note` go to the owner alone. On a run's first page only. |
 | `cost_centres` | The [cost-centre](#cost-centres) lists of every owner whose vehicle the caller reaches, a viewer's too: a viewer names the cost centre an entry shows. The same way as `partners`. |
 | `unreachable` | Vehicles the client held that it no longer reaches. Drop them and their rows. |

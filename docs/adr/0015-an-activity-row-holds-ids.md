@@ -1,12 +1,12 @@
 # An Activity Row holds ids; the erasure writes into the Activity app's tables
 
-NextFleet publishes bookings, handovers, entries, reminders and access to Nextcloud's Activity app.
+NextFleet publishes bookings, handovers, entries, reminders, access and a vehicle's Status to Nextcloud's Activity app.
 That app keeps its rows in `activity` for 365 days by default, and each mail in `activity_mq` until it is sent.
 It stores one copy per reader, and it renders each copy again on every read: in the stream, its API, a mail and a push.
 
 **A row holds ids, not words.**
 It holds the vehicle's id, the record's uuid and kind, and the event.
-It also holds what the record cannot tell later: a booking's span at the event, the size of an import, the grantee and the role given.
+It also holds what the record cannot tell later: a booking's span at the event, the size of an import, the grantee and the role given, and when a deleted status was deleted.
 Its parameters name who did it too, besides its author column.
 The Activity app builds a mail from `activity_mq`, which has no author column.
 It holds no name, no plate, no title and no amount.

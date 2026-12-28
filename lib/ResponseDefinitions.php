@@ -21,6 +21,11 @@ namespace OCA\NextFleet;
  * Every shape is declared here, never imported: the OpenAPI extractor reads this class alone. A
  * service that builds one imports it back under its own name.
  *
+ * What a vehicle carries of its open outage, `outage` its uuid and `value` its status. The
+ * `updated_at` is the outage's, which its next write names.
+ *
+ * @psalm-type NextFleetVehicleStatus = array{outage: string, value: string, started_at: int, started_at_off: int, started_at_tz: ?string, expected_back: ?string, workshop: ?string, note: ?string, updated_at: int}
+ *
  * @psalm-type NextFleetVehicle = array{
  *     uuid: string,
  *     user_id: string,
@@ -68,6 +73,7 @@ namespace OCA\NextFleet;
  *     may: list<string>,
  *     owned_by: ?string,
  *     out_with: ?array{user_id: string, user_name: string, ends_at: int, ends_at_off: int},
+ *     status: ?NextFleetVehicleStatus,
  *     my_next_booking: ?array{uuid: string, starts_at: int, starts_at_off: int, ends_at: int, ends_at_off: int, approval: ?string},
  *     ever_granted: bool,
  *     uses_cost_centres: bool,
@@ -134,6 +140,11 @@ namespace OCA\NextFleet;
  * currency, net or gross as `net` says.
  *
  * @psalm-type NextFleetBudget = array{uuid: string, year: int, amount: int, net: bool, created_at: int, updated_at: int, deleted_at: ?int, created_by: string}
+ *
+ * One stay of a vehicle out of use: `status` is `workshop` or `defective`, `ended_at` null while
+ * it is open.
+ *
+ * @psalm-type NextFleetOutage = array{uuid: string, status: string, started_at: int, started_at_off: int, started_at_tz: ?string, ended_at: ?int, ended_at_off: ?int, ended_at_tz: ?string, ended_by: ?string, expected_back: ?string, workshop: ?string, note: ?string, created_at: int, updated_at: int, deleted_at: ?int, created_by: string}
  *
  * A fill-up as a timeline row holds it; the row carries its `flags` beside it.
  *
@@ -498,6 +509,7 @@ namespace OCA\NextFleet;
  * @psalm-type NextFleetSyncedDocument = array{vehicle_uuid: string, uuid: string, updated_at: int, deleted_at: ?int, row: ?NextFleetDocument}
  * @psalm-type NextFleetSyncedBooking = array{vehicle_uuid: string, uuid: string, updated_at: int, deleted_at: ?int, row: ?NextFleetBooking}
  * @psalm-type NextFleetSyncedGrant = array{vehicle_uuid: string, uuid: string, updated_at: int, deleted_at: ?int, row: ?NextFleetGrant}
+ * @psalm-type NextFleetSyncedOutage = array{vehicle_uuid: string, uuid: string, updated_at: int, deleted_at: ?int, row: ?NextFleetOutage}
  *
  * A partner a sync hands over, named by its owner rather than a vehicle.
  *
@@ -521,6 +533,7 @@ namespace OCA\NextFleet;
  *         bookings: list<NextFleetSyncedBooking>,
  *         grants: list<NextFleetSyncedGrant>,
  *         budgets: list<NextFleetSyncedBudget>,
+ *         outages: list<NextFleetSyncedOutage>,
  *     },
  *     partners: list<NextFleetSyncedPartner>,
  *     cost_centres: list<NextFleetSyncedCostCentre>,
@@ -624,6 +637,10 @@ namespace OCA\NextFleet;
  * A 409: the booking in the way, as the bookings list shows it.
  *
  * @psalm-type NextFleetBookingConflict = array{message: string, booking: array{uuid: string, user_id: string, user_name: string, starts_at: int, starts_at_off: int, ends_at: int, ends_at_off: int, state: string, approval: ?string}}
+ *
+ * A 409: the outage in the way.
+ *
+ * @psalm-type NextFleetOutageConflict = array{message: string, outage: NextFleetOutage}
  */
 class ResponseDefinitions {
 }

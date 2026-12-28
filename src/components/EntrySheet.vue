@@ -265,6 +265,9 @@ function save() {
 			(row, corrected) => store.revise(props.vehicle.uuid, kind.value, row, corrected),
 		)
 		store.wrote(props.vehicle.uuid, kind.value, created, null, inUnits)
+		if (kind.value === 'maintenance') {
+			store.offerReady(props.vehicle.uuid)
+		}
 		return created
 	}, 'save')
 }

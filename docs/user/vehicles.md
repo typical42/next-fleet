@@ -38,16 +38,18 @@ A vehicle without a display name shows its manufacturer, model and body type und
 
 From top to bottom:
 
-1. The name, and the buttons **New entry**, **Costs**, **Edit vehicle** and **QR sticker**.
+1. The name, the [status](#set-the-status-of-a-vehicle), and the buttons **New entry**, **Change status**, **Costs**, **Edit vehicle** and **QR sticker**.
    **Costs** shows only if you see the costs ([Access](access.md#keep-the-costs-from-drivers-and-viewers)).
 2. The figures of the selected period ([Figures and statistics](statistics.md)).
 3. The reminders ([Reminders](reminders.md)).
 4. **Bookings**, only when another user has or had access ([Access and bookings](access.md)).
 5. **Documents** ([Documents](documents.md)).
-6. The **Timeline** ([Entries](entries.md)).
+6. **Status history**, only when the vehicle was out of use before or is out of use now ([Correct the status history](#correct-the-status-history)).
+7. The **Timeline** ([Entries](entries.md)).
 
 You see only the buttons that your [role](access.md#roles) allows.
 The **Overview** page lists all your vehicles, the most urgent reminders first.
+It also shows the status of each vehicle.
 
 ## Edit a vehicle
 
@@ -373,7 +375,64 @@ It does not send the mail again.
 > You can only change the name of the unit.
 > The logbook and its print show a line with the date: "Units changed from km to mi".
 
+## Set the status of a vehicle
+
+The status tells everyone if they can use the vehicle now:
+
+| Status | Use it when |
+|---|---|
+| **Ready** | The vehicle can be used. A new vehicle is **Ready**. |
+| **In the workshop** | The vehicle is at a workshop. It shows in amber. |
+| **Defective** | The vehicle is broken, but not at a workshop. It shows in red. |
+
+The owner and the managers set the status.
+Everyone who can see the vehicle sees the status, the workshop and the note.
+
+1. On the vehicle page, click **Change status**.
+2. Select the status.
+3. If the status started earlier, change the time in **Since**.
+   NextFleet does not save a time in the future.
+   For a visit that you plan, [add a reminder](reminders.md#add-a-reminder).
+   If other users also use the vehicle, [book it](access.md#book-a-vehicle) for that time.
+4. For **In the workshop**, type the **Workshop** and select the day in **Expected back on**.
+   The two fields are optional.
+   **Workshop** suggests the workshops and the vendors of maintenance records that this vehicle already has.
+5. Type a **Note**, for example what is broken.
+   The note is optional.
+6. Click **Save**.
+
+![Change status on a truck: In the workshop, with the time, the workshop, the day it is expected back and a note.](../../design/screenshots/vehicle-status.png)
+
+When the vehicle can be used again, click **Change status**, select **Ready**, and click **Save**.
+If the vehicle was ready earlier, change the time in **Ready since** before you save.
+You can also click **Back to Ready** after you save a maintenance record ([Entries](entries.md#after-a-repair)).
+
+- The status does not change on a date.
+  After the day in **Expected back on**, the vehicle shows as overdue, in red.
+  To give a later day, click **Change status** and change the day.
+- The status does not stop a booking.
+  A driver who takes the vehicle, or books it for a time when it may not be back, [gets a warning](access.md#when-the-vehicle-is-out-of-use).
+- Reminders continue.
+
+### Correct the status history
+
+**Status history** on the vehicle page lists each time that the vehicle was out of use, the newest first.
+If the list is closed, click **Status history** to open it.
+The owner and the managers can correct it:
+
+- To change the times, the workshop or the note, click **Change**.
+- To delete a line, click **Delete**.
+  To cancel, click **Undo** in the message at the bottom of the page.
+  If you delete the present status, the vehicle is **Ready**.
+
+A vehicle has one status at a time.
+If a new time overlaps another line of the list, NextFleet does not save it and names that line.
+
 ## Lay up or dispose of a vehicle
+
+The lifecycle tells if you keep the vehicle in service, for months or for good.
+The [status](#set-the-status-of-a-vehicle) tells if somebody can use it today.
+A vehicle that is laid up can also be **Defective**.
 
 Set **Lifecycle** in **Edit vehicle**:
 
@@ -381,10 +440,11 @@ Set **Lifecycle** in **Edit vehicle**:
 |---|---|
 | **Active** | The vehicle is in use. |
 | **Laid up** | Reminders pause. Nobody can book it. It moves to the end of the overview. Use it for a seasonal vehicle. |
-| **Disposed of** | The vehicle is sold or scrapped. Type the date in **Disposed on**. Reminders stop. The vehicle moves to the **Disposed of** list at the bottom of the overview. Its records stay, and you can still print its logbook. |
+| **Disposed of** | The vehicle is sold or scrapped. Type the date in **Disposed on**. Reminders stop. The vehicle moves to the **Disposed of** list at the bottom of the overview. Its status ends, and you cannot set a new one. Its records and its status history stay, and you can still print its logbook. |
 
 To bring a vehicle back, open it from the **Disposed of** list, click **Edit vehicle**, and set **Lifecycle** to **Active** or **Laid up**.
 Only the owner and the managers can do this.
+The vehicle is then **Ready**, also when it was **Defective** before you disposed of it.
 
 ## Delete a vehicle
 

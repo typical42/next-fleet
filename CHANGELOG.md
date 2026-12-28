@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.0 — not released
+
+### Vehicle status
+
+- A vehicle has a status: *Ready*, *In the workshop* or *Defective*.
+  The owner and the managers set it with *Change status* on the vehicle page.
+  Everyone who sees the vehicle sees its status and the note.
+- *In the workshop* can name the workshop and the day the vehicle is expected back.
+  After that day, the vehicle shows as overdue.
+- The overview shows the status of each vehicle, in words and in a colour.
+- Taking a vehicle that is out of use shows a warning with the status and the note.
+  So does booking it for a time when it may not be back.
+  You can go on all the same.
+- When a vehicle goes out of use, each person whose booking is affected gets one notification.
+  A later day tells only those it newly affects.
+  A driver whose booking somebody else makes or moves is told too, if the status affects that booking.
+- The vehicle page lists when the vehicle was out of use.
+  The owner and the managers can correct or delete each time, and undo a delete.
+- After you save a new maintenance record for a vehicle that is out of use, the message at the bottom offers *Back to Ready*.
+  Without a click, the status stays.
+- The Activity app shows when a vehicle goes to the workshop, is defective or is ready again.
+  This is a fifth type, *Vehicle status*, with mail off until you turn it on.
+- A vehicle that is disposed of loses its status. Its history stays.
+- The [user manual](https://github.com/typical42/next-fleet/blob/main/docs/user/vehicles.md#set-the-status-of-a-vehicle) explains the status.
+- The API reads and writes the status, and sync carries the history ([API](https://github.com/typical42/next-fleet/blob/main/docs/api.md#status-and-outages)).
+
 ## 1.2.0 — 2026-12-12
 
 ### Activity

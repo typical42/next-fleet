@@ -55,6 +55,8 @@
  *   a grant; null on the session's own
  * @property {{user_id: string, user_name: string, ends_at: number, ends_at_off: number}|null} [out_with]
  *   - who has the car checked out, and the end of their booking; null while it is not out
+ * @property {VehicleStatus|null} [status] - why it cannot be used now (CONTEXT.md, Status); null
+ *   while it is ready, and on a vehicle disposed of
  * @property {{uuid: string, starts_at: number, starts_at_off: number, ends_at: number, ends_at_off: number, approval?: string|null}|null} [my_next_booking]
  *   - the session's own next booking of it within seven days, not yet taken; null when none
  * @property {boolean} [ever_granted] - whether anybody but the owner has or had access: the rule
@@ -67,6 +69,44 @@
  *   units the edit refuses, because values are recorded in them
  * @property {number|null} [unit_change] - the id of the newest unit change, null where that is an
  *   undo; told the owner only, else null
+ */
+
+/**
+ * A vehicle's open outage as the vehicle carries it. Overdue is the reader's to work out: it is by
+ * their day.
+ *
+ * @typedef {object} VehicleStatus
+ * @property {string} outage - the outage's uuid
+ * @property {'workshop'|'defective'} value - which of the two
+ * @property {number} started_at - since when, seconds
+ * @property {number} started_at_off - the UTC offset it started at, minutes
+ * @property {string|null} [started_at_tz] - the IANA zone that start was stated in
+ * @property {string|null} expected_back - the day it is expected back, `YYYY-MM-DD`
+ * @property {string|null} workshop - the workshop's name
+ * @property {string|null} note - what everyone who sees the vehicle reads
+ * @property {number} updated_at - the outage's token, which its next write is checked against
+ */
+
+/**
+ * One stay of a vehicle out of use (CONTEXT.md, Outage).
+ *
+ * @typedef {object} Outage
+ * @property {string} uuid - identity
+ * @property {'workshop'|'defective'} status - which of the two
+ * @property {number} started_at - seconds
+ * @property {number} started_at_off - the UTC offset it started at, minutes
+ * @property {string|null} started_at_tz - the IANA zone that start was stated in
+ * @property {number|null} ended_at - seconds; null while it is the vehicle's status
+ * @property {number|null} ended_at_off - the UTC offset it ended at, minutes
+ * @property {string|null} ended_at_tz - the IANA zone that end was stated in
+ * @property {string|null} ended_by - who ended it
+ * @property {string|null} expected_back - the day the vehicle is expected back, `YYYY-MM-DD`
+ * @property {string|null} workshop - the workshop's name
+ * @property {string|null} note - free text
+ * @property {number} created_at - seconds
+ * @property {number} updated_at - the token the next write is checked against
+ * @property {number|null} deleted_at - seconds, null while it stands
+ * @property {string} created_by - who set it
  */
 
 /**

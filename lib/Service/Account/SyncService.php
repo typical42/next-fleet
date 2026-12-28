@@ -28,6 +28,8 @@ use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
+use OCA\NextFleet\Db\Outage;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\Partner;
 use OCA\NextFleet\Db\PartnerMapper;
 use OCA\NextFleet\Db\Reminder;
@@ -58,7 +60,7 @@ use Psr\Log\LoggerInterface;
  * @psalm-import-type NextFleetSync from ResponseDefinitions
  * @psalm-import-type NextFleetSyncedPartner from ResponseDefinitions
  * @psalm-import-type NextFleetSyncedCostCentre from ResponseDefinitions
- * @psalm-type Row = OdoReading|Trip|Energy|Maintenance|Expense|Reminder|Document|Booking|Access|Budget
+ * @psalm-type Row = OdoReading|Trip|Energy|Maintenance|Expense|Reminder|Document|Booking|Access|Budget|Outage
  */
 class SyncService {
 	/**
@@ -104,6 +106,7 @@ class SyncService {
 		private PartnerMapper $lists,
 		private CostCentreMapper $centres,
 		BudgetMapper $budgets,
+		OutageMapper $outages,
 	) {
 		$this->tables = [
 			'readings' => $readings,
@@ -116,6 +119,7 @@ class SyncService {
 			'bookings' => $bookings,
 			'grants' => $grants,
 			'budgets' => $budgets,
+			'outages' => $outages,
 		];
 	}
 

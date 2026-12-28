@@ -14,6 +14,8 @@ use OCA\NextFleet\Db\Booking;
 use OCA\NextFleet\Db\BookingMapper;
 use OCA\NextFleet\Db\Budget;
 use OCA\NextFleet\Db\BudgetMapper;
+use OCA\NextFleet\Db\Outage;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderRecipient;
@@ -26,8 +28,11 @@ use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\BudgetWarnings;
 use OCA\NextFleet\Service\Reminders\GrantNotices;
 use OCA\NextFleet\Service\Reminders\LookalikeNotices;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
+use OCA\NextFleet\Service\Reminders\UserZone;
 use OCA\NextFleet\Service\Support\Catalogues;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use OCP\IL10N;
 use OCP\IURLGenerator;
@@ -746,6 +751,86 @@ class NotifierTest extends TestCase {
 		return $budget;
 	}
 
+	/** @return array<string, array{string, ?string, string}> */
+	public static function statuses(): array {
+		return [
+			'defective' => [Outage::DEFECTIVE, null, 'Your booking of B-XY 123 from 1 May 2036, 09:00: the vehicle is defective'],
+			'in the workshop' => [Outage::WORKSHOP, null, 'Your booking of B-XY 123 from 1 May 2036, 09:00: the vehicle is in the workshop'],
+			'with a day' => [Outage::WORKSHOP, '2036-05-03', 'Your booking of B-XY 123 from 1 May 2036, 09:00: the vehicle is in the workshop, expected back on 3 May 2036'],
+		];
+	}
+
+	#[DataProvider('statuses')]
+	public function testAStatusNoticeNamesTheBookingAndTheStatus(string $status, ?string $back, string $expected): void {
+		$parsed = null;
+		$notification = $this->statusNotice();
+		$notification->method('setParsedSubject')->willReturnCallback(function (string $subject) use (&$parsed, $notification) {
+			$parsed = $subject;
+
+			return $notification;
+		});
+
+		$this->notifier(null, self::booked(), outage: self::outage($status, $back))->prepare($notification, 'en');
+
+		$this->assertSame($expected, $parsed);
+	}
+
+	/** @return array<string, array{?Booking, ?Outage, bool}> */
+	public static function statusesNoLongerNews(): array {
+		$taken = self::booked();
+		$taken->setState(Booking::OUT);
+		$other = self::outage(Outage::DEFECTIVE);
+		$other->setTold([9]);
+
+		return [
+			'the vehicle is ready' => [self::booked(), null, true],
+			'the car is taken' => [$taken, self::outage(Outage::DEFECTIVE), true],
+			'the booking is gone' => [null, self::outage(Outage::DEFECTIVE), true],
+			'the reader lost the vehicle' => [self::booked(), self::outage(Outage::DEFECTIVE), false],
+			'it told of an earlier outage' => [self::booked(), $other, true],
+		];
+	}
+
+	#[DataProvider('statusesNoLongerNews')]
+	public function testAStatusNoticeNoLongerTrueIsProcessed(?Booking $booking, ?Outage $outage, bool $sees): void {
+		$this->expectException(AlreadyProcessedException::class);
+		$this->notifier(null, $booking, sees: $sees, outage: $outage)->prepare($this->statusNotice(), 'en');
+	}
+
+	private static function booked(): Booking {
+		$booking = new Booking();
+		$booking->setId(8);
+		$booking->setUserId('erin');
+		$booking->setState(Booking::BOOKED);
+		$booking->setStartsAt(2093238000);
+		$booking->setEndsAt(2093238000 + 3600);
+		$booking->setStartsAtOff(120);
+
+		return $booking;
+	}
+
+	private static function outage(string $status, ?string $back = null): Outage {
+		$outage = new Outage();
+		$outage->setStatus($status);
+		$outage->setExpectedBack($back);
+		$outage->setTold([8]);
+
+		return $outage;
+	}
+
+	/** @return INotification&\PHPUnit\Framework\MockObject\MockObject */
+	private function statusNotice(): INotification {
+		$notification = $this->createMock(INotification::class);
+		$notification->method('getApp')->willReturn('nextfleet');
+		$notification->method('getUser')->willReturn('erin');
+		$notification->method('getObjectType')->willReturn(OutageNotices::OBJECT);
+		$notification->method('getObjectId')->willReturn('v-1');
+		$notification->method('getSubjectParameters')->willReturn(['vehicle' => 'v-1', 'booking' => 'b-1', 'starts_at' => 2093238000]);
+		$notification->method('setIcon')->willReturnSelf();
+
+		return $notification;
+	}
+
 	/** @return INotification&\PHPUnit\Framework\MockObject\MockObject */
 	private function cancelNotice(?string $by = null): INotification {
 		$notification = $this->createMock(INotification::class);
@@ -802,7 +887,7 @@ class NotifierTest extends TestCase {
 		return $reminder;
 	}
 
-	private function notifier(?Access $grant = null, ?Booking $booking = null, bool $sees = true, bool $listed = true, ?Reminder $reminder = null, bool $gone = false, bool $vehicleGone = false, string $unit = 'km', ?string $plate = 'B-XY 123', ?string $displayName = null, ?string $make = null, ?Budget $budget = null): Notifier {
+	private function notifier(?Access $grant = null, ?Booking $booking = null, bool $sees = true, bool $listed = true, ?Reminder $reminder = null, bool $gone = false, bool $vehicleGone = false, string $unit = 'km', ?string $plate = 'B-XY 123', ?string $displayName = null, ?string $make = null, ?Budget $budget = null, ?Outage $outage = null): Notifier {
 		$l = $this->createMock(IL10N::class);
 		$l->method('t')->willReturnCallback(static fn (string $text, array $parameters = []): string => vsprintf($text, $parameters));
 		$l->method('l')->willReturnCallback(static fn (string $type, \DateTime $day): string => $day->format(match ($type) {
@@ -839,6 +924,7 @@ class NotifierTest extends TestCase {
 			$bookings->method('findOnVehicle')->willThrowException(new DoesNotExistException('gone'));
 		} else {
 			$bookings->method('findOnVehicle')->willReturn($booking);
+			$bookings->method('findSpanning')->willReturn([$booking]);
 		}
 
 		$access = $this->createMock(VehicleAccess::class);
@@ -867,7 +953,14 @@ class NotifierTest extends TestCase {
 		$budgets = $this->createMock(BudgetMapper::class);
 		$budgets->method('findAnyById')->willReturnCallback(static fn (): Budget => $budget ?? throw new DoesNotExistException('gone'));
 
-		return new Notifier(new Catalogues($factory, $this->createMock(IConfig::class)), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets);
+		$clock = $this->createMock(ITimeFactory::class);
+		$clock->method('getTime')->willReturn(2093238000 - 86400);
+		$zones = $this->createMock(UserZone::class);
+		$zones->method('of')->willReturn(new \DateTimeZone('UTC'));
+		$outages = $this->createMock(OutageMapper::class);
+		$outages->method('findOpenAmong')->willReturn($outage === null ? [] : [5 => $outage]);
+
+		return new Notifier(new Catalogues($factory, $this->createMock(IConfig::class)), $this->createMock(IURLGenerator::class), $vehicles, $access, $grants, $users, $bookings, $recipients, $reminders, $budgets, $outages, $clock, $zones);
 	}
 
 	/** @return INotification&\PHPUnit\Framework\MockObject\MockObject */

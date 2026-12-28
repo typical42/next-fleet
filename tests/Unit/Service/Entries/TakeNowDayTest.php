@@ -20,6 +20,7 @@ use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
 use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
@@ -112,6 +113,7 @@ class TakeNowDayTest extends TestCase {
 			$this->createMock(LoggerInterface::class),
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(Publisher::class),
+			$this->createMock(OutageNotices::class),
 		))->book(self::DRIVER, $vehicle->getUuid(), [
 			'starts_at' => $start,
 			'starts_at_off' => $off,

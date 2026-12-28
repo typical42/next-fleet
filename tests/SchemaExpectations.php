@@ -161,7 +161,7 @@ trait SchemaExpectations {
 		$this->assertSame(
 			[
 				'fleet_access', 'fleet_audit', 'fleet_booking_recipients', 'fleet_bookings', 'fleet_budgets', 'fleet_cost_centres', 'fleet_documents', 'fleet_energy', 'fleet_expenses',
-				'fleet_maintenance', 'fleet_odo_readings', 'fleet_partners', 'fleet_reminder_receipts', 'fleet_reminder_recipients',
+				'fleet_maintenance', 'fleet_odo_readings', 'fleet_outages', 'fleet_partners', 'fleet_reminder_receipts', 'fleet_reminder_recipients',
 				'fleet_reminders', 'fleet_trips', 'fleet_vehicles',
 			],
 			$tables,
@@ -392,6 +392,28 @@ trait SchemaExpectations {
 		]);
 	}
 
+	/** One stay of a vehicle out of use (CONTEXT.md, Outage). */
+	public function testOutagesHoldsTheDataModelsColumnsAndNoOthers(): void {
+		$this->assertTable('fleet_outages', [
+			'vehicle_id' => 'bigint, not null',
+			'status' => 'string(16), not null',
+			'started_at' => 'bigint, not null',
+			'started_at_off' => 'integer, not null',
+			'started_at_tz' => 'string(64), null',
+			// Null while the outage is open, which makes it the vehicle's status.
+			'ended_at' => 'bigint, null',
+			'ended_at_off' => 'integer, null',
+			'ended_at_tz' => 'string(64), null',
+			'ended_by' => 'string(64), null',
+			// A plain calendar date, as the workshop names it.
+			'expected_back' => 'date, null',
+			'workshop' => 'string(255), null',
+			'note' => 'text, null',
+			// The ids of the bookings whose bookers were told of it.
+			'told' => 'json, null',
+		]);
+	}
+
 	public function testRemindersHoldsTheDataModelsColumnsAndNoOthers(): void {
 		$this->assertTable('fleet_reminders', [
 			'vehicle_id' => 'bigint, not null',
@@ -607,6 +629,12 @@ trait SchemaExpectations {
 			'fleet_bgt_uuid_uniq' => 'unique(uuid)',
 			'fleet_bgt_veh_upd_idx' => 'index(vehicle_id, updated_at, id)',
 		], $this->indexes('fleet_budgets'));
+
+		$this->assertSame([
+			'fleet_otg_creator_idx' => 'index(created_by)',
+			'fleet_otg_uuid_uniq' => 'unique(uuid)',
+			'fleet_otg_veh_upd_idx' => 'index(vehicle_id, updated_at, id)',
+		], $this->indexes('fleet_outages'));
 
 		$this->assertSame([
 			'fleet_rem_uuid_uniq' => 'unique(uuid)',

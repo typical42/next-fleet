@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: 2026 Johannes Kolb
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { BookingConflictError, ChangedError, ConflictError, ForbiddenError, ImportRefusedError, LockedError, NotFoundError, OfflineError, RefusedError, SessionError, TooManyError, UnansweredError, UnitsChangedError } from '../services/api.js'
+import { BookingConflictError, ChangedError, ConflictError, ForbiddenError, ImportRefusedError, LockedError, NotFoundError, OfflineError, OutageConflictError, RefusedError, SessionError, TooManyError, UnansweredError, UnitsChangedError } from '../services/api.js'
 import { t } from './l10n.js'
 
 /**
@@ -60,7 +60,7 @@ export function failureWords(error) {
 	if (words !== null) {
 		return words
 	}
-	if (error instanceof RefusedError || error instanceof ImportRefusedError || error instanceof BookingConflictError) {
+	if (error instanceof RefusedError || error instanceof ImportRefusedError || error instanceof BookingConflictError || error instanceof OutageConflictError) {
 		return t('nextfleet', 'The server refused this: {reason}', { reason: error.message })
 	}
 

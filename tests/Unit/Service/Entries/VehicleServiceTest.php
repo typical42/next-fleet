@@ -12,6 +12,7 @@ use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Audit;
 use OCA\NextFleet\Db\AuditMapper;
 use OCA\NextFleet\Db\BookingMapper;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\ReminderRecipientMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -22,6 +23,7 @@ use OCA\NextFleet\Exception\UnitInUseException;
 use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\Account\SyncEpoch;
 use OCA\NextFleet\Service\Entries\BookingService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -151,6 +153,8 @@ class VehicleServiceTest extends TestCase {
 			$costCentres ?? $this->createMock(CostCentreLinks::class),
 			$this->unitRows,
 			new UnitDefaults($this->config, $this->createMock(IFactory::class), $this->users, $this->jurisdictions()),
+			$this->createMock(OutageMapper::class),
+			$this->createMock(OutageService::class),
 		);
 	}
 

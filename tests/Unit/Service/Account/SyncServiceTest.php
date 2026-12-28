@@ -22,6 +22,7 @@ use OCA\NextFleet\Db\Maintenance;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReading;
 use OCA\NextFleet\Db\OdoReadingMapper;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\PartnerMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\Trip;
@@ -71,7 +72,7 @@ class SyncServiceTest extends TestCase {
 	}
 
 	/**
-	 * Nine tables are read a few rows at a time and merged, not `limit` rows each: a page builds
+	 * The tables are read a few rows at a time and merged, not `limit` rows each: a page builds
 	 * no more than twice its rows, whether one table holds every change or all share them.
 	 */
 	public function testAPageBuildsAtMostTwiceItsRows(): void {
@@ -211,6 +212,7 @@ class SyncServiceTest extends TestCase {
 			$this->createMock(PartnerMapper::class),
 			$this->createMock(CostCentreMapper::class),
 			$tables['budgets'] ?? $this->createMock(BudgetMapper::class),
+			$tables['outages'] ?? $this->createMock(OutageMapper::class),
 		);
 	}
 }

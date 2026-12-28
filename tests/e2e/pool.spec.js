@@ -5,7 +5,7 @@
 
 import { expect, test } from '@playwright/test'
 
-import { appPage, audit, localMoment, login, ocs, open, opened, toggle } from './app.js'
+import { appPage, audit, localMoment, login, member, ocs, open, opened, toggle } from './app.js'
 
 // Disjoint from every other file's prefix, as a substring too (tests/e2e/m2-slice.spec.js says why).
 const plates = 'POOL-'
@@ -32,23 +32,15 @@ test.beforeEach(async ({ page }) => {
 })
 
 /**
- * A new account, signed in with cookies of its own, as the administrator makes it for a member of
- * the firm. Its vehicles go with it, so a run that failed leaves nothing in the next one's way.
+ * An account whose context closes with the test. Its vehicles go with it, so a run that failed
+ * leaves nothing in the next one's way.
  *
- * @param {import('@playwright/test').Page} page - the run account's page, which may make accounts
- * @param {import('@playwright/test').Browser} browser - for the account's own context
- * @param {string} uid - the account to make
- * @param {string} name - its display name, which every list shows
+ * @param {Parameters<typeof member>} account - as member() takes it
  * @return {Promise<import('@playwright/test').Page>} its page, on the app
  */
-async function member(page, browser, uid, name) {
-	const password = `${uid}-Secret-2026!`
-	await ocs(page, 'POST', '/cloud/users', { userid: uid, password, displayName: name, language: 'en' })
-	const context = await browser.newContext()
-	signedIn.push(context)
-	const screen = await context.newPage()
-	await login(screen, uid, password)
-	await screen.goto(appPage)
+async function joined(...account) {
+	const screen = await member(...account)
+	signedIn.push(screen.context())
 
 	return screen
 }
@@ -110,7 +102,7 @@ async function told(screen, plate) {
  * and a booking for the other. Each driver then meets what those rules say.
  */
 test('a newcomer sets up a pool car for two drivers, and each driver meets its rules', async ({ page, browser }, testInfo) => {
-	// Three new accounts, whose first sign-in took 30 s each on an idle stack.
+	// Three new accounts (member()).
 	test.setTimeout(420_000)
 	// Before any date is taken from the clock: Ben's booking is for tomorrow and each Take it now is back by
 	// 23:59 today, so the whole run, at most the timeout, must stay on one day.
@@ -119,9 +111,9 @@ test('a newcomer sets up a pool car for two drivers, and each driver meets its r
 	const plate = `${plates}${testInfo.project.name}`
 	const crew = `${run}-drivers`
 	await ocs(page, 'POST', '/cloud/groups', { groupid: crew, displayname: 'Pool drivers' })
-	const owner = await member(page, browser, `${run}-olga`, 'Olga Poolcar')
-	const anna = await member(page, browser, `${run}-anna`, 'Anna Poolcar')
-	const ben = await member(page, browser, `${run}-ben`, 'Ben Poolcar')
+	const owner = await joined(page, browser, `${run}-olga`, 'Olga Poolcar')
+	const anna = await joined(page, browser, `${run}-anna`, 'Anna Poolcar')
+	const ben = await joined(page, browser, `${run}-ben`, 'Ben Poolcar')
 	for (const uid of [`${run}-anna`, `${run}-ben`]) {
 		await ocs(page, 'POST', `/cloud/users/${uid}/groups`, { groupid: crew })
 	}

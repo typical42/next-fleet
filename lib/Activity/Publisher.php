@@ -34,7 +34,9 @@ use Psr\Log\LoggerInterface;
  * - IMPORTED: `count`, and `entries`, a list of `{kind, uuid}` with each kind the import made; the
  *   row is shown while one of them lives;
  * - a reminder's: `reminder` (uuid);
- * - access: `grantee` (uid or group id), `grantee_type` (user or group) and `role`.
+ * - access: `grantee` (uid or group id), `grantee_type` (user or group) and `role`;
+ * - a change of the Status: `outage` (uuid), for READY the one that ended; one
+ *   that was deleted instead adds `deleted_at`, and the row is shown while that delete stands.
  */
 class Publisher {
 	/** Every row is about one vehicle: its id is the row's object. */
@@ -64,6 +66,9 @@ class Publisher {
 	public const CHANGED = 'access_changed';
 	public const REVOKED = 'access_revoked';
 	public const LEFT = 'access_left';
+	public const WORKSHOP = 'status_workshop';
+	public const DEFECTIVE = 'status_defective';
+	public const READY = 'status_ready';
 
 	/** @var array<string, string> each subject's type */
 	private const TYPES = [
@@ -87,6 +92,9 @@ class Publisher {
 		self::CHANGED => AccessSetting::TYPE,
 		self::REVOKED => AccessSetting::TYPE,
 		self::LEFT => AccessSetting::TYPE,
+		self::WORKSHOP => StatusSetting::TYPE,
+		self::DEFECTIVE => StatusSetting::TYPE,
+		self::READY => StatusSetting::TYPE,
 	];
 
 	/** Nextcloud 31 refuses a job whose argument, as JSON, is longer. */
@@ -107,8 +115,9 @@ class Publisher {
 		EntrySetting $entries,
 		ReminderSetting $reminders,
 		AccessSetting $grants,
+		StatusSetting $status,
 	) {
-		foreach ([$bookings, $entries, $reminders, $grants] as $setting) {
+		foreach ([$bookings, $entries, $reminders, $grants, $status] as $setting) {
 			$this->settings[$setting->getIdentifier()] = $setting;
 		}
 	}
