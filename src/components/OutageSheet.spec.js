@@ -23,7 +23,8 @@ vi.mock('../services/api.js', async (original) => ({
 /** Local noon on 4 March 2031, a whole minute, as the picker holds one. */
 const NOW = new Date(2031, 2, 4, 12, 0)
 const SECONDS = NOW.getTime() / 1000
-const OFF = -NOW.getTimezoneOffset()
+// Subtracted, as a negated zero is no 0 to toEqual(), and UTC has one.
+const OFF = 0 - NOW.getTimezoneOffset()
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const HOUR = 3600
 
