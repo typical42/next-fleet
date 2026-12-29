@@ -44,6 +44,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleAccess;
 use OCA\NextFleet\Service\Entries\VehicleService;
@@ -106,6 +107,7 @@ class ErasureTest extends TestCase {
 		'fleet_partners' => ['user_id', 'created_by'],
 		'fleet_cost_centres' => ['user_id', 'created_by'],
 		'fleet_budgets' => ['created_by'],
+		'fleet_outages' => ['created_by', 'ended_by'],
 	];
 
 	private VehicleService $vehicles;
@@ -271,6 +273,10 @@ class ErasureTest extends TestCase {
 		$budget->setNet(false);
 		$budget->setWarned(0);
 		\OCP\Server::get(\OCA\NextFleet\Db\BudgetMapper::class)->insert($budget);
+		// And an outage they set and ended.
+		$outages = \OCP\Server::get(OutageService::class);
+		$outage = $outages->set(self::DRIVER, $uuid, ['status' => 'defective', 'started_at_off' => 120]);
+		$outages->end(self::DRIVER, $uuid, $outage['uuid'], $outage['updated_at'], ['ended_at_off' => 120]);
 		$every = [];
 		foreach (self::PEOPLE_COLUMNS as $table => $columns) {
 			foreach ($columns as $column) {
@@ -340,13 +346,17 @@ class ErasureTest extends TestCase {
 			}
 		}
 
+		$db = \OCP\Server::get(IDBConnection::class);
+		// Two on MySQL, more on PostgreSQL, which looks up the schema first.
+		$exists = self::queriesOf(static fn () => $db->tableExists('activity'));
+
 		$queries = self::queriesOf(fn () => $erasure->erase(self::GHOST));
 
 		// Beside the probes: the vehicles it owns, the two kinds of list it is on, its grants and its
 		// bookings, to hold first; the pending marker, set and removed; the audit's transfer rows;
 		// the late pass, looked up and queued; the Activity app's two tables, each asked whether it
-		// exists (two on MySQL) and how far it reaches; the Activity part's mark and its job.
-		$this->assertLessThanOrEqual($tables + 10 + 9, $queries);
+		// exists and how far it reaches; the Activity part's mark and its job.
+		$this->assertLessThanOrEqual($tables + 10 + 5 + 2 * $exists, $queries);
 		$this->assertSame($epoch, $config->getValueString(Application::APP_ID, SyncService::EPOCH));
 	}
 

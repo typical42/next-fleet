@@ -12,17 +12,21 @@ import EntrySheet from '../components/EntrySheet.vue'
 import ImportSheet from '../components/ImportSheet.vue'
 import KpiHeader from '../components/KpiHeader.vue'
 import LeaveVehicle from '../components/LeaveVehicle.vue'
+import StatusSheet from '../components/StatusSheet.vue'
 import Timeline from '../components/Timeline.vue'
 import UnitHint from '../components/UnitHint.vue'
 import UnitSheet from '../components/UnitSheet.vue'
 import VehicleBookings from '../components/VehicleBookings.vue'
 import VehicleDocuments from '../components/VehicleDocuments.vue'
+import VehicleOutages from '../components/VehicleOutages.vue'
 import VehicleSheet from '../components/VehicleSheet.vue'
 import VehicleSticker from '../components/VehicleSticker.vue'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
 import { nameOf, subtitleOf } from '../utils/words.js'
+import { fullMoment } from '../utils/dates.js'
 import { holderWords, nextBookingWords } from '../utils/pool.js'
+import { statusWords } from '../utils/status.js'
 import { t } from '../utils/l10n.js'
 
 const props = defineProps({
@@ -38,6 +42,28 @@ const store = useVehiclesStore()
 const logs = computed(() => may(props.vehicle, 'log'))
 // Overdue is read off the clock only when the vehicle is read again.
 const holder = computed(() => holderWords(props.vehicle))
+const status = computed(() => statusWords(props.vehicle))
+/** Since when, and at which workshop; the overview has room for the status alone. */
+const outage = computed(() => {
+	const open = props.vehicle.status ?? null
+	if (open === null) {
+		return ''
+	}
+	const since = t('nextfleet', 'Since {when}', { when: fullMoment(open.started_at, open.started_at_off) })
+
+	return open.workshop ? `${since} · ${t('nextfleet', 'Workshop: {name}', { name: open.workshop })}` : since
+})
+const restating = ref(false)
+const heading = ref(/** @type {HTMLElement|null} */ (null))
+
+/** @param {boolean} written - whether the status may have changed, by the sheet or before its save */
+function restated(written) {
+	restating.value = false
+	if (written) {
+		store.refresh(props.vehicle.uuid)
+	}
+}
+
 // Read once: the sticker asks for one sheet on arrival. A viewer who scanned it gets none.
 const entering = ref(props.enter && logs.value)
 const editing = ref(false)
@@ -98,9 +124,10 @@ function regranted() {
 }
 
 // The shell keeps one vehicle screen and swaps the vehicle under it (src/App.vue); a sheet on the
-// last one's booking would log its trip onto this one.
+// last one's booking or status would write it onto this one.
 watch(() => props.vehicle.uuid, () => {
 	logging.value = null
+	restating.value = false
 })
 
 // `n` starts the screen's primary action (docs/ui.md#details-that-decide-whether-it-feels-easy).
@@ -119,10 +146,23 @@ useHotKey('n', () => {
 		     (docs/ui.md#details-that-decide-whether-it-feels-easy). -->
 		<div class="vehicle__header">
 			<div>
-				<h2>{{ nameOf(vehicle) }}</h2>
+				<h2 ref="heading" tabindex="-1">
+					{{ nameOf(vehicle) }}
+				</h2>
 				<p class="vehicle__subtitle">
 					{{ subtitleOf(vehicle) }}
 				</p>
+				<template v-if="status">
+					<p class="vehicle__status" :class="`vehicle__status--${status.tone}`">
+						{{ status.words }}
+					</p>
+					<p v-if="outage" class="vehicle__outage">
+						{{ outage }}
+					</p>
+					<p v-if="vehicle.status?.note" class="vehicle__note">
+						{{ vehicle.status.note }}
+					</p>
+				</template>
 				<p v-if="holder" class="vehicle__holder" :class="{ 'vehicle__holder--overdue': holder.overdue }">
 					{{ holder.words }}
 				</p>
@@ -135,6 +175,9 @@ useHotKey('n', () => {
 			<div class="vehicle__actions">
 				<NcButton v-if="logs" variant="primary" @click="entering = true">
 					{{ t('nextfleet', 'New entry') }}
+				</NcButton>
+				<NcButton v-if="status && may(vehicle, 'edit')" @click="restating = true">
+					{{ t('nextfleet', 'Change status') }}
 				</NcButton>
 				<!-- The shell swaps the screen (src/App.vue). -->
 				<NcButton v-if="may(vehicle, 'costs')" @click="$emit('costs')">
@@ -167,6 +210,9 @@ useHotKey('n', () => {
 		<!-- Above the timeline, which scrolls on without end. -->
 		<VehicleDocuments ref="documents" :vehicle="vehicle" @listed="papers = $event" />
 
+		<!-- Its own list: the timeline holds Entries. -->
+		<VehicleOutages :vehicle="vehicle" @restate="restating = true" @emptied="heading?.focus()" />
+
 		<!-- One timeline of everything that happened to this vehicle
 		     (docs/ui.md#one-timeline-not-a-tab-per-table). -->
 		<Timeline ref="timeline"
@@ -195,6 +241,10 @@ useHotKey('n', () => {
 			:entry="opened"
 			@close="opened = null"
 			@saved="written" />
+		<StatusSheet v-if="restating"
+			:vehicle="vehicle"
+			@close="restated($event)"
+			@saved="restated(true)" />
 		<!-- A save closes the sheet: the screen reads the saved vehicle from the store. Approval
 		     switched off answers the bookings that wait, so their list is read again. -->
 		<VehicleSheet v-if="editing"
@@ -240,6 +290,42 @@ useHotKey('n', () => {
 
 .vehicle__subtitle {
 	color: var(--color-text-maxcontrast);
+}
+
+/* The dot and its colours are the overview's (OverviewView.vue says why). */
+.vehicle__status--amber,
+.vehicle__status--red {
+	font-weight: bold;
+}
+
+.vehicle__status--amber::before,
+.vehicle__status--red::before {
+	content: '';
+	display: inline-block;
+	inline-size: 0.75em;
+	block-size: 0.75em;
+	border-radius: 50%;
+	background-color: currentColor;
+	margin-inline-end: var(--default-grid-baseline);
+}
+
+.vehicle__status--amber::before {
+	color: var(--color-element-warning, var(--color-warning));
+}
+
+.vehicle__status--red::before {
+	color: var(--color-element-error, var(--color-error));
+}
+
+.vehicle__outage {
+	color: var(--color-text-maxcontrast);
+	/* A workshop's name may be one long word. */
+	overflow-wrap: anywhere;
+}
+
+.vehicle__note {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 /* Text, so the text token, as on the overview. */

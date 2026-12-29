@@ -37,9 +37,12 @@ service and inspection dates, a trip log, and who has the car when.
   approval by the owner or a manager, and you choose who gets a notification of them. To run a
   pool of cars, set approval for all your vehicles in one place, book a car for a driver, and
   choose which drivers may take a car without approval.
-- **In the Activity stream.** A booking, a new entry, a snoozed reminder or a change of access
-  shows in Nextcloud's Activity app to the others who see the vehicle, without amounts, and by mail
-  for those who switch it on.
+- **Ready, in the workshop or defective.** Everyone who sees a vehicle sees whether it can be used
+  now, and why not. Whoever takes it, or books it for a time when it may not be back, is warned,
+  and drivers whose booking is affected are told. The vehicle page keeps the history.
+- **In the Activity stream.** A booking, a new entry, a snoozed reminder, a new status or a change
+  of access shows in Nextcloud's Activity app to the others who see the vehicle, without amounts,
+  and by mail for those who switch it on.
 - **Papers from Files.** Attach the registration or a workshop invoice to the vehicle, or to the
   entry it belongs to. Everyone who may see the vehicle can open it, except receipts while the
   costs are kept from them.
@@ -92,8 +95,12 @@ hat.
   Sie wählen, wer zu ihnen benachrichtigt wird. Für einen Fahrzeugpool legen Sie die Genehmigung
   für alle Ihre Fahrzeuge an einer Stelle fest, buchen ein Fahrzeug für einen Fahrer und wählen,
   welche Fahrer ein Fahrzeug ohne Genehmigung sofort nehmen dürfen.
-- **Im Aktivitäten-Stream.** Eine Buchung, ein neuer Eintrag, eine zurückgestellte Erinnerung
-  oder ein geänderter Zugriff erscheint in der Nextcloud-App Aktivität für die anderen, die das
+- **Einsatzbereit, in der Werkstatt oder defekt.** Alle, die ein Fahrzeug sehen, sehen auch, ob es
+  gerade benutzt werden kann, und warum nicht. Wer es übernimmt oder für eine Zeit bucht, zu
+  der es vielleicht nicht zurück ist, wird gewarnt, und Fahrer, deren Buchung betroffen ist, werden
+  benachrichtigt. Die Fahrzeugseite führt den Verlauf.
+- **Im Aktivitäten-Stream.** Eine Buchung, ein neuer Eintrag, eine zurückgestellte Erinnerung, ein
+  neuer Status oder ein geänderter Zugriff erscheint in der Nextcloud-App Aktivität für die anderen, die das
   Fahrzeug sehen, ohne Beträge, und per Mail für alle, die sie einschalten.
 - **Unterlagen aus Dateien.** Fahrzeugschein oder Werkstattrechnung hängen am Fahrzeug oder am
   Eintrag, zu dem sie gehören. Alle, die das Fahrzeug sehen dürfen, können sie öffnen, außer Belegen,
@@ -117,7 +124,7 @@ dass das Ergebnis von einem Finanzamt, einer Prüferin oder einem Gericht anerka
 und Sätze stammen aus öffentlichen Quellen, können falsch sein und veralten. Fragen Sie Ihre eigene
 Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
   ]]></description>
-  <version>1.2.0</version>
+  <version>1.3.0</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Johannes Kolb</author>
   <namespace>NextFleet</namespace>
@@ -181,6 +188,7 @@ Beraterin oder Ihren Berater, bevor Sie sich darauf verlassen.
       <setting>OCA\NextFleet\Activity\EntrySetting</setting>
       <setting>OCA\NextFleet\Activity\ReminderSetting</setting>
       <setting>OCA\NextFleet\Activity\AccessSetting</setting>
+      <setting>OCA\NextFleet\Activity\StatusSetting</setting>
     </settings>
     <filters>
       <filter>OCA\NextFleet\Activity\Filter</filter>

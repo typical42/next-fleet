@@ -35,6 +35,7 @@ A reminder that repeats moves on to its next due date.
 For a counter reminder, **Expected around** shows a date from your readings, or **Not enough data yet**.
 
 A reminder pauses while the vehicle is laid up and stops when it is disposed of.
+It continues while the vehicle is **In the workshop** or **Defective**.
 
 ## Mark a reminder as done
 

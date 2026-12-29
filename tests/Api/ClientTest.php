@@ -413,6 +413,32 @@ class ClientTest extends TestCase {
 		$this->assertSame([], self::$server->ocs(self::$anna, 'GET', $path)->data());
 	}
 
+	/**
+	 * A client sets a status, reads it on the vehicle and syncs the outage; a second one names the
+	 * first. A booking still goes through: a status blocks nothing.
+	 */
+	public function testAStatusIsSetSyncedAndEnded(): void {
+		$vehicle = $this->vehicle('API 14');
+		$path = '/vehicles/' . $vehicle['uuid'] . '/outages';
+		$set = self::$server->ocs(self::$anna, 'POST', $path, ['status' => 'workshop', 'started_at_off' => 120, 'workshop' => 'Autohaus Becker']);
+		$this->assertSame([201, 'workshop', null], [$set->status, $set->data()['status'] ?? null, $set->data()['ended_at']], $set->body);
+		$other = self::$server->ocs(self::$anna, 'POST', $path, ['status' => 'defective', 'started_at_off' => 120]);
+		$this->assertSame([409, $set->data()['uuid']], [$other->status, $other->data()['outage']['uuid'] ?? null], $other->body);
+
+		$sync = $this->sync(self::$anna);
+		$this->assertSame($set->data(), $this->synced($sync, 'outages', $set->data()['uuid'])['row']);
+		$listed = array_column($sync['vehicles'], null, 'uuid')[$vehicle['uuid']];
+		$this->assertSame($set->data()['uuid'], $listed['status']['outage'] ?? null);
+
+		$tomorrow = time() + 86400;
+		$booked = self::$server->ocs(self::$anna, 'POST', '/vehicles/' . $vehicle['uuid'] . '/bookings', ['starts_at' => $tomorrow, 'starts_at_off' => 120, 'ends_at' => $tomorrow + 3600, 'ends_at_off' => 120]);
+		$this->assertSame(201, $booked->status, $booked->body);
+
+		$ended = self::$server->ocs(self::$anna, 'POST', $path . '/' . $set->data()['uuid'] . '/end', ['updated_at' => $set->data()['updated_at'], 'ended_at_off' => 120]);
+		$this->assertSame(200, $ended->status, $ended->body);
+		$this->assertNull(self::$server->ocs(self::$anna, 'GET', '/vehicles/' . $vehicle['uuid'])->data()['status']);
+	}
+
 	/** A delete reaches the client as a tombstone, and its restore as the row again. */
 	public function testSyncCarriesADeleteAndItsRestore(): void {
 		$vehicle = $this->vehicle('API 6');

@@ -8,7 +8,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ChangedError, changeUnits, ConflictError, deleteEntry, deleteVehicle, detachDocument, getVehicle, listReminders, NotFoundError, OfflineError, readEntry, restoreDocument, restoreEntry, restoreVehicle, RefusedError, runImport, TooManyError, UnansweredError, undoImport, undoUnits, UnitsChangedError, updateEntry } from '../services/api.js'
+import { ChangedError, changeUnits, ConflictError, deleteEntry, deleteOutage, deleteVehicle, detachDocument, endOutage, ForbiddenError, getVehicle, listReminders, NotFoundError, OfflineError, OutageConflictError, readEntry, recordMaintenance, restoreDocument, restoreEntry, restoreOutage, restoreVehicle, RefusedError, runImport, TooManyError, UnansweredError, undoImport, undoUnits, UnitsChangedError, updateEntry } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { failureReason } from '../utils/failures.js'
 import UndoToast from './UndoToast.vue'
@@ -19,13 +19,17 @@ vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	changeUnits: vi.fn(),
 	deleteEntry: vi.fn(),
+	deleteOutage: vi.fn(),
 	deleteVehicle: vi.fn(),
 	detachDocument: vi.fn(),
+	endOutage: vi.fn(),
 	getVehicle: vi.fn(),
 	listReminders: vi.fn(),
 	readEntry: vi.fn(),
+	recordMaintenance: vi.fn(),
 	restoreDocument: vi.fn(),
 	restoreEntry: vi.fn(),
+	restoreOutage: vi.fn(),
 	restoreVehicle: vi.fn(),
 	runImport: vi.fn(),
 	undoImport: vi.fn(),
@@ -72,6 +76,24 @@ beforeEach(() => {
 	vi.mocked(getVehicle).mockResolvedValue(VEHICLE)
 	vi.mocked(deleteEntry).mockImplementation(async (uuid, type, entry) => ({ ...entry, updated_at: 1700000200 }))
 	vi.mocked(restoreEntry).mockImplementation(async (uuid, type, entry) => entry)
+})
+
+describe('the toast after a status was deleted', () => {
+	it('names the status that took the time meanwhile, and offers no second try', async () => {
+		const outage = /** @type {any} */ ({ uuid: 'o-1', status: 'defective', started_at: 1930000000, started_at_off: 0, ended_at: null, updated_at: 1930000000 })
+		vi.mocked(deleteOutage).mockResolvedValue(outage)
+		vi.mocked(restoreOutage).mockRejectedValue(new OutageConflictError('another outage', outage))
+		const store = useVehiclesStore()
+		await store.deleteOutage('v-1', outage)
+		const wrapper = shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+		expect(wrapper.text()).toContain('The status was deleted.')
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toMatch(/The status could not be brought back: The vehicle already has a status for this time: Defective since Feb 27, 2031/)
+		expect(button(wrapper, 'Undo')).toBeUndefined()
+	})
 })
 
 describe('the toast after a save', () => {
@@ -246,6 +268,336 @@ describe('the toast after a save', () => {
 		await flushPromises()
 
 		expect(button(wrapper, 'Undo')).toBeDefined()
+	})
+})
+
+/** The work is done, so the vehicle may be Ready; nothing says so but the person (docs/ui.md#the-entry-sheet-in-detail). */
+describe('the toast after a new maintenance record on a vehicle out of use', () => {
+	/** @type {any} */
+	const STATUS = { outage: 'o-1', value: 'workshop', started_at: 1700000000, started_at_off: 0, started_at_tz: null, expected_back: null, workshop: null, note: null, updated_at: 1700000100 }
+	const OUT = { ...VEHICLE, may: ['view', 'log', 'edit'], status: STATUS }
+	const RECORD = { uuid: 'm-1', updated_at: 1700000300, closes: null }
+	const CHANGED = 'The status of B-XY 123 was changed somewhere else meanwhile. The vehicle page shows it as it is now.'
+
+	/**
+	 * The toast as the entry sheet leaves it.
+	 *
+	 * @param {any} [vehicle] - the vehicle worked on
+	 * @return {import('@vue/test-utils').VueWrapper} the mounted toast
+	 */
+	function serviced(vehicle = OUT) {
+		const store = useVehiclesStore()
+		store.upsert(vehicle)
+		store.wrote('v-1', 'maintenance', RECORD)
+		store.offerReady('v-1')
+
+		return shallowMount(UndoToast, { global: { renderStubDefaultSlot: true } })
+	}
+
+	/** @param {import('@vue/test-utils').VueWrapper} wrapper - the mounted toast */
+	async function clickReady(wrapper) {
+		await button(wrapper, 'Back to Ready').vm.$emit('click')
+		await flushPromises()
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.mocked(endOutage).mockResolvedValue(/** @type {any} */ ({ uuid: 'o-1' }))
+		vi.mocked(getVehicle).mockResolvedValue({ ...OUT, status: null })
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it('ends the outage from now on, and says "Saved." for a moment longer', async () => {
+		const wrapper = serviced()
+		expect(wrapper.text()).toContain('Saved. B-XY 123 is still out of use.')
+		expect(button(wrapper, 'Undo')).toBeUndefined()
+
+		await clickReady(wrapper)
+
+		expect(endOutage).toHaveBeenCalledExactlyOnceWith('v-1', { uuid: 'o-1', updated_at: 1700000100 }, { ended_at_off: expect.any(Number), ended_at_tz: expect.any(String) })
+		expect(useVehiclesStore().byUuid.get('v-1')?.status).toBeNull()
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		expect(wrapper.text()).toContain('Saved.')
+		vi.advanceTimersByTime(5000)
+		await flushPromises()
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('waits for an answer, and changes nothing when it is dismissed', async () => {
+		const wrapper = serviced()
+		vi.advanceTimersByTime(60000)
+		await flushPromises()
+		expect(button(wrapper, 'Back to Ready')).toBeDefined()
+
+		await button(wrapper, 'Dismiss').vm.$emit('click')
+
+		expect(wrapper.find('.toast').exists()).toBe(false)
+		expect(endOutage).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['somebody who may not edit it', { ...OUT, may: ['view', 'log'] }],
+		['a vehicle that is Ready', { ...OUT, status: null }],
+	])('offers nothing to or for %s', async (_, vehicle) => {
+		const wrapper = serviced(vehicle)
+
+		expect(wrapper.text()).toContain('Saved.')
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		vi.advanceTimersByTime(5000)
+		await flushPromises()
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('stands beside an undo, and each is answered on its own', async () => {
+		const store = useVehiclesStore()
+		store.upsert(OUT)
+		await store.deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		const wrapper = serviced()
+		expect(wrapper.text()).toContain('The entry was deleted. B-XY 123 is still out of use.')
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(restoreEntry).toHaveBeenCalledTimes(1)
+		expect(wrapper.text()).not.toContain('The entry was deleted.')
+		expect(button(wrapper, 'Undo')).toBeUndefined()
+		await clickReady(wrapper)
+		expect(endOutage).toHaveBeenCalledTimes(1)
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('leaves the undo standing when the vehicle is Ready again', async () => {
+		const store = useVehiclesStore()
+		store.upsert(OUT)
+		await store.deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(wrapper.text()).toContain('The entry was deleted.')
+		expect(button(wrapper, 'Undo')).toBeDefined()
+	})
+
+	it('stays when another new entry is saved, and goes with the next change that has an undo', async () => {
+		const wrapper = serviced()
+		const store = useVehiclesStore()
+
+		store.wrote('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000400 })
+		await flushPromises()
+		expect(button(wrapper, 'Back to Ready')).toBeDefined()
+
+		store.wrote('v-1', 'maintenance', RECORD, { title: 'Oil' })
+		await flushPromises()
+		expect(button(wrapper, 'Undo')).toBeDefined()
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+	})
+
+	it('goes once the vehicle is Ready by another way', async () => {
+		const wrapper = serviced()
+
+		useVehiclesStore().upsert({ ...OUT, status: null })
+		await flushPromises()
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		vi.advanceTimersByTime(5000)
+		await flushPromises()
+
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('sends one click, however often it is made', async () => {
+		vi.mocked(endOutage).mockReturnValue(new Promise(() => {}))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+		await clickReady(wrapper)
+
+		expect(endOutage).toHaveBeenCalledTimes(1)
+		expect(button(wrapper, 'Back to Ready').props('disabled')).toBe(true)
+	})
+
+	it.each([
+		['ended', null],
+		['switched', { ...STATUS, outage: 'o-2', value: 'defective' }],
+	])('says that somebody else %s the status meanwhile, until it is dismissed', async (_, status) => {
+		vi.mocked(endOutage).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...OUT, status })
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+		vi.advanceTimersByTime(60000)
+		await flushPromises()
+
+		expect(wrapper.text()).toContain(CHANGED)
+		expect(wrapper.text()).not.toContain('still out of use')
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		await button(wrapper, 'Dismiss').vm.$emit('click')
+		expect(wrapper.find('.toast').exists()).toBe(false)
+	})
+
+	it('says that the status was changed, and ends it as it is now on the next click', async () => {
+		vi.mocked(endOutage).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValueOnce({ ...OUT, status: { ...STATUS, note: 'Clutch', updated_at: 1700000900 } })
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+		expect(wrapper.text()).toContain(CHANGED)
+		await clickReady(wrapper)
+
+		expect(endOutage).toHaveBeenLastCalledWith('v-1', { uuid: 'o-1', updated_at: 1700000900 }, expect.anything())
+		expect(wrapper.text()).not.toContain(CHANGED)
+	})
+
+	it('counts a lost answer as done when the vehicle reads as Ready', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new UnansweredError('The server answered 502'))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		expect(wrapper.text()).not.toContain('did not answer')
+	})
+
+	it('offers it again after a lost answer, and takes the refusal of a landed one as done', async () => {
+		vi.mocked(endOutage).mockRejectedValueOnce(new OfflineError('No connection. Try again.')).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockRejectedValueOnce(new OfflineError('No connection. Try again.'))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+		expect(wrapper.text()).toContain('B-XY 123 could not be set to Ready: No connection. Try again.')
+		await clickReady(wrapper)
+
+		expect(endOutage).toHaveBeenCalledTimes(2)
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+		expect(wrapper.text()).not.toContain(CHANGED)
+	})
+
+	/** The offer went with the delete, but the status is as it was: nobody else changed it. */
+	it('names the failure of a click a newer offer came after', async () => {
+		/** @type {(error: Error) => void} */
+		let refuse = () => {}
+		vi.mocked(endOutage).mockReturnValue(new Promise((resolve, reject) => { refuse = reject }))
+		vi.mocked(getVehicle).mockResolvedValue(OUT)
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+		await useVehiclesStore().deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		refuse(new UnansweredError('The server answered 502'))
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('The entry was deleted. B-XY 123 could not be set to Ready: The server did not answer.')
+		expect(button(wrapper, 'Undo')).toBeDefined()
+	})
+
+	/** The button is the second vehicle's, so its own words stand beside it. */
+	it('never lets the failure of one vehicle stand for the button of another', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		vi.mocked(getVehicle).mockResolvedValue(OUT)
+		const store = useVehiclesStore()
+		store.upsert(OUT)
+		store.upsert({ ...OUT, uuid: 'v-2', plate: 'M-EV 7', status: { ...STATUS, outage: 'o-2' } })
+		await store.deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		const wrapper = serviced()
+		await clickReady(wrapper)
+
+		store.wrote('v-2', 'maintenance', { ...RECORD, uuid: 'm-2' })
+		store.offerReady('v-2')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('B-XY 123 could not be set to Ready: No connection. Try again. M-EV 7 is still out of use.')
+	})
+
+	it('shows the vehicle as Ready though the read after the click failed', async () => {
+		vi.mocked(getVehicle).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(useVehiclesStore().byUuid.get('v-1')?.status).toBeNull()
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+	})
+
+	it('stays when a record whose answer was lost takes the undo beside it', async () => {
+		vi.mocked(deleteEntry).mockResolvedValue({ uuid: 'm-0', updated_at: 1700000200, closes: 'r-1' })
+		vi.mocked(recordMaintenance).mockRejectedValue(new UnansweredError('The server answered 502'))
+		vi.mocked(getVehicle).mockResolvedValue(OUT)
+		const store = useVehiclesStore()
+		store.upsert(OUT)
+		await store.deleteEntry('v-1', 'maintenance', { uuid: 'm-0', updated_at: 1700000100 })
+		const wrapper = serviced()
+
+		await store.createMaintenance('v-1', { title: 'Oil', closes: 'r-1' }).catch(() => {})
+		await flushPromises()
+
+		expect(button(wrapper, 'Undo')).toBeUndefined()
+		expect(button(wrapper, 'Back to Ready')).toBeDefined()
+	})
+
+	it('promises no current page when the read after a refusal failed too', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockRejectedValue(new OfflineError('No connection. Try again.'))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(wrapper.text()).toContain('B-XY 123 could not be set to Ready: This was changed somewhere else meanwhile.')
+		expect(button(wrapper, 'Back to Ready')).toBeDefined()
+	})
+
+	it('lets a vehicle go that is out of reach by now', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new NotFoundError('No such vehicle'))
+		vi.mocked(getVehicle).mockRejectedValue(new NotFoundError('No such vehicle'))
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(useVehiclesStore().list).toEqual([])
+		expect(wrapper.text()).toContain('B-XY 123 could not be set to Ready: This is no longer there')
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+	})
+
+	it('keeps saying why it failed when the undo beside it is answered', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...OUT, status: { ...STATUS, outage: 'o-2', value: 'defective' } })
+		const store = useVehiclesStore()
+		store.upsert(OUT)
+		await store.deleteEntry('v-1', 'expense', { uuid: 'x-1', updated_at: 1700000100 })
+		const wrapper = serviced()
+		await clickReady(wrapper)
+
+		await button(wrapper, 'Undo').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain(CHANGED)
+	})
+
+	it('knows its own lost click after a second record for the same outage', async () => {
+		vi.mocked(endOutage).mockRejectedValueOnce(new UnansweredError('The server answered 502')).mockRejectedValueOnce(new ConflictError('Changed since you read it'))
+		vi.mocked(getVehicle).mockResolvedValueOnce(OUT)
+		const wrapper = serviced()
+		await clickReady(wrapper)
+
+		const store = useVehiclesStore()
+		store.wrote('v-1', 'maintenance', { ...RECORD, uuid: 'm-2' })
+		store.offerReady('v-1')
+		await flushPromises()
+		await clickReady(wrapper)
+
+		expect(endOutage).toHaveBeenCalledTimes(2)
+		expect(wrapper.text()).not.toContain(CHANGED)
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
+	})
+
+	it('says that the access no longer covers it', async () => {
+		vi.mocked(endOutage).mockRejectedValue(new ForbiddenError('No'))
+		vi.mocked(getVehicle).mockResolvedValue({ ...OUT, may: ['view', 'log'] })
+		const wrapper = serviced()
+
+		await clickReady(wrapper)
+
+		expect(wrapper.text()).toContain('B-XY 123 could not be set to Ready: Your access to this vehicle does not cover this.')
+		expect(button(wrapper, 'Back to Ready')).toBeUndefined()
 	})
 })
 

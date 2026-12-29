@@ -187,6 +187,14 @@ defineExpose({ reload })
 const store = useVehiclesStore()
 watch(() => store.restored, load)
 
+// The status may have been set since the page was opened, and both sheets warn by it. Giving the
+// car back warns of nothing.
+watch([sheet, handover], ([booking, handed]) => {
+	if (booking !== null || (handed !== null && (handed === true || handed.state !== 'out'))) {
+		store.refresh(props.vehicle.uuid)
+	}
+})
+
 // The shell keeps one vehicle screen and swaps the vehicle under it (src/App.vue).
 watch(() => props.vehicle.uuid, () => {
 	bookings.value = null

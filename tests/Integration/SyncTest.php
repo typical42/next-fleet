@@ -20,6 +20,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Pool\BudgetService;
@@ -55,7 +56,7 @@ class SyncTest extends TestCase {
 	private const ERASED = 'nextfleet-test-sync-erased';
 
 	/** Every table that hangs a row off a vehicle. */
-	private const TABLES = ['fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_expenses', 'fleet_reminders', 'fleet_reminder_recipients', 'fleet_documents', 'fleet_bookings', 'fleet_access', 'fleet_budgets'];
+	private const TABLES = ['fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_expenses', 'fleet_reminders', 'fleet_reminder_recipients', 'fleet_documents', 'fleet_bookings', 'fleet_access', 'fleet_budgets', 'fleet_outages'];
 
 	private SyncService $sync;
 	private VehicleService $vehicles;
@@ -697,6 +698,75 @@ class SyncTest extends TestCase {
 
 		$this->assertSame([], $this->sync(self::DRIVER)['changes']['budgets']);
 		$this->assertSame([], $this->sync(self::DRIVER, $cursor)['changes']['budgets']);
+	}
+
+	/** An outage comes to whoever sees the vehicle, a viewer's sync included, and never says whom the server told. */
+	public function testAnOutageComesAsItsListRouteAnswersIt(): void {
+		$vehicle = $this->vehicle();
+		$this->grant($vehicle, self::DRIVER, 'user', 'viewer');
+		$outages = \OCP\Server::get(OutageService::class);
+		$outage = $outages->set(self::OWNER, $vehicle->getUuid(), ['status' => 'workshop', 'started_at' => 1750000000, 'started_at_off' => 120, 'expected_back' => '2031-05-06', 'workshop' => 'Autohaus Becker', 'note' => 'Brakes']);
+
+		$answer = $this->sync(self::DRIVER);
+
+		$item = $this->item($answer, 'outages', $outage['uuid']);
+		$this->assertSame($vehicle->getUuid(), $item['vehicle_uuid']);
+		$this->assertSame($outages->list(self::DRIVER, $vehicle->getUuid()), [$item['row']]);
+		$this->assertArrayNotHasKey('told', (array)$item['row']);
+		$this->assertSame($outage['uuid'], $answer['vehicles'][0]['status']['outage'] ?? null);
+	}
+
+	/** Its end is an edit, and its delete a tombstone. */
+	public function testAnOutagesEndAndDeleteReachTheNextSync(): void {
+		$vehicle = $this->vehicle();
+		$outages = \OCP\Server::get(OutageService::class);
+		$outage = $outages->set(self::OWNER, $vehicle->getUuid(), ['status' => 'defective', 'started_at' => 1750000000, 'started_at_off' => 120]);
+		$this->age($vehicle);
+		$cursor = $this->sync(self::OWNER)['cursor'];
+		$this->assertSame([], $this->sync(self::OWNER, $cursor)['changes']['outages']);
+
+		$ended = $outages->end(self::OWNER, $vehicle->getUuid(), $outage['uuid'], $outage['updated_at'] - 1000, ['ended_at' => 1750090000, 'ended_at_off' => 120]);
+		$answer = $this->sync(self::OWNER, $cursor);
+		$this->assertSame($ended, $this->item($answer, 'outages', $outage['uuid'])['row']);
+		$this->assertNull($answer['vehicles'][0]['status']);
+
+		$deleted = $outages->delete(self::OWNER, $vehicle->getUuid(), $outage['uuid'], $ended['updated_at']);
+		$this->assertSame([
+			'vehicle_uuid' => $vehicle->getUuid(),
+			'uuid' => $outage['uuid'],
+			'updated_at' => $deleted['updated_at'],
+			'deleted_at' => $deleted['deleted_at'],
+			'row' => null,
+		], $this->item($this->sync(self::OWNER, $cursor), 'outages', $outage['uuid']));
+	}
+
+	/** Outages page among the other tables' rows, each handed over once in a run. */
+	public function testOutagesArePagedWithTheOtherRows(): void {
+		$vehicle = $this->vehicle();
+		$outages = \OCP\Server::get(OutageService::class);
+		$written = [];
+		for ($i = 0; $i < 3; $i++) {
+			$this->expense($vehicle, 100 + $i);
+			$at = 1750000000 + $i * 10000;
+			$outage = $outages->set(self::OWNER, $vehicle->getUuid(), ['status' => 'defective', 'started_at' => $at, 'started_at_off' => 120]);
+			$outages->end(self::OWNER, $vehicle->getUuid(), $outage['uuid'], $outage['updated_at'], ['ended_at' => $at + 5000, 'ended_at_off' => 120]);
+			$written[] = $outage['uuid'];
+		}
+
+		$seen = ['outages' => [], 'expenses' => []];
+		$cursor = '';
+		$pages = 0;
+		do {
+			$answer = $this->sync(self::OWNER, $cursor, 1);
+			foreach (array_keys($seen) as $table) {
+				$seen[$table] = [...$seen[$table], ...array_column($answer['changes'][$table], 'uuid')];
+			}
+			$cursor = $answer['cursor'];
+		} while ($answer['more'] && ++$pages < 10);
+
+		$this->assertFalse($answer['more']);
+		$this->assertEqualsCanonicalizing($written, $seen['outages']);
+		$this->assertCount(3, $seen['expenses']);
 	}
 
 	private function pricedVehicle(): Vehicle {

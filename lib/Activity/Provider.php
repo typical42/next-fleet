@@ -18,6 +18,7 @@ use OCA\NextFleet\Db\Expense;
 use OCA\NextFleet\Db\ExpenseMapper;
 use OCA\NextFleet\Db\MaintenanceMapper;
 use OCA\NextFleet\Db\OdoReadingMapper;
+use OCA\NextFleet\Db\OutageMapper;
 use OCA\NextFleet\Db\ReminderMapper;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -85,6 +86,7 @@ class Provider implements IProvider {
 		private MaintenanceMapper $maintenance,
 		private ExpenseMapper $expenses,
 		private OdoReadingMapper $readings,
+		private OutageMapper $outages,
 		private IManager $activity,
 		private ITimeFactory $time,
 	) {
@@ -115,6 +117,7 @@ class Provider implements IProvider {
 			Publisher::IMPORTED => $this->imported($l, $reader, $actor, $vehicle, $p),
 			Publisher::SNOOZED, Publisher::DISMISSED => $this->reminder($l, $vehicle, $subject, $p),
 			Publisher::GIVEN, Publisher::CHANGED, Publisher::REVOKED, Publisher::LEFT => $this->access($l, $subject, $p),
+			Publisher::WORKSHOP, Publisher::DEFECTIVE, Publisher::READY => $this->status($l, $vehicle, $subject, $p),
 			default => throw new UnknownActivityException(),
 		};
 		$link = $this->urls->linkToRouteAbsolute('nextfleet.page.index', ['vehicle' => $vehicle->getUuid()]);
@@ -333,6 +336,38 @@ class Provider implements IProvider {
 				: $l->t('{actor} removed the access of {grantee} to {vehicle}'),
 			default => $l->t('{actor} gave up access to {vehicle}'),
 		}, $values];
+	}
+
+	/**
+	 * The Status as it was set. The note stays in the app: it may name a person, and a mail once sent
+	 * is beyond a correction.
+	 *
+	 * @param array<array-key, mixed> $p
+	 * @return array{string, array<string, string|Rich>}
+	 * @throws UnknownActivityException if the outage is deleted, or no longer by the delete that made the vehicle Ready
+	 */
+	private function status(IL10N $l, Vehicle $vehicle, string $subject, array $p): array {
+		$shown = isset($p['deleted_at'])
+			? $this->deletedAt($vehicle, $p['outage'] ?? null) === $p['deleted_at']
+			: $this->found($this->outages, $vehicle, $p['outage'] ?? null) !== null;
+		if (!$shown) {
+			throw new UnknownActivityException();
+		}
+
+		return [match ($subject) {
+			Publisher::WORKSHOP => $l->t('{actor} set {vehicle} to In the workshop'),
+			Publisher::DEFECTIVE => $l->t('{actor} set {vehicle} to Defective'),
+			default => $l->t('{actor} set {vehicle} back to Ready'),
+		}, []];
+	}
+
+	/** When the outage was deleted, or null if it stands or is gone. */
+	private function deletedAt(Vehicle $vehicle, mixed $uuid): ?int {
+		try {
+			return $this->outages->findAnyOnVehicle((int)$vehicle->getId(), (string)$uuid)->getDeletedAt();
+		} catch (DoesNotExistException|MultipleObjectsReturnedException) {
+			return null;
+		}
 	}
 
 	/**

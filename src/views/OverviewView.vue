@@ -16,6 +16,7 @@ import { formatOdometer } from '../utils/unitWords.js'
 import { nameOf, subtitleOf } from '../utils/words.js'
 import { holderWords } from '../utils/pool.js'
 import { dueWords, fleetByUrgency, light, reminderTitle, stateWord } from '../utils/reminders.js'
+import { statusWords } from '../utils/status.js'
 import { t } from '../utils/l10n.js'
 import { failureWords } from '../utils/failures.js'
 
@@ -40,7 +41,7 @@ const failure = ref('')
 
 // Overdue is read off the clock when the list is worked out, so each time the reminders are read.
 const ordered = computed(() => fleetByUrgency(props.vehicles, reminders.value)
-	.map((row) => ({ ...row, holder: holderWords(row.vehicle) })))
+	.map((row) => ({ ...row, holder: holderWords(row.vehicle), status: statusWords(row.vehicle) })))
 
 // Read on each visit: a reminder moves on the vehicle's own screen, and coming back here mounts
 // the overview again. Read again after an undo or a maintenance write: the toast offers its undo
@@ -98,7 +99,7 @@ useHotKey('n', () => emit('new'))
 		</p>
 		<!-- Named apart from the hint's list: a row here is a fleet vehicle (tests/e2e/). -->
 		<ul class="overview__list">
-			<NcListItem v-for="{ vehicle, next, holder } in ordered"
+			<NcListItem v-for="{ vehicle, next, holder, status } in ordered"
 				:key="vehicle.uuid"
 				:name="nameOf(vehicle)"
 				:details="formatOdometer(vehicle)"
@@ -109,8 +110,11 @@ useHotKey('n', () => emit('new'))
 					<span class="overview__light" :class="`overview__light--${light(next)}`">
 						{{ next ? stateWord(next.state) : t('nextfleet', 'Nothing due') }}
 					</span>
-					<!-- First after the light: who has the car is what somebody about to take it
-					     opens the app for. -->
+					<!-- First after the light: whether the car can be used, and who has it, is what
+					     somebody about to take it opens the app for. -->
+					<span v-if="status" class="overview__status" :class="`overview__status--${status.tone}`">
+						{{ status.words }}
+					</span>
 					<span v-if="holder"
 						class="overview__holder"
 						:class="{ 'overview__holder--overdue': holder.overdue }">
@@ -169,7 +173,9 @@ useHotKey('n', () => emit('new'))
 /* A drawn dot rather than a ● in the text: the glyph's size is the font's, and a screen reader
    would read it out beside the word that already says the state. The element colours come first:
    on NC 34 and 35 `--color-warning` and its kin are pale backgrounds, and NC 31 has only those, vivid. */
-.overview__light::before {
+.overview__light::before,
+.overview__status--amber::before,
+.overview__status--red::before {
 	content: '';
 	display: inline-block;
 	inline-size: 0.75em;
@@ -179,16 +185,24 @@ useHotKey('n', () => emit('new'))
 	margin-inline-end: var(--default-grid-baseline);
 }
 
-.overview__light--red::before {
+.overview__light--red::before,
+.overview__status--red::before {
 	color: var(--color-element-error, var(--color-error));
 }
 
-.overview__light--amber::before {
+.overview__light--amber::before,
+.overview__status--amber::before {
 	color: var(--color-element-warning, var(--color-warning));
 }
 
 .overview__light--green::before {
 	color: var(--color-element-success, var(--color-success));
+}
+
+/* Ready is the usual case, so it draws no dot and no weight. */
+.overview__status--amber,
+.overview__status--red {
+	font-weight: bold;
 }
 
 .overview__holder--overdue {
@@ -197,6 +211,7 @@ useHotKey('n', () => emit('new'))
 	font-weight: bold;
 }
 
+.overview__status,
 .overview__holder,
 .overview__owner,
 .overview__next,

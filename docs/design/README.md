@@ -11,7 +11,7 @@ Read them in this order: from the outside in, then from structure to behaviour.
 | [domain.md](domain.md) | The domain classes by area, with their relations |
 | [data-model.md](data-model.md) | Every `fleet_*` table with its columns |
 | [flows.md](flows.md) | The key requests and jobs, step by step |
-| [lifecycles.md](lifecycles.md) | The states of a reminder, a booking and its approval, a vehicle, an inbox receipt and a grant |
+| [lifecycles.md](lifecycles.md) | The states of a reminder, a booking and its approval, a vehicle and its Status, an inbox receipt and a grant |
 
 ## Notation
 

@@ -55,6 +55,19 @@ A row shows when somebody:
 - removes access,
 - leaves a vehicle.
 
+**Vehicle status.**
+A row shows when somebody:
+
+- sets a vehicle to **In the workshop**,
+- sets a vehicle to **Defective**,
+- sets a vehicle back to **Ready**.
+
+The row shows the status, but not the note.
+When a user deletes the present status, the vehicle is **Ready** again, and a row shows that.
+When the user undoes the delete, that row goes, and the rows of the status come back.
+
+**More about the rows.**
+
 - **Take it now** books and takes a vehicle in one step.
   It shows as one row.
   Until the driver takes the vehicle, the row shows a booking.
@@ -67,12 +80,16 @@ A row shows when somebody:
   These rows can show some minutes after the change.
 - These actions add no row:
   - changing, deleting or voiding an entry,
-  - closing a reminder with a maintenance record: the row of the maintenance record shows.
+  - closing a reminder with a maintenance record: the row of the maintenance record shows,
+  - changing the times, the day, the workshop or the note of a status,
+  - deleting a past status from the status history,
+  - disposing of a vehicle, which also ends its status.
 - Switching approval off approves the bookings that wait.
   These approvals add no row.
 - Deleting a group, removing a user from a group, and giving a vehicle to a new owner add no access row.
 - When switching approval off or one of these actions cancels a booking, a row shows the cancelled booking.
 - Rows start with the update to NextFleet 1.2.0.
+  Rows about the vehicle status start with the update to NextFleet 1.3.0.
   Older events do not show.
 
 ## Who sees a row
@@ -98,6 +115,8 @@ The stream checks each row again when you open it:
 - When somebody undoes an import, its row goes.
   The row also goes when somebody deletes the first and the last entry of each kind that the import made.
 - When somebody deletes a reminder, its rows go.
+- When somebody deletes a status from the status history, its rows go.
+  They come back with **Undo**.
 - When the vehicle goes to the trash, its rows go.
   They come back when the owner or an administrator restores the vehicle.
 - When an administrator deletes a user, the rows about what that user did stay.
@@ -109,7 +128,7 @@ Mail is off until you switch it on.
 On Nextcloud 31, your administrator can switch it on for all users.
 
 1. Open **Personal settings** > **Notifications**.
-2. Under **NextFleet**, tick **Mail** for **Bookings**, **Entries**, **Reminders** or **Access**.
+2. Under **NextFleet**, tick **Mail** for **Bookings**, **Entries**, **Reminders**, **Access** or **Vehicle status**.
 3. In **Send activity emails**, select **As soon as possible**, **Hourly**, **Daily** or **Weekly**.
 
 A mail names who did it, as the stream does.
@@ -123,7 +142,8 @@ NextFleet sends its own push notifications:
 - for bookings ([Hear of bookings](access.md#hear-of-bookings)),
 - when you get access to a vehicle ([Give access](access.md#give-access)),
 - for budgets ([The budget warning](partners.md#the-budget-warning)),
-- for reminders ([Reminders](reminders.md)).
+- for reminders ([Reminders](reminders.md)),
+- when a vehicle that you booked goes out of use ([When the vehicle is out of use](access.md#when-the-vehicle-is-out-of-use)).
 
 The owner decides who gets the booking notifications.
 The Activity rows are for you to read when you like, in the stream or in a mail.

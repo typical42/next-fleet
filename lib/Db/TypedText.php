@@ -32,6 +32,7 @@ final class TypedText {
 		'fleet_reminders' => ['title' => 255],
 		'fleet_partners' => ['name' => 255],
 		'fleet_cost_centres' => ['code' => 32, 'name' => 255],
+		'fleet_outages' => ['workshop' => 255],
 	];
 
 	/**

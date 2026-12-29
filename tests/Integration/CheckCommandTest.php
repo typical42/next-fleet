@@ -21,6 +21,7 @@ use OCA\NextFleet\Service\Account\Pending;
 use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -89,7 +90,7 @@ class CheckCommandTest extends TestCase {
 	 */
 	private function forget(): void {
 		$db = \OCP\Server::get(IDBConnection::class);
-		$tables = ['fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_expenses', 'fleet_access', 'fleet_reminder_recipients', 'fleet_audit', 'fleet_partners'];
+		$tables = ['fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_expenses', 'fleet_access', 'fleet_reminder_recipients', 'fleet_audit', 'fleet_partners', 'fleet_outages'];
 		foreach ($tables as $table) {
 			$qb = $db->getQueryBuilder();
 			$qb->delete($table)->where($qb->expr()->in('created_by', $qb->createNamedParameter([self::OWNER, self::OLD, self::KEPT], IQueryBuilder::PARAM_STR_ARRAY)));
@@ -396,6 +397,16 @@ class CheckCommandTest extends TestCase {
 		$found = array_values(array_filter($this->found('orphan'), static fn (array $finding): bool => in_array($finding['row'], [$orphan['uuid'], $child['uuid']], true)));
 		$this->assertSame([['check' => 'orphan', 'table' => 'fleet_expenses', 'row' => $orphan['uuid'], 'vehicle' => null]], array_map(self::where(...), $found));
 		$this->assertStringContainsString('vehicle_id ' . self::NO_VEHICLE . ' names no vehicle', $found[0]['reason']);
+	}
+
+	public function testAnOutageOfNoVehicleIsAFinding(): void {
+		$outage = \OCP\Server::get(OutageService::class)->set(self::OWNER, $this->vehicle()->getUuid(), ['status' => 'defective', 'started_at' => 1750000000, 'started_at_off' => 0]);
+		$this->update('fleet_outages', $this->idOf('fleet_outages', $outage['uuid']), ['vehicle_id' => self::NO_VEHICLE]);
+
+		$this->assertSame(1, $this->command->execute(['--output' => 'json']));
+
+		$found = array_values(array_filter($this->found('orphan'), static fn (array $finding): bool => $finding['row'] === $outage['uuid']));
+		$this->assertSame([['check' => 'orphan', 'table' => 'fleet_outages', 'row' => $outage['uuid'], 'vehicle' => null]], array_map(self::where(...), $found));
 	}
 
 	/**

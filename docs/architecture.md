@@ -37,6 +37,17 @@ An entry links a record by id; a trip also keeps its partner text, which the log
 Partner names go to whoever may `log` on one of the owner's vehicles (`PartnerService::ownersLoggedFor`), the cost centres to whoever reaches one, a viewer too ([API](api.md#sync)).
 A budget belongs to one vehicle and one calendar year.
 
+**A vehicle's Status is its open Outage**, the `fleet_outages` row without an end (`OutageService`).
+Two never overlap, checked under the vehicle's hold, since no index says so on every database.
+The vehicle's `status` carries it with the `updated_at` its next write names; the list reads them all in one query.
+Overdue is the client's to say, by the reader's day.
+**A Status affects a booking** that starts on or before the day the vehicle is expected back, on the day of the booking's own offset.
+Defective, no day or an overdue one affects every booking.
+The client warns by this rule (`affects()` in `src/utils/status.js`) and the server [tells the bookers](#status-notices) by it (`Outage::affects()`); `tests/Fixture/affected-bookings.json` holds both to the same cases.
+Disposing of the vehicle ends the open one in the same transaction, in the user's own zone (`UserZone`), since the request names no offset; making it active again reopens nothing.
+A past one can be changed and deleted, with no audit row.
+An undo that would overlap another by now, or give a disposed vehicle a Status, is refused.
+
 [design/data-model.md](design/data-model.md) draws every table and column, and [design/lifecycles.md](design/lifecycles.md) the states.
 Tables start with `fleet_`.
 Names stay under 27 characters, because Nextcloud adds `oc_`.
@@ -442,6 +453,32 @@ Nextcloud notifications only, sent after the commit by `BookingNotices`.
   The notifier names the booker from the booking when the list is read, so an erasure reaches it.
 - Deleting the vehicle takes back every notice of its bookings.
   Undoing the delete asks again what waits for an answer: each request of the approvers, each question of its booker.
+
+### Status notices
+
+A booker is told when the vehicle's Status [affects](#data-model) their booking.
+`OutageNotices` chooses whom inside the write, under the vehicle's hold, and sends after the commit.
+
+- **Told are the bookers of `booked` bookings not over yet**, requests included, who still see the vehicle.
+  Whoever sets the Status is not told of it.
+- **One notice per booker and Outage.**
+  `fleet_outages.told` keeps the ids of the bookings it was sent for, and a switch carries them over: those bookers know the car is out.
+  Ids and no uid, so an erasure has nothing to find there.
+- **A switch tells every affected booker not told yet**, also one who booked since and was warned: it is a new Status.
+- **A booking that somebody else makes for a driver, or moves, tells that driver**, if the Status affects it and they were not told yet: whoever wrote it saw the warning, they did not.
+  A move from one affected start to another tells nobody.
+  Whoever set the Status is not told here either.
+  Noting it in `told` moves no `updated_at`, so an open sheet still saves (`OutageMapper::keepTold()`).
+- **A moved day tells only whom it newly affects.**
+  The old day counts as it was written, not as overdue: that it passed told nobody, so the next day has to.
+  A booking made since on a day already affected is not new: whoever made it was warned.
+- **Nothing is sent** when the day passes or moves to one already past, on any other change, on an undo, or when the vehicle is Ready again.
+- **The notice stores ids and the start it was sent for.**
+  `Notifier` words it from the Status and the booker's first affected booking as they stand when it is read.
+  It drops it once the vehicle is Ready, or once the booker has cancelled, taken or moved what was affected.
+  It keeps it when the day moves before the booking, since no second notice comes should the day move again.
+- **Deleting the vehicle takes the notices back**, and undoing that sends none again.
+  Nor does undoing the delete of an open Outage: a notice whose reader's list was read in between is gone.
 
 ### Booking for a driver
 
@@ -881,6 +918,7 @@ A line names its vehicle by the plate the trip set off under (`LogbookPeriods::p
 - **A row the account may no longer read in the app is withheld.**
   Shared state, such as a vehicle handed to a new owner, would show somebody else's data.
   Such a row is reduced to its id, its writer and when it was written (Art. 15(4) GDPR).
+  An outage somebody else set and the account ended keeps that end instead.
   The export asks what the app asks (`FleetMigrator::readWith()`): `view` for most rows, `costs` for a budget, `own` for a grant, `edit` for a row on a recipient list.
   A list row that names the account itself needs only `view`.
   So a former owner, or a manager made a viewer, keeps the vehicle but not the grants and lists, which others change.
@@ -1092,7 +1130,7 @@ NextFleet publishes Activity Rows to Nextcloud's Activity app, in `lib/Activity`
   Nextcloud's `IGroup::getUsers()` still looks up each member it has not cached.
 - **Nextcloud 32 writes all copies at once** (`bulkPublish`); on 31, `publish()` runs once per reader, and a failed copy costs the readers after it nothing.
   `method_exists` picks, so Psalm passes against the OCP of 31.
-- **A row holds ids** and what the record cannot tell later: a booking's span then, an import's count, an access row's grantee and role.
+- **A row holds ids** and what the record cannot tell later: a booking's span then, an import's count, an access row's grantee and role, when a deleted Status was deleted.
   Its parameters name the actor too (`actor`), because the Activity app builds a mail from `activity_mq`, which has no author column.
   A change the system made, a request nobody answered or a booking whose booker lost `log`, has no `actor`.
 - **A change the system made waits for a job** (`SystemRowJob`): in a request, Nextcloud makes the session user the author of a row with none, so an owner's revoke would name the owner on the lapse it caused.
@@ -1114,13 +1152,19 @@ NextFleet publishes Activity Rows to Nextcloud's Activity app, in `lib/Activity`
   Any other check-out publishes a "taken" row of its own, by the same rule: one by another, a later one, or one after a move or an approval ended Take It Now.
   So exactly one row of a Take It Now booking says "took".
   The mail asks for a PNG icon (`IManager::getRequirePNG()`), so `img/app-dark.png` stands beside the SVG; the provider looks up each icon's URL once.
-- **Four types, one filter**, registered in `appinfo/info.xml`: Bookings, Entries, Reminders and Access, under the group NextFleet.
+- **Five types, one filter**, registered in `appinfo/info.xml`: Bookings, Entries, Reminders, Access and Vehicle status, under the group NextFleet.
   Each shows in the stream; mail is off until the reader turns it on, or on NC 31 until an admin's default does (from NC 32 the Activity app reads only the reader's own choice); push is never offered, as NextFleet's own notifications already are the push.
 - **No row for** a change, a delete or a void: the stream tells what was made, and the entry shows what it is now.
   **No row for** the approvals of approval switched off, or a reminder's close, which the maintenance record's row covers.
   **No access row for** a group deleted, a member removed, a transfer, an erasure.
   Nobody did these by hand, or another row already tells them.
   A booking that approval switched off or one of these four cancels is a LAPSED row (`BookingService::tellLapsed()`).
+- **A Status row tells a change of the present Status**, a backdated one too: set to the workshop, set to Defective, or Ready again.
+  A switch is one row, for the Status it sets.
+  It holds the Outage's uuid and is skipped while the Outage is deleted; `parse` never reads the note.
+  Deleting the open Outage makes the vehicle Ready, so that is a row too, or the newest one left could name the Status before a switch.
+  It keeps `deleted_at` and shows while that delete stands, so an undo takes it back.
+  **No row for** a corrected or restored Outage, a deleted past one, a new day, or the end that `disposed` causes.
 - With the Activity app off, the publisher looks up no reader and queues no job, and every write works as before.
 - The erasure reaches these rows ([deleting and erasing](#deleting-and-erasing)).
 

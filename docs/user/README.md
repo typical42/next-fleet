@@ -52,6 +52,8 @@ After the second full tank, NextFleet shows the consumption.
 | Counter | The odometer in kilometres or miles, or the hour meter in engine hours. |
 | Units | The counter unit, the volume unit, the gas unit and the consumption unit of a vehicle. Each vehicle keeps the units that you record its values in. |
 | Timeline | All entries of a vehicle, newest first. |
+| Status | Whether the vehicle can be used now: **Ready**, **In the workshop** or **Defective**. |
+| Out of use | The vehicle is **In the workshop** or **Defective**. |
 | Owner | The user who added the vehicle. |
 | Partner | The business partner that a trip names. Each owner has one list of partners for all of their vehicles. |
 | Cost centre | A part of the business that gets the costs and the distance of an entry, for example a project. Each owner has one list for all of their vehicles. |
@@ -63,7 +65,7 @@ After the second full tank, NextFleet shows the consumption.
 
 ## The pages
 
-1. [Vehicles](vehicles.md): add, edit, lay up, delete and find a vehicle.
+1. [Vehicles](vehicles.md): add, edit, lay up, delete and find a vehicle, and say if it can be used.
 2. [Entries and the timeline](entries.md): record what happens to the vehicle.
 3. [Logbook for the tax office](logbook.md): Logbook mode, the logbook and the mileage claim.
 4. [Figures and statistics](statistics.md): the figures, the Statistics page, CO₂ and CSV export.

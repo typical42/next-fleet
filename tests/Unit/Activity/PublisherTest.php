@@ -13,6 +13,7 @@ use OCA\NextFleet\Activity\BookingSetting;
 use OCA\NextFleet\Activity\EntrySetting;
 use OCA\NextFleet\Activity\Publisher;
 use OCA\NextFleet\Activity\ReminderSetting;
+use OCA\NextFleet\Activity\StatusSetting;
 use OCA\NextFleet\BackgroundJob\SystemRowJob;
 use OCA\NextFleet\Db\AccessMapper;
 use OCA\NextFleet\Db\Vehicle;
@@ -193,8 +194,11 @@ class PublisherTest extends TestCase {
 		$publisher->publish(self::vehicle(), Publisher::IMPORTED, [], 'ben');
 		$publisher->publish(self::vehicle(), Publisher::SNOOZED, [], 'ben');
 		$publisher->publish(self::vehicle(), Publisher::REVOKED, [], 'ben');
+		$publisher->publish(self::vehicle(), Publisher::WORKSHOP, [], 'ben');
+		$publisher->publish(self::vehicle(), Publisher::DEFECTIVE, [], 'ben');
+		$publisher->publish(self::vehicle(), Publisher::READY, [], 'ben');
 
-		$this->assertSame(['nextfleet_entries', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access'], array_column($this->bulk, 1));
+		$this->assertSame(['nextfleet_entries', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access', 'nextfleet_status', 'nextfleet_status', 'nextfleet_status'], array_column($this->bulk, 1));
 	}
 
 	/** An access row tells no more than "Who can see this vehicle" shows every holder, so it goes to every holder but the actor. */
@@ -385,7 +389,7 @@ class PublisherTest extends TestCase {
 		$l = new Untranslated();
 
 		return new Publisher($manager, $apps, $access, $this->after, $jobs, $time, $this->logger,
-			new BookingSetting($l), new EntrySetting($l), new ReminderSetting($l), new AccessSetting($l));
+			new BookingSetting($l), new EntrySetting($l), new ReminderSetting($l), new AccessSetting($l), new StatusSetting($l));
 	}
 
 	/** An event that remembers what it was given. */

@@ -537,7 +537,7 @@ class CiWorkflowTest extends TestCase {
 		$this->assertSame(self::WEEKLY, $job['if'] ?? null);
 		$this->assertSame(['mariadb', 'pgsql'], $job['strategy']['matrix']['db'] ?? null);
 		// The last release, the version users upgrade from.
-		$this->assertSame(['v1.1.0'], $job['strategy']['matrix']['base'] ?? null);
+		$this->assertSame(['v1.2.0'], $job['strategy']['matrix']['base'] ?? null);
 
 		$checkout = $job['steps'][0] ?? [];
 		$this->assertStringStartsWith('actions/checkout@', (string)($checkout['uses'] ?? ''));

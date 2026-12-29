@@ -144,6 +144,12 @@ mail      axllent/mailpit     SMTP on :1025, web UI on :8025
   The image's opcache looks at a changed file only once a minute, so a suite that reads over HTTP would test the code before the edit.
   `.docker/opcache-dev.ini` sets `opcache.revalidate_freq=0` in `app` and `app31`.
   After a change to it, recreate both: `docker compose -f .docker/compose.yml up -d --wait app app31`.
+- **The stack is kept small for a laptop with 8 GB.**
+  `.docker/apache-dev.conf` bounds Apache; recreate both servers after a change to it too.
+  When memory runs out, the kernel ends the test browser first, then the servers, then the editor.
+  Run one heavy suite at a time.
+  Working on one major only, stop the other: `docker compose -f .docker/compose.yml stop app31 cron31`.
+  Start one major of the weekly stack by its name: `docker compose -f .docker/weekly/compose.yml up -d --wait app33`.
 - Both majors share the database server and nothing else.
   Otherwise one would upgrade the other's install, and the gate would test one version twice.
 - Each major needs its own cron runner.
@@ -160,7 +166,7 @@ mail      axllent/mailpit     SMTP on :1025, web UI on :8025
   The integration schema test drops them itself, which makes it the quickest way to try a change.
 
 **Seed data:** `occ nextfleet:seed <user>` writes a demo fleet over the two years before the run.
-It holds the awkward cases on purpose: a counter that went backwards, a plug-in hybrid, a vehicle in hours, a truck with engine hours, an unfinished vehicle, costs in every month, reminders and two papers.
+It holds the awkward cases on purpose: a counter that went backwards, a plug-in hybrid, a vehicle in hours, a truck with engine hours, an unfinished vehicle, a truck in the workshop, a Defective tractor, a car with past outages, costs in every month, reminders and two papers.
 Five more measure in their own units: a US, a UK, a Canadian and a Japanese one, and a car imported from the US under the German papers that reads miles.
 It writes through the services, so a fleet it cannot write is a fleet the app cannot hold.
 `--grant-to <uid>` makes the Passat shared, with a trip and a booking by that account, and gives it the Volvo, whose costs drivers do not see and whose bookings need approval, with a booking by that account waiting for it.

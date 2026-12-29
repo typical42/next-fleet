@@ -1244,6 +1244,51 @@ describe('the entry sheet', () => {
 		expect(wrapper.emitted('close')?.length).toBe(1)
 	})
 
+	/** The vehicle as the read after the write shows it: out of use, and the session may end that. */
+	const OUT_OF_USE = /** @type {any} */ ({ ...VEHICLE, may: ['view', 'log', 'edit'], status: { outage: 'o-1', value: 'defective', updated_at: 1700000100 } })
+
+	it('offers the way back to Ready after a new maintenance record, and after no other new entry', async () => {
+		vi.mocked(getVehicle).mockResolvedValue(OUT_OF_USE)
+		const store = useVehiclesStore()
+		const reading = sheet()
+		await choose(reading, 'Entry type', 'odometer')
+		await field(reading, 'Counter reading').vm.$emit('update:modelValue', '148402')
+		await saveButton(reading).vm.$emit('click')
+		await flushPromises()
+		expect(recordReading).toHaveBeenCalledTimes(1)
+		expect(store.ready).toBeNull()
+
+		const wrapper = sheet()
+		await choose(wrapper, 'Entry type', 'maintenance')
+		await field(wrapper, 'Title').vm.$emit('update:modelValue', 'New clutch')
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(store.ready?.uuid).toBe('v-1')
+	})
+
+	it('offers no way back to Ready after an edited maintenance record', async () => {
+		vi.mocked(getVehicle).mockResolvedValue(OUT_OF_USE)
+		vi.mocked(updateEntry).mockResolvedValue(/** @type {any} */ ({ uuid: 'm-1', updated_at: 1780000001 }))
+		const wrapper = sheet(VEHICLE, {
+			type: 'maintenance',
+			occurred_at: 1780000000,
+			occurred_at_off: 0,
+			maintenance: { uuid: 'm-1', updated_at: 1780000000, done_at: 1780000000, done_at_off: 0, title: 'New clutch', type: 'repair', vendor: null, cost: null, vat_rate: null, odo: null, second_odo: null, notes: null, closes: null },
+			readings: [],
+			flags: [],
+			may: ['edit'],
+		})
+		await flushPromises()
+
+		await saveButton(wrapper).vm.$emit('click')
+		await flushPromises()
+
+		expect(updateEntry).toHaveBeenCalledTimes(1)
+		expect(useVehiclesStore().offer?.kind).toBe('save')
+		expect(useVehiclesStore().ready).toBeNull()
+	})
+
 	it('sends only what a maintenance record was given', async () => {
 		const wrapper = sheet()
 

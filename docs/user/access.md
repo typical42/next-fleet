@@ -23,9 +23,9 @@ A vehicle that only you use shows none of these settings.
 
 | Role | Can |
 |---|---|
-| **Viewer** | See the vehicle, its entries, figures, reminders and documents. Export CSV files. See the costs, unless the owner keeps them from drivers and viewers. |
+| **Viewer** | See the vehicle, its status, entries, figures, reminders and documents. Export CSV files. See the costs, unless the owner keeps them from drivers and viewers. |
 | **Driver** | All a viewer can. Add entries, and change or delete their own. Select the cost centre of an entry. Book the vehicle. Attach documents to their own entries and bookings. |
-| **Manager** | All a driver can. Always see the costs and the budgets. Change and delete all entries and bookings, and answer the ones that wait for approval. Book the vehicle for a driver. Edit the vehicle, its default cost centre, its reminders and who gets them. Get the budget warning. Attach documents to the vehicle. Import. |
+| **Manager** | All a driver can. Always see the costs and the budgets. Change and delete all entries and bookings, and answer the ones that wait for approval. Book the vehicle for a driver. Edit the vehicle, its status, its default cost centre, its reminders and who gets them. Get the budget warning. Attach documents to the vehicle. Import. |
 | Owner | All a manager can. Give and remove access. Decide whether drivers and viewers see the costs, whether bookings need approval, which driver can take the vehicle without approval, and who hears of bookings. Keep the partner list and the cost centres, and set the budgets ([Partners, cost centres and budgets](partners.md)). Delete the vehicle. |
 
 The owner is the user who added the vehicle.
@@ -102,6 +102,38 @@ When the owner removes your access, makes you a viewer, or takes you out of the 
 You get a notification that says why.
 If you have the vehicle when this happens, the booking stays until you bring the vehicle back: the owner or a manager returns it for you.
 If you can still book the vehicle through another group or grant, your bookings stay.
+
+### When the vehicle is out of use
+
+A vehicle that is **In the workshop** or **Defective** is out of use ([Set the status of a vehicle](vehicles.md#set-the-status-of-a-vehicle)).
+You can still book it and take it, but NextFleet warns you.
+
+**The warning** shows the status, the day the vehicle is expected back, and the note.
+
+- When you book the vehicle or change a booking, the warning shows if the vehicle may not be back at the start:
+  - The vehicle is **Defective**.
+  - It is **In the workshop** without a day, or the day is in the past.
+  - Your booking starts before that day or on it.
+- When you take the vehicle, also with **Take it now**, the warning always shows.
+  Examine the vehicle before you drive.
+
+If the warning shows a day that is still to come, move the start of the booking to a later day.
+The warning then goes away.
+
+**The notification** tells you when the status changes after you booked.
+You get it if the status affects your booking, for the same reasons as above.
+Click the notification to open the vehicle.
+Your booking stays: change it, cancel it, or keep it.
+
+- You get one notification, also if the vehicle goes from **Defective** to the workshop.
+- When somebody else books the vehicle for you while it is out of use, you get the notification too, if the status affects that booking.
+  The same holds when somebody else moves your booking.
+- If the workshop needs more time, only the drivers whose bookings the new day affects for the first time get a notification.
+- You get no notification of a status that you set yourself.
+- You get no notification when the vehicle is **Ready** again.
+  The notification then goes away.
+- You get no notification when the day passes and the vehicle is not back.
+  Look at the status of the vehicle before your booking starts.
 
 ### Book for a driver
 

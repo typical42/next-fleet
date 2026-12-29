@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inZone } from '../../tests/js/zone.js'
 import { BookingConflictError, changeBooking, ConflictError, createBooking, listBookers, listBookings, OfflineError, UnansweredError } from '../services/api.js'
 import BookingSheet from './BookingSheet.vue'
+import StatusWarning from './StatusWarning.vue'
 
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
@@ -680,5 +681,69 @@ describe('closing the sheet', () => {
 		await wrapper.find('.sheet').trigger('keydown.esc')
 
 		expect(wrapper.emitted('close')).toBeUndefined()
+	})
+})
+
+describe('on a vehicle out of use', () => {
+	const DEFECTIVE = { ...VEHICLE, status: { outage: 'o-1', value: 'defective', expected_back: null, note: null } }
+	/** Expected back on the Saturday, the day after now. */
+	const WORKSHOP = { ...VEHICLE, status: { outage: 'o-1', value: 'workshop', expected_back: '2026-10-03', note: null } }
+
+	/**
+	 * @param {import('@vue/test-utils').VueWrapper} wrapper - the sheet
+	 * @return {boolean} it warns
+	 */
+	function warns(wrapper) {
+		return /** @type {any} */ (wrapper.getComponent(StatusWarning)).props('shown')
+	}
+
+	it('warns, and books all the same', async () => {
+		const wrapper = sheet(null, DEFECTIVE)
+
+		expect(warns(wrapper)).toBe(true)
+		await press(wrapper, 'Book')
+
+		expect(wrapper.emitted('saved')).toEqual([[MINE]])
+	})
+
+	it('does not warn on a ready vehicle', () => {
+		expect(warns(sheet())).toBe(false)
+	})
+
+	describe('with a day it is expected back', () => {
+		inZone('Europe/Berlin')
+
+		it('follows the start as it moves past that day and back', async () => {
+			const wrapper = sheet(null, WORKSHOP)
+			expect(warns(wrapper)).toBe(true)
+
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', new Date(2026, 9, 4, 8, 0))
+			expect(warns(wrapper)).toBe(false)
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', new Date(2026, 9, 3, 23, 0))
+			expect(warns(wrapper)).toBe(true)
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', null)
+			expect(warns(wrapper)).toBe(false)
+		})
+
+		/** A year typed by keyboard passes through 0002, 0020 and 0202, all before that day. */
+		it('does not warn of a year that is only half typed', async () => {
+			const wrapper = sheet(null, WORKSHOP)
+			const typed = new Date(2026, 9, 4, 8, 0)
+			typed.setFullYear(202)
+
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', typed)
+
+			expect(warns(wrapper)).toBe(false)
+		})
+
+		/** 23:30 on the Saturday in New York is the Sunday in Berlin. */
+		it('reads the start of a booking being moved at the offset it was planned at', async () => {
+			const there = { ...MINE, starts_at: Date.UTC(2026, 9, 4, 3, 30) / 1000, starts_at_off: -240, ends_at: Date.UTC(2026, 9, 4, 6) / 1000, ends_at_off: -240 }
+			const wrapper = sheet(there, WORKSHOP)
+			expect(warns(wrapper)).toBe(true)
+
+			await picker(wrapper, 'Start').vm.$emit('update:modelValue', new Date(2026, 9, 4, 0, 30))
+			expect(warns(wrapper)).toBe(false)
+		})
 	})
 })

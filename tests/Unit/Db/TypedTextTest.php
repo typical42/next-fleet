@@ -39,6 +39,7 @@ class TypedTextTest extends TestCase {
 		'EnergyService' => 'fleet_energy',
 		'ExpenseService' => 'fleet_expenses',
 		'MaintenanceService' => 'fleet_maintenance',
+		'OutageService' => 'fleet_outages',
 		'PartnerService' => 'fleet_partners',
 		// It reads a maintenance record's `closes`.
 		'ReminderCloses' => 'fleet_maintenance',

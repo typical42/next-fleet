@@ -13,6 +13,7 @@ use OCA\NextFleet\Controller\SessionUser;
 use OCA\NextFleet\Exception\AccessDeniedException;
 use OCA\NextFleet\Exception\AlreadyCreatedException;
 use OCA\NextFleet\Exception\BookingConflictException;
+use OCA\NextFleet\Exception\OutageConflictException;
 use OCA\NextFleet\Exception\RefusedException;
 use OCA\NextFleet\Exception\StaleUpdateException;
 use OCA\NextFleet\Exception\UnitsChangedException;
@@ -39,6 +40,7 @@ use OCP\AppFramework\OCS\OCSNotFoundException;
  * @psalm-import-type NextFleetRefusal from ResponseDefinitions
  * @psalm-import-type NextFleetConflict from ResponseDefinitions
  * @psalm-import-type NextFleetBookingConflict from ResponseDefinitions
+ * @psalm-import-type NextFleetOutageConflict from ResponseDefinitions
  */
 trait OcsAnswers {
 	use RequestValues;
@@ -117,9 +119,27 @@ trait OcsAnswers {
 	}
 
 	/**
+	 * The refusals of a write that can meet an outage in the way: write()'s, and a 409 that names
+	 * the outage.
+	 *
+	 * @template T of DataResponse
+	 * @param \Closure(): T $call
+	 * @return T|DataResponse<Http::STATUS_BAD_REQUEST, NextFleetRefusal, array{}>|DataResponse<Http::STATUS_CONFLICT, NextFleetOutageConflict, array{}>|DataResponse<Http::STATUS_PRECONDITION_FAILED, NextFleetConflict, array{}>
+	 * @throws OCSForbiddenException
+	 * @throws OCSNotFoundException
+	 */
+	private function outOfUse(\Closure $call): DataResponse {
+		try {
+			return $this->write($call);
+		} catch (OutageConflictException $e) {
+			return new DataResponse(['message' => $e->getMessage(), 'outage' => $e->outage], Http::STATUS_CONFLICT);
+		}
+	}
+
+	/**
 	 * A create's answer: the row under `$status`, or - for a create sent again under the client
-	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside read(), write() or booked(),
-	 * which answer the refusals.
+	 * uuid of a row it wrote - that row under 200 (Service\Entries\Once). Inside read(), write(),
+	 * booked() or outOfUse(), which answer the refusals.
 	 *
 	 * @template S of Http::STATUS_CREATED|Http::STATUS_OK
 	 * @template B of array

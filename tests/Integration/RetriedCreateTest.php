@@ -19,6 +19,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Pool\BudgetService;
@@ -46,7 +47,7 @@ class RetriedCreateTest extends TestCase {
 	private const STRANGER = 'nextfleet-test-bob';
 	private const TABLES = ['fleet_vehicles' => 'user_id', 'fleet_odo_readings' => 'created_by', 'fleet_trips' => 'created_by', 'fleet_audit' => 'created_by',
 		'fleet_energy' => 'created_by', 'fleet_maintenance' => 'created_by', 'fleet_expenses' => 'created_by', 'fleet_reminders' => 'created_by',
-		'fleet_reminder_recipients' => 'created_by', 'fleet_bookings' => 'created_by', 'fleet_budgets' => 'created_by',
+		'fleet_reminder_recipients' => 'created_by', 'fleet_bookings' => 'created_by', 'fleet_budgets' => 'created_by', 'fleet_outages' => 'created_by',
 		'fleet_cost_centres' => 'user_id', 'fleet_partners' => 'user_id'];
 
 	private string $vehicle;
@@ -259,6 +260,41 @@ class RetriedCreateTest extends TestCase {
 			$this->assertSame(500000, $body['amount']);
 			$this->assertSame(1, $this->rows('fleet_budgets', $uuid));
 		}
+	}
+
+	/** The retry would meet the outage the first one opened, or be told the vehicle has this status. */
+	public function testAStatusSetAgainIsOneOutage(): void {
+		// One vehicle per door, since a vehicle has one open outage.
+		$vehicles = [
+			Controller\OutageController::class => $this->vehicle,
+			Ocs\OutageController::class => $this->service(VehicleService::class)->create(self::OWNER, ['plate' => 'B-XY 125'])->getUuid(),
+		];
+		$sent = $this->twice(
+			array_keys($vehicles),
+			OutageService::class,
+			['status' => 'defective', 'started_at_off' => 120, 'note' => 'No brakes'],
+			static fn (object $door): DataResponse => $door->create($vehicles[$door::class]),
+			['status' => 'workshop', 'note' => 'Typed again'],
+		);
+
+		foreach ($sent as [$uuid, $body]) {
+			$this->assertSame([$uuid, 'defective', 'No brakes'], [$body['uuid'], $body['status'], $body['note']]);
+			$this->assertSame(1, $this->rows('fleet_outages', $uuid));
+		}
+	}
+
+	/** A switch ends the open outage, so its retry names one that is not open any more. */
+	public function testASwitchSentAgainIsOneSwitch(): void {
+		$outages = $this->service(OutageService::class);
+		$open = $outages->set(self::OWNER, $this->vehicle, ['status' => 'defective', 'started_at_off' => 120]);
+		$switch = ['client_uuid' => self::uuid(0), 'status' => 'workshop', 'started_at_off' => 120, 'replaces' => $open['uuid'], 'updated_at' => $open['updated_at']];
+
+		$first = $this->door(Controller\OutageController::class, OutageService::class, $switch)->create($this->vehicle);
+		$again = $this->door(Controller\OutageController::class, OutageService::class, $switch)->create($this->vehicle);
+
+		$this->assertSame([Http::STATUS_CREATED, Http::STATUS_OK], [$first->getStatus(), $again->getStatus()]);
+		$this->assertSame(self::body($first), self::body($again));
+		$this->assertCount(2, $outages->list(self::OWNER, $this->vehicle));
 	}
 
 	/** The retry would be refused for the name the first one took. */

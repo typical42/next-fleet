@@ -134,12 +134,16 @@ With a pooled car, an employer processes employee data.
   Erasure treats them like trips.
   A cancel notice to the booker names nobody, because a Nextcloud notification is not a row the app can rename.
   The notices of a booking made for a driver read both names from the booking when shown, so an erasure reaches them.
+- **An outage names who set it and who ended it.**
+  Erasure pseudonymises both.
+  Its note is free text that everyone who sees the vehicle reads, so it is no place for who caused the damage.
+  The notice to a booker holds the ids of the vehicle and the booking and its start, and neither a name nor the note.
 - **The Activity stream keeps a copy of each row for each reader** ([ADR 0015](adr/0015-an-activity-row-holds-ids.md)).
   Nextcloud's Activity app keeps them for 365 days by default (`activity_expire_days`).
   A mail waits in its queue only until it is sent: a week at most.
   A row holds ids: the vehicle, the record, who did it and, for access, who was given it.
-  For as long as the row, it also keeps what the record cannot tell later: a booking's times at the event, an access row's role and an import's count.
-  It holds no name, no place and no amount.
+  For as long as the row, it also keeps what the record cannot tell later: a booking's times at the event, an access row's role, an import's count and when a deleted status was deleted.
+  It holds no name, no place and no amount, and a Status row does not show the outage's note.
   An erasure puts the pseudonym in place of the uid in NextFleet's rows and mails, by a background job: with Nextcloud's Cron at its next run, with AJAX or Webcron at a later page load ([background jobs](admin/README.md#configure-the-server)).
   If that job fails, the hourly job retries it for a day; then an admin runs it by hand.
   It deletes the copies the erased person held, which the Activity app does itself unless it was off.

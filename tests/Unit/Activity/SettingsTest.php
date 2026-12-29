@@ -15,6 +15,7 @@ use OCA\NextFleet\Activity\Filter;
 use OCA\NextFleet\Activity\Provider;
 use OCA\NextFleet\Activity\ReminderSetting;
 use OCA\NextFleet\Activity\Setting;
+use OCA\NextFleet\Activity\StatusSetting;
 use OCA\NextFleet\Tests\Stub\Untranslated;
 use OCP\IURLGenerator;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -31,6 +32,7 @@ class SettingsTest extends TestCase {
 			'entries' => [EntrySetting::class, 'nextfleet_entries', 'Entries'],
 			'reminders' => [ReminderSetting::class, 'nextfleet_reminders', 'Reminders'],
 			'access' => [AccessSetting::class, 'nextfleet_access', 'Access'],
+			'status' => [StatusSetting::class, 'nextfleet_status', 'Vehicle status'],
 		];
 	}
 
@@ -56,7 +58,7 @@ class SettingsTest extends TestCase {
 		$this->assertFalse($setting->isDefaultEnabledNotification());
 	}
 
-	public function testTheFilterShowsTheFourTypes(): void {
+	public function testTheFilterShowsEveryType(): void {
 		$urls = $this->createMock(IURLGenerator::class);
 		$urls->method('imagePath')->willReturn('/apps/nextfleet/img/app-dark.svg');
 		$urls->method('getAbsoluteURL')->willReturnCallback(static fn (string $path): string => 'https://cloud' . $path);
@@ -67,8 +69,8 @@ class SettingsTest extends TestCase {
 		$this->assertSame('https://cloud/apps/nextfleet/img/app-dark.svg', $filter->getIcon());
 		$this->assertSame(['nextfleet'], $filter->allowedApps());
 		$this->assertSame(
-			['nextfleet_bookings', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access'],
-			$filter->filterTypes(['file_changed', 'nextfleet_bookings', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access']),
+			['nextfleet_bookings', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access', 'nextfleet_status'],
+			$filter->filterTypes(['file_changed', 'nextfleet_bookings', 'nextfleet_entries', 'nextfleet_reminders', 'nextfleet_access', 'nextfleet_status']),
 		);
 	}
 

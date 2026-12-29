@@ -17,6 +17,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Pool\BudgetService;
@@ -45,7 +46,7 @@ class RetriedDeleteTest extends TestCase {
 	private const STRANGER = 'nextfleet-test-bob';
 	private const TABLES = ['fleet_vehicles' => 'user_id', 'fleet_odo_readings' => 'created_by', 'fleet_trips' => 'created_by', 'fleet_audit' => 'created_by',
 		'fleet_energy' => 'created_by', 'fleet_maintenance' => 'created_by', 'fleet_expenses' => 'created_by', 'fleet_reminders' => 'created_by',
-		'fleet_reminder_recipients' => 'created_by', 'fleet_bookings' => 'created_by', 'fleet_budgets' => 'created_by',
+		'fleet_reminder_recipients' => 'created_by', 'fleet_bookings' => 'created_by', 'fleet_budgets' => 'created_by', 'fleet_outages' => 'created_by',
 		'fleet_cost_centres' => 'user_id', 'fleet_partners' => 'user_id'];
 
 	private string $vehicle;
@@ -227,6 +228,19 @@ class RetriedDeleteTest extends TestCase {
 			BudgetService::class,
 			function () use (&$year): array {
 				$row = $this->service(BudgetService::class)->create(self::OWNER, $this->vehicle, ['year' => ++$year, 'amount' => 500000, 'net' => true]);
+
+				return [$row['uuid'], $row['updated_at']];
+			},
+			fn (object $door, string $uuid): DataResponse => $door->delete($this->vehicle, $uuid),
+		);
+	}
+
+	public function testAnOutageDeletedAgainAnswersItsDelete(): void {
+		$this->twice(
+			[Controller\OutageController::class, Ocs\OutageController::class],
+			OutageService::class,
+			function (): array {
+				$row = $this->service(OutageService::class)->set(self::OWNER, $this->vehicle, ['status' => 'defective', 'started_at_off' => 120]);
 
 				return [$row['uuid'], $row['updated_at']];
 			},

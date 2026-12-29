@@ -16,6 +16,7 @@ use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Db\TypedText;
 use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Figures\TimelineService;
@@ -48,6 +49,7 @@ class TypedTextTest extends TestCase {
 		'fleet_reminders' => ['title' => 255],
 		'fleet_partners' => ['name' => 255],
 		'fleet_cost_centres' => ['code' => 32, 'name' => 255],
+		'fleet_outages' => ['workshop' => 255],
 	];
 
 	private VehicleService $vehicles;
@@ -66,7 +68,7 @@ class TypedTextTest extends TestCase {
 	/** The rows this suite invents, gone for real - a soft delete would outlive the run. */
 	private function forgetTestRows(): void {
 		$db = \OCP\Server::get(IDBConnection::class);
-		foreach (['fleet_vehicles', 'fleet_reminder_recipients', 'fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_reminders', 'fleet_audit', 'fleet_partners', 'fleet_cost_centres'] as $table) {
+		foreach (['fleet_vehicles', 'fleet_reminder_recipients', 'fleet_odo_readings', 'fleet_trips', 'fleet_energy', 'fleet_maintenance', 'fleet_reminders', 'fleet_audit', 'fleet_partners', 'fleet_cost_centres', 'fleet_outages'] as $table) {
 			$qb = $db->getQueryBuilder();
 			$qb->delete($table)->where($qb->expr()->eq('created_by', $qb->createNamedParameter(self::OWNER)));
 			$qb->executeStatement();
@@ -173,6 +175,17 @@ class TypedTextTest extends TestCase {
 		$listed = array_values(array_filter($reminders->list(self::OWNER, $uuid), static fn (array $row): bool => $row['uuid'] === $written['uuid']));
 		$this->assertCount(1, $listed);
 		$this->assertSame($fields['title'], $listed[0]['title']);
+	}
+
+	#[DataProvider('letters')]
+	public function testAnOutageHoldsItsWorkshopAtFullLength(string $letter): void {
+		$uuid = $this->vehicle();
+		$fields = $this->full($letter, 'fleet_outages');
+		$outages = \OCP\Server::get(OutageService::class);
+
+		$outages->set(self::OWNER, $uuid, $fields + ['status' => 'workshop', 'started_at' => 1750000000, 'started_at_off' => 120]);
+
+		$this->assertSame([$fields['workshop']], array_column($outages->list(self::OWNER, $uuid), 'workshop'));
 	}
 
 	private function vehicle(): string {

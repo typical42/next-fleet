@@ -19,6 +19,7 @@ use OCA\NextFleet\Db\BookingRecipient;
 use OCA\NextFleet\Db\Budget;
 use OCA\NextFleet\Db\CostCentre;
 use OCA\NextFleet\Db\Maintenance;
+use OCA\NextFleet\Db\Outage;
 use OCA\NextFleet\Db\Partner;
 use OCA\NextFleet\Db\Reminder;
 use OCA\NextFleet\Db\ReminderRecipient;
@@ -174,6 +175,15 @@ class FleetMigrator implements IMigrator {
 
 			return $row;
 		}
+		// Set by somebody else and ended by the account: the note, the workshop and who set it are theirs.
+		if ($entity instanceof Outage && $row['created_by'] !== $uid && !$this->may($uid, VehicleAccess::VIEW, $entity->getVehicleId())) {
+			return [
+				'uuid' => $row['uuid'],
+				'ended_by' => $uid,
+				'ended_at' => $row['ended_at'],
+				'withheld' => $l->t('The rest of this row belongs to a vehicle you can no longer see.'),
+			];
+		}
 		// The account's own lists: no vehicle holds them, so no grant decides over them.
 		if (($entity instanceof Partner || $entity instanceof CostCentre) && $entity->getUserId() === $uid) {
 			return $row;
@@ -227,7 +237,7 @@ class FleetMigrator implements IMigrator {
 		return match (true) {
 			$entity instanceof Vehicle => (int)$entity->getId(),
 			// The rest of the tables that mirror shared state; AUTHORED took the others.
-			$entity instanceof Access, $entity instanceof Reminder, $entity instanceof ReminderRecipient, $entity instanceof BookingRecipient, $entity instanceof Budget => $entity->getVehicleId(),
+			$entity instanceof Access, $entity instanceof Reminder, $entity instanceof ReminderRecipient, $entity instanceof BookingRecipient, $entity instanceof Budget, $entity instanceof Outage => $entity->getVehicleId(),
 			default => null,
 		};
 	}

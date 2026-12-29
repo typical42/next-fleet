@@ -211,6 +211,35 @@ erDiagram
     }
 ```
 
+## Outages
+
+An outage is one stay of a vehicle out of use.
+The one without an `ended_at` is the vehicle's status; a vehicle without one is ready.
+Only one is open at a time ([data model](../architecture.md#data-model)).
+`created_by` set it and `ended_by` ended it.
+`told` holds the ids of the bookings whose bookers were told of it; it is no field of the answer.
+
+```mermaid
+erDiagram
+    fleet_vehicles ||--o{ fleet_outages : "out of use for"
+
+    fleet_outages {
+        bigint vehicle_id FK
+        string(16) status
+        bigint started_at
+        integer started_at_off
+        string(64) started_at_tz
+        bigint ended_at
+        integer ended_at_off
+        string(64) ended_at_tz
+        string(64) ended_by
+        date expected_back
+        string(255) workshop
+        text note
+        json told
+    }
+```
+
 ## The audit trail
 
 A row about a trip or a vehicle, written with the change ([the audit trail](../architecture.md#the-audit-trail)), and one about each row a [unit change](../architecture.md#the-unit-change) converts.

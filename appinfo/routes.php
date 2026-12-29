@@ -206,6 +206,15 @@ return [
 		['name' => 'budget#create', 'url' => '/api/vehicles/{uuid}/budgets', 'verb' => 'POST'],
 		['name' => 'budget#update', 'url' => '/api/vehicles/{uuid}/budgets/{budget}', 'verb' => 'PUT'],
 		['name' => 'budget#delete', 'url' => '/api/vehicles/{uuid}/budgets/{budget}', 'verb' => 'DELETE'],
+
+		// A vehicle's status: the outage without an end. Setting one is a create, back to ready is
+		// its end.
+		['name' => 'outage#index', 'url' => '/api/vehicles/{uuid}/outages', 'verb' => 'GET'],
+		['name' => 'outage#create', 'url' => '/api/vehicles/{uuid}/outages', 'verb' => 'POST'],
+		['name' => 'outage#update', 'url' => '/api/vehicles/{uuid}/outages/{outage}', 'verb' => 'PUT'],
+		['name' => 'outage#end', 'url' => '/api/vehicles/{uuid}/outages/{outage}/end', 'verb' => 'POST'],
+		['name' => 'outage#delete', 'url' => '/api/vehicles/{uuid}/outages/{outage}', 'verb' => 'DELETE'],
+		['name' => 'outage#restore', 'url' => '/api/vehicles/{uuid}/outages/{outage}/restore', 'verb' => 'POST'],
 	],
 
 	// The public API, at /ocs/v2.php/apps/nextfleet/api/v1 (docs/api.md). Each route twins the
@@ -329,6 +338,12 @@ return [
 		['name' => 'Ocs\Budget#create', 'url' => '/api/v1/vehicles/{uuid}/budgets', 'verb' => 'POST'],
 		['name' => 'Ocs\Budget#update', 'url' => '/api/v1/vehicles/{uuid}/budgets/{budget}', 'verb' => 'PUT'],
 		['name' => 'Ocs\Budget#delete', 'url' => '/api/v1/vehicles/{uuid}/budgets/{budget}', 'verb' => 'DELETE'],
+		['name' => 'Ocs\Outage#index', 'url' => '/api/v1/vehicles/{uuid}/outages', 'verb' => 'GET'],
+		['name' => 'Ocs\Outage#create', 'url' => '/api/v1/vehicles/{uuid}/outages', 'verb' => 'POST'],
+		['name' => 'Ocs\Outage#update', 'url' => '/api/v1/vehicles/{uuid}/outages/{outage}', 'verb' => 'PUT'],
+		['name' => 'Ocs\Outage#end', 'url' => '/api/v1/vehicles/{uuid}/outages/{outage}/end', 'verb' => 'POST'],
+		['name' => 'Ocs\Outage#delete', 'url' => '/api/v1/vehicles/{uuid}/outages/{outage}', 'verb' => 'DELETE'],
+		['name' => 'Ocs\Outage#restore', 'url' => '/api/v1/vehicles/{uuid}/outages/{outage}/restore', 'verb' => 'POST'],
 
 		// The client's alone, with no internal twin: what changed since its last call, every table
 		// at once (docs/api.md#sync).

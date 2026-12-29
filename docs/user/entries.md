@@ -22,11 +22,20 @@ There are five types:
 If the connection fails, your values stay in the form.
 Click **Try again** when you are online.
 You can correct a value before you try again: it is saved, even if the first try arrived.
-The same holds for a new reminder, a booking, taking a car now, a budget and a cost centre.
-Only the entry type, a reminder's template and whom a booking is for stay as they were until a save goes through.
+The same holds for a new reminder, a booking, taking a car now, a vehicle's status, a budget and a cost centre.
+Only the entry type, a reminder's template, the status that you selected and whom a booking is for stay as they were until a save goes through.
 
 If someone deleted the entry while you had it open, the form says so instead of saving.
 If your session ended, reload the page and sign in again.
+
+### After a repair
+
+When you save a new maintenance record, and the vehicle is **In the workshop** or **Defective**, the message at the bottom of the page says that the vehicle is still out of use.
+Only the owner and the managers see this.
+
+- If the vehicle can be used again, click **Back to Ready**.
+- If not, click **Dismiss**.
+  The [status](vehicles.md#set-the-status-of-a-vehicle) stays.
 
 ### The fields
 

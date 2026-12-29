@@ -215,10 +215,6 @@ test.describe('the demo fleet in its own units', () => {
 			}
 			await choice(entry, 'Energy').click()
 			await expect(entry.getByRole('textbox', { name: /^Amount/ })).toBeVisible()
-			// The kind just left still fades back to its idle colour; axe would measure it halfway.
-			// A transition may be cancelled by the next, so wait for none rather than for each.
-			await expect.poll(() => entry.evaluate((sheet) => sheet.getAnimations({ subtree: true })
-				.filter((one) => 'transitionProperty' in one).length)).toBe(0)
 			await audit(page, 'the entry sheet, Energy', withSheet)
 			await entry.getByRole('button', { name: 'Cancel' }).click()
 

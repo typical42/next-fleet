@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { describe, expect, it } from 'vitest'
-import { BookingConflictError, ChangedError, ConflictError, ForbiddenError, ImportRefusedError, LockedError, NotFoundError, OfflineError, RefusedError, SessionError, TooManyError, UnansweredError, UnitsChangedError } from '../services/api.js'
+import { BookingConflictError, ChangedError, ConflictError, ForbiddenError, ImportRefusedError, LockedError, NotFoundError, OfflineError, OutageConflictError, RefusedError, SessionError, TooManyError, UnansweredError, UnitsChangedError } from '../services/api.js'
 import { failureKind, failureReason, failureWords } from './failures.js'
 
 describe('failureWords', () => {
@@ -31,6 +31,7 @@ describe('failureWords', () => {
 		expect(failureWords(new RefusedError('plate is too long', ''))).toBe('The server refused this: plate is too long')
 		expect(failureWords(new ImportRefusedError('binary', 'binary', null))).toBe('The server refused this: binary')
 		expect(failureWords(new BookingConflictError('booked', /** @type {any} */ ({})))).toBe('The server refused this: booked')
+		expect(failureWords(new OutageConflictError('in the way', /** @type {any} */ ({})))).toBe('The server refused this: in the way')
 	})
 
 	/** A field the sheet could not read throws the person's words. */

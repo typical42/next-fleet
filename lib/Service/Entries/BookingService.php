@@ -23,6 +23,7 @@ use OCA\NextFleet\Jurisdiction\Jurisdictions;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
 use OCA\NextFleet\Service\Reminders\UserZone;
 use OCA\NextFleet\Service\Support\Field;
 use OCA\NextFleet\Service\Units\ShownUnits;
@@ -70,6 +71,7 @@ class BookingService {
 		private LoggerInterface $logger,
 		private CostCentreLinks $costCentres,
 		private Publisher $activity,
+		private OutageNotices $outages,
 	) {
 	}
 
@@ -226,7 +228,8 @@ class BookingService {
 		$this->apply($booking, $fields);
 
 		// Retried on a deadlock (docs/architecture.md#concurrency).
-		$written = $this->atomicRetry(function () use ($userId, $booker, $vehicle, $booking, $once): Booking {
+		/** @var array{Booking, list<Booking>} $result */
+		$result = $this->atomicRetry(function () use ($userId, $booker, $vehicle, $booking, $once): array {
 			$this->vehicles->hold((int)$vehicle->getId());
 			$once->check();
 			$this->mayStillBook($userId, $booker, $vehicle);
@@ -234,9 +237,11 @@ class BookingService {
 				$this->approvalFor($userId, $vehicle, $booking);
 			}
 			$this->claim($booking);
+			$inserted = $this->bookings->insert($booking);
 
-			return $this->bookings->insert($booking);
+			return [$inserted, $this->outages->chooseBookedFor($vehicle, $inserted, $userId)];
 		}, $this->db);
+		[$written, $affected] = $result;
 		// After the booking stands: a notification out before a rollback would go out again. The
 		// list hears of a request once it is approved (answer()).
 		if ($written->waits()) {
@@ -247,6 +252,7 @@ class BookingService {
 			$told = $written->madeByAnother() ? $this->notices->tellBookedFor($vehicle, $written) : [];
 			$this->notices->tell($vehicle, $written, self::atOnce($written) ? Vehicle::NOTICE_TAKEN : Vehicle::NOTICE_BOOKED, $userId, $told);
 		}
+		$this->outages->tell($vehicle, $affected);
 		$this->publish($vehicle, match (true) {
 			$written->waits() => Publisher::REQUESTED,
 			self::atOnce($written) => Publisher::TAKEN_NOW,
@@ -314,12 +320,13 @@ class BookingService {
 	public function change(string $userId, string $vehicleUuid, string $bookingUuid, int $expectedUpdatedAt, array $fields): array {
 		$vehicle = $this->bookable($userId, $vehicleUuid);
 
-		/** @var array{Booking, bool, bool, bool, bool, array<string, int>} $result */
+		/** @var array{Booking, bool, bool, bool, bool, array<string, int>, list<Booking>} $result */
 		$result = $this->atomicRetry(function () use ($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, $fields): array {
 			$booking = $this->inState($userId, $vehicle, $bookingUuid, $expectedUpdatedAt, Booking::BOOKED);
 			$this->refuseLapsed($booking, $vehicle);
 			$was = [$booking->getStartsAt(), $booking->getEndsAt()];
 			$from = Publisher::span($booking, 'from_');
+			$started = [$booking->getStartsAt(), $booking->getStartsAtOff()];
 			$wasPurpose = $booking->getPurpose();
 			[$heard, $waited] = [$booking->heard(), $booking->waits()];
 			$this->apply($booking, $fields);
@@ -337,9 +344,12 @@ class BookingService {
 			}
 			$this->claim($booking);
 
-			return [$this->bookings->updateChecked($booking, $expectedUpdatedAt), $moved, $replies, $heard, $waited, $from];
+			$written = $this->bookings->updateChecked($booking, $expectedUpdatedAt);
+			$affected = $moved ? $this->outages->chooseBookedFor($vehicle, $written, $userId, $started) : [];
+
+			return [$written, $moved, $replies, $heard, $waited, $from, $affected];
 		}, $this->db);
-		[$changed, $moved, $replies, $heard, $waited, $from] = $result;
+		[$changed, $moved, $replies, $heard, $waited, $from, $affected] = $result;
 		// A new purpose alone is no news to anybody, unless it is the booker's reply: that asks every
 		// approver again.
 		if ($moved || $replies) {
@@ -353,6 +363,7 @@ class BookingService {
 				$this->notices->tellAnswered($vehicle, $changed, $userId);
 			}
 		}
+		$this->outages->tell($vehicle, $affected);
 		// The stream tells where the booking is; a new purpose is not that.
 		if ($moved) {
 			$this->publish($vehicle, Publisher::MOVED, $changed, $userId, $from);

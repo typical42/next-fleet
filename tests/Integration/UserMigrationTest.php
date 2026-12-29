@@ -20,6 +20,7 @@ use OCA\NextFleet\Service\Entries\EnergyService;
 use OCA\NextFleet\Service\Entries\ExpenseService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Pool\CostCentreService;
@@ -53,7 +54,7 @@ class UserMigrationTest extends TestCase {
 	private const FRESH = 'nextfleet-test-migration-fresh';
 	private const ACCOUNTS = [self::OWNER, self::DRIVER, self::STRANGER, self::FRESH];
 	/** The columns that name an account, as ErasureTest::PEOPLE_COLUMNS lists them. */
-	private const PEOPLE = ['user_id', 'created_by', 'grantee'];
+	private const PEOPLE = ['user_id', 'created_by', 'ended_by', 'grantee'];
 
 	/** @var list<int> */
 	private static array $vehicleIds = [];
@@ -162,6 +163,8 @@ class UserMigrationTest extends TestCase {
 			'nextfleet/fleet_cost_centres.json' => 1,
 			// The plan for their own car.
 			'nextfleet/fleet_budgets.json' => 1,
+			// The one the owner set and they ended; the owner's open one is not theirs.
+			'nextfleet/fleet_outages.json' => 1,
 		], array_map('count', $files));
 		foreach ($files as $name => $rows) {
 			foreach ($rows as $row) {
@@ -185,6 +188,13 @@ class UserMigrationTest extends TestCase {
 		$row = $this->nextfleetFiles((string)self::$archive)['nextfleet/fleet_partners.json'][0];
 
 		$this->assertSame(['user_id' => self::DRIVER, 'name' => 'Weber'], array_intersect_key($row, array_flip(['user_id', 'name'])));
+	}
+
+	/** Whoever sees the vehicle reads its outages, so the row comes whole, the note included. */
+	public function testAnOutageTheyEndedComesWhole(): void {
+		$row = $this->nextfleetFiles((string)self::$archive)['nextfleet/fleet_outages.json'][0];
+
+		$this->assertSame(['ended_by' => self::DRIVER, 'note' => 'No brakes'], array_intersect_key($row, array_flip(['ended_by', 'note'])));
 	}
 
 	/** Their own cost-centre list comes whole too. */
@@ -254,6 +264,10 @@ class UserMigrationTest extends TestCase {
 		$budget->setNet(false);
 		$budget->setWarned(0);
 		\OCP\Server::get(\OCA\NextFleet\Db\BudgetMapper::class)->insert($budget);
+		$outages = \OCP\Server::get(OutageService::class);
+		$outage = $outages->set(self::OWNER, $uuid, ['status' => 'defective', 'started_at_off' => 120, 'note' => 'No brakes']);
+		$outages->end(self::DRIVER, $uuid, $outage['uuid'], $outage['updated_at'], ['ended_at_off' => 120]);
+		$outages->set(self::OWNER, $uuid, ['status' => 'workshop', 'started_at_off' => 120]);
 		\OCP\Server::get(CostCentreService::class)->create(self::OWNER, ['name' => 'Vertrieb']);
 
 		$theirs = self::vehicle(self::STRANGER, ['plate' => 'B-ST 1', 'logbook_mode' => true]);

@@ -20,6 +20,7 @@ use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Pool\CostCentreLinks;
 use OCA\NextFleet\Service\Reminders\BookingNotices;
 use OCA\NextFleet\Service\Reminders\Names;
+use OCA\NextFleet\Service\Reminders\OutageNotices;
 use OCA\NextFleet\Service\Reminders\UserZone;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IDBConnection;
@@ -63,6 +64,7 @@ class DeclineUnansweredTest extends TestCase {
 			$logger,
 			$this->createMock(CostCentreLinks::class),
 			$this->createMock(Publisher::class),
+			$this->createMock(OutageNotices::class),
 		))->declineUnanswered();
 
 		$this->assertSame([Booking::CANCELLED, Booking::DECLINED], [$ended->getState(), $ended->getApproval()]);

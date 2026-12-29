@@ -14,7 +14,7 @@ use OCP\IURLGenerator;
 
 /** "NextFleet" in the Activity app's sidebar: every type of Activity Row, nothing else. */
 class Filter implements IFilter {
-	private const TYPES = [BookingSetting::TYPE, EntrySetting::TYPE, ReminderSetting::TYPE, AccessSetting::TYPE];
+	private const TYPES = [BookingSetting::TYPE, EntrySetting::TYPE, ReminderSetting::TYPE, AccessSetting::TYPE, StatusSetting::TYPE];
 
 	public function __construct(
 		private IURLGenerator $urls,

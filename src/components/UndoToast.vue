@@ -12,6 +12,7 @@ import { formatCount } from '../utils/numbers.js'
 import { nameOf } from '../utils/words.js'
 import { t } from '../utils/l10n.js'
 import { failureKind, failureReason } from '../utils/failures.js'
+import { outageRefusal } from '../utils/status.js'
 
 const store = useVehiclesStore()
 
@@ -33,31 +34,56 @@ const retry = ref(false)
  */
 const undoing = ref(null)
 
+/**
+ * Why *Back to Ready* did not work, and on which outage. A sentence of its own, beside whatever the
+ * offer says and whichever vehicle the button is for by now.
+ *
+ * @type {import('vue').Ref<{words: string, outage: string|undefined}|null>}
+ */
+const readyFailure = ref(null)
+const readying = ref(false)
+
 // A refusal is about its own row. The next delete is another row and token, so it gets a fresh
 // offer: one arriving already refused would strand a restorable row.
-watch(() => store.offer, () => {
+watch(() => store.offer, (now) => {
 	failure.value = ''
 	retry.value = false
+	if (now !== null) {
+		readyFailure.value = null
+	}
 })
 
 /** How long a "Saved." with nothing to take back stays: long enough to read on the move. */
 const BRIEF = 4000
 
-watch(() => store.offer, (now) => {
-	if (now?.kind === 'save' && now.before === null) {
-		setTimeout(() => {
-			if (store.offer === now) {
-				store.forget()
-			}
-		}, BRIEF)
+/** The "Saved." that may leave on its own: nothing beside it waits for an answer. */
+const brief = computed(() => (store.offer?.kind === 'save' && store.offer.before === null
+	&& store.ready === null && readyFailure.value === null && !readying.value
+	? store.offer
+	: null))
+watch(brief, (now, before, onCleanup) => {
+	if (now !== null) {
+		const leaving = setTimeout(() => store.forget(), BRIEF)
+		onCleanup(() => clearTimeout(leaving))
 	}
 }, { immediate: true })
 
-const offered = computed(() => store.offer !== null)
+const offered = computed(() => store.offer !== null || store.ready !== null || readyFailure.value !== null)
+
+/** What the toast says of the vehicle out of use, after the offer's own words. */
+const readyWords = computed(() => {
+	const failed = readyFailure.value
+	const waiting = store.ready !== null && store.ready.status?.outage !== failed?.outage
+		? t('nextfleet', '{name} is still out of use.', { name: nameOf(store.ready) })
+		: ''
+
+	return [failed?.words, waiting].filter(Boolean).join(' ')
+})
 
 // An import that created nothing, and a new Entry, have nothing to take back.
-const undoable = computed(() => !(store.offer?.kind === 'import' && store.offer.created.length === 0)
-	&& !(store.offer?.kind === 'save' && store.offer.before === null))
+const undoable = computed(() => store.offer !== null
+	&& !(store.offer.kind === 'import' && store.offer.created.length === 0)
+	&& !(store.offer.kind === 'save' && store.offer.before === null))
 
 /** The words for UnsettledUndoError: a whole sentence, not a reason. */
 const UNSETTLED = t('nextfleet', 'The change may have been undone already, or the entry was changed somewhere else meanwhile. The timeline shows it as it is now.')
@@ -107,6 +133,11 @@ const message = computed(() => {
 		return failure.value
 			? t('nextfleet', 'The document could not be brought back: {reason}', { reason: failure.value })
 			: t('nextfleet', 'The document was removed.')
+
+	case 'outage':
+		return failure.value
+			? t('nextfleet', 'The status could not be brought back: {reason}', { reason: failure.value })
+			: t('nextfleet', 'The status was deleted.')
 
 	case 'entry':
 		return entryMessage(offer)
@@ -174,6 +205,9 @@ async function undo() {
 		if (taken?.kind === 'import') {
 			failure.value = importUndoRefused(error)
 		}
+		if (taken?.kind === 'outage') {
+			failure.value = outageRefusal(error) ?? failure.value
+		}
 		if (error instanceof UnsettledUndoError) {
 			failure.value = UNSETTLED
 		}
@@ -181,6 +215,33 @@ async function undo() {
 		if (undoing.value === taken) {
 			undoing.value = null
 		}
+	}
+}
+
+/** Ends the outage the new record may have been for. */
+async function backToReady() {
+	const vehicle = store.ready
+	if (vehicle === null || readying.value) {
+		return
+	}
+
+	readying.value = true
+	readyFailure.value = null
+	try {
+		await store.backToReady()
+	} catch (error) {
+		const name = nameOf(vehicle)
+		// A vehicle read with another status, or this one changed: whatever failed, the news is that
+		// somebody else was first. Without such a read the page is no newer than the click.
+		const held = store.byUuid.get(vehicle.uuid)
+		const changed = held !== undefined
+			&& (held.status?.outage !== vehicle.status?.outage || held.status?.updated_at !== vehicle.status?.updated_at)
+		const words = changed
+			? t('nextfleet', 'The status of {name} was changed somewhere else meanwhile. The vehicle page shows it as it is now.', { name })
+			: t('nextfleet', '{name} could not be set to Ready: {reason}', { name, reason: outageRefusal(error) ?? failureReason(error) })
+		readyFailure.value = { words, outage: vehicle.status?.outage }
+	} finally {
+		readying.value = false
 	}
 }
 
@@ -237,6 +298,7 @@ function unitUndoEnded(ended) {
 function dismiss() {
 	failure.value = ''
 	retry.value = false
+	readyFailure.value = null
 	store.forget()
 }
 </script>
@@ -247,7 +309,7 @@ function dismiss() {
 	<div class="toast-region" role="status" aria-live="polite">
 		<div v-if="offered" class="toast">
 			<p class="toast__message">
-				{{ message }}
+				{{ [message, readyWords].filter(Boolean).join(' ') }}
 			</p>
 			<!-- A refused undo is mostly refused for the row's sake and not for the click's, so the
 			     same click would be refused the same way: only the way out is left. `retry` marks
@@ -257,6 +319,12 @@ function dismiss() {
 				:disabled="undoing === store.offer"
 				@click="undo">
 				{{ t('nextfleet', 'Undo') }}
+			</NcButton>
+			<NcButton v-if="store.ready"
+				variant="tertiary"
+				:disabled="readying"
+				@click="backToReady">
+				{{ t('nextfleet', 'Back to Ready') }}
 			</NcButton>
 			<NcButton variant="tertiary" @click="dismiss">
 				{{ t('nextfleet', 'Dismiss') }}

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BookingConflictError, changeBooking, checkIn, checkOut, ConflictError, createBooking, getVehicle, listBookings, OfflineError, RefusedError, UnansweredError, UnitsChangedError } from '../services/api.js'
 import HandoverSheet from './HandoverSheet.vue'
+import StatusWarning from './StatusWarning.vue'
 
 vi.mock('../services/api.js', async (original) => ({
 	...await original(),
@@ -907,5 +908,38 @@ describe('closing the sheet', () => {
 		await wrapper.find('.sheet').trigger('keydown.esc')
 
 		expect(wrapper.emitted('close')).toBeUndefined()
+	})
+})
+
+describe('on a vehicle out of use', () => {
+	/** Expected back before the booking below starts, so no rule about days is what warns. */
+	const WORKSHOP = { ...VEHICLE, status: { outage: 'o-1', value: 'workshop', expected_back: '2026-10-02', note: null } }
+
+	/**
+	 * @param {import('@vue/test-utils').VueWrapper} wrapper - the sheet
+	 * @return {boolean} it warns
+	 */
+	function warns(wrapper) {
+		const warning = /** @type {any} */ (wrapper.findComponent(StatusWarning))
+
+		return warning.exists() && warning.props('shown')
+	}
+
+	it('warns whoever takes the car, booked or now, and lets them take it', async () => {
+		vi.mocked(checkOut).mockResolvedValue({ ...MINE, state: /** @type {const} */ ('out') })
+		const later = { ...MINE, starts_at: MINE.starts_at + 7 * 86400, ends_at: MINE.ends_at + 7 * 86400 }
+		const wrapper = sheet(later, null, WORKSHOP)
+
+		expect(warns(wrapper)).toBe(true)
+		expect(warns(sheet(null, null, WORKSHOP))).toBe(true)
+		await button(wrapper, 'Take the car').vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.emitted('saved')).toHaveLength(1)
+	})
+
+	it('says nothing on a ready vehicle, nor when the car is given back', () => {
+		expect(warns(sheet())).toBe(false)
+		expect(warns(sheet({ ...MINE, state: 'out', out_odo: 52000 }, null, WORKSHOP))).toBe(false)
 	})
 })

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, checkIn, checkOut, closeGap, createBooking, ImportRefusedError, listBookers, listBookings, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, ForbiddenError, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, SessionError, TooManyError, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, UnitsChangedError, updateEntry, updateVehicle } from './api.js'
+import { addBookingRecipient, createBudget, deleteBudget, listBudgets, updateBudget, createCostCentre, deleteCostCentre, listCostCentres, updateCostCentre, addGrant, addRecipient, attachDocument, BookingConflictError, cancelBooking, ChangedError, changeBooking, changeGrant, changeOutage, checkIn, checkOut, closeGap, createBooking, endOutage, ImportRefusedError, listBookers, listBookings, listOutages, OutageConflictError, setStatus, ConflictError, previewImport, runImport, undoImport, createReminder, createVehicle, csvUrl, deleteEntry, deleteOutage, deletePartner, deleteVehicle, detachDocument, dismissReminder, documentUrl, energyPrefill, expensePrefill, fetchDocument, ForbiddenError, getPreferences, getVehicle, leaveVehicle, LockedError, maintenancePrefill, readHeld, recordEnergy, recordExpense, recordMaintenance, tripPrefill, restoreDocument, listDocuments, listFleetReminders, listGrants, listRecipients, listReminders, listPartners, listVehicles, logbookUrl, mergePartner, partnerCsvUrl, readPartnerTrips, updatePartner, mileageClaimUrl, NotFoundError, OfflineError, readEntry, readGaps, readInbox, readKpis, readStatistics, readTimeline, recordReading, recordTrip, RefusedError, reminderTemplates, removeBookingRecipient, removeRecipient, resetReading, restoreEntry, restoreOutage, revokeGrant, searchGrantees, searchUsers, restoreVehicle, savePreferences, SessionError, TooManyError, snoozeReminder, stickerUrl, thumbnailUrl, UnansweredError, UnitsChangedError, updateEntry, updateVehicle } from './api.js'
 
 vi.mock('@nextcloud/router', () => ({
 	generateUrl: (/** @type {string} */ path) => `/index.php${path}`,
@@ -988,6 +988,59 @@ describe('the cost-centre calls', () => {
 		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ code: '4711', name: 'Sales', archived: true, updated_at: 1750000200 })
 		expect(fetch.mock.calls[1][0]).toBe(`${base}/c-1?updated_at=1750000200`)
 		expect(fetch.mock.calls[1][1].method).toBe('DELETE')
+	})
+})
+
+describe('the outage calls', () => {
+	const base = '/index.php/apps/nextfleet/api/vehicles/v-1/outages'
+	const outage = { uuid: 'o-1', updated_at: 1750000200 }
+
+	it('reads a vehicle\'s outages and sets a status', async () => {
+		const fetch = answers(200, [])
+
+		await listOutages('v-1')
+		await setStatus('v-1', { status: 'defective', started_at_off: 60 })
+
+		expect(fetch.mock.calls[0][0]).toBe(base)
+		expect(fetch.mock.calls[1][0]).toBe(base)
+		expect(fetch.mock.calls[1][1].method).toBe('POST')
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ status: 'defective', started_at_off: 60 })
+	})
+
+	it('changes and ends one, each with the token it read', async () => {
+		const fetch = answers(200, outage)
+
+		await changeOutage('v-1', outage, { note: 'No brakes' })
+		await endOutage('v-1', outage, { ended_at_off: 60 })
+
+		expect(fetch.mock.calls[0][0]).toBe(`${base}/o-1`)
+		expect(fetch.mock.calls[0][1].method).toBe('PUT')
+		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ note: 'No brakes', updated_at: 1750000200 })
+		expect(fetch.mock.calls[1][0]).toBe(`${base}/o-1/end`)
+		expect(fetch.mock.calls[1][1].method).toBe('POST')
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ ended_at_off: 60, updated_at: 1750000200 })
+	})
+
+	it('deletes one and undoes that, each with the token it read', async () => {
+		const fetch = answers(200, outage)
+
+		await deleteOutage('v-1', outage)
+		await restoreOutage('v-1', { ...outage, updated_at: 1750000300 })
+
+		expect(fetch.mock.calls[0][0]).toBe(`${base}/o-1?updated_at=1750000200`)
+		expect(fetch.mock.calls[0][1].method).toBe('DELETE')
+		expect(fetch.mock.calls[1][0]).toBe(`${base}/o-1/restore`)
+		expect(fetch.mock.calls[1][1].method).toBe('POST')
+		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ updated_at: 1750000300 })
+	})
+
+	it('hands over the outage in the way', async () => {
+		answers(409, { message: 'another outage', outage })
+
+		const failure = await setStatus('v-1', { status: 'workshop' }).catch((error) => error)
+
+		expect(failure).toBeInstanceOf(OutageConflictError)
+		expect(failure.outage).toEqual(outage)
 	})
 })
 

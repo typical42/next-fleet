@@ -10,7 +10,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { answerBooking, cancelBooking, ConflictError, listBookings, OfflineError, readEntry, UnansweredError } from '../services/api.js'
+import { answerBooking, cancelBooking, ConflictError, getVehicle, listBookings, OfflineError, readEntry, UnansweredError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { savePaper } from '../utils/papers.js'
 import BookingSheet from './BookingSheet.vue'
@@ -21,6 +21,7 @@ vi.mock('../services/api.js', async (original) => ({
 	...await original(),
 	answerBooking: vi.fn(),
 	cancelBooking: vi.fn(),
+	getVehicle: vi.fn(),
 	listBookings: vi.fn(),
 	readEntry: vi.fn(),
 }))
@@ -113,6 +114,7 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(NOW * 1000)
+	vi.mocked(getVehicle).mockResolvedValue(VEHICLE)
 	vi.mocked(listBookings).mockResolvedValue([PAST, COMING, ANNAS])
 	vi.mocked(cancelBooking).mockResolvedValue({ ...COMING, state: 'cancelled' })
 })
@@ -662,6 +664,33 @@ describe('the handover', () => {
 		expect(/** @type {any} */ (wrapper.getComponent(HandoverSheet)).props('booking')).toBeNull()
 		expect(button(await section(VIEWER), 'Take it now')).toBeUndefined()
 		expect(button(await section(LAID_UP), 'Take it now')).toBeUndefined()
+	})
+
+	/** The status may have been set since the page was opened, and the sheets warn by it. */
+	it('reads the vehicle again when a sheet opens that warns of its status', async () => {
+		const refresh = vi.spyOn(useVehiclesStore(), 'refresh').mockResolvedValue(null)
+		const wrapper = await section()
+
+		await button(wrapper, 'Book').vm.$emit('click')
+		expect(refresh).toHaveBeenCalledTimes(1)
+		await button(row(wrapper, 'b-2'), 'Change').vm.$emit('click')
+		expect(refresh).toHaveBeenCalledTimes(2)
+		await button(row(wrapper, 'b-2'), 'Take the car').vm.$emit('click')
+		expect(refresh).toHaveBeenCalledTimes(3)
+		await button(wrapper, 'Take it now').vm.$emit('click')
+
+		expect(refresh).toHaveBeenCalledTimes(4)
+		expect(refresh).toHaveBeenLastCalledWith('v-1')
+	})
+
+	it('does not read the vehicle again to give the car back, which warns of nothing', async () => {
+		vi.mocked(listBookings).mockResolvedValue([OUT])
+		const refresh = vi.spyOn(useVehiclesStore(), 'refresh').mockResolvedValue(null)
+		const wrapper = await section()
+
+		await button(row(wrapper, 'b-5'), 'Return the car').vm.$emit('click')
+
+		expect(refresh).not.toHaveBeenCalled()
 	})
 
 	it('reads the list again when the sheet is closed unsaved', async () => {

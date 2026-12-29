@@ -7,7 +7,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { changeUnits, ConflictError, createVehicle, deleteEntry, deleteVehicle, detachDocument, ForbiddenError, getVehicle, leaveVehicle, listVehicles, NotFoundError, OfflineError, readInbox, recordMaintenance, recordReading, recordTrip, RefusedError, restoreDocument, restoreEntry, restoreVehicle, runImport, UnansweredError, undoImport, undoUnits, updateEntry, updateVehicle } from '../services/api.js'
+import { changeUnits, ConflictError, createVehicle, deleteEntry, deleteOutage, deleteVehicle, detachDocument, ForbiddenError, getVehicle, leaveVehicle, listOutages, listVehicles, NotFoundError, OfflineError, readInbox, recordMaintenance, recordReading, recordTrip, RefusedError, restoreDocument, restoreEntry, restoreOutage, restoreVehicle, runImport, UnansweredError, undoImport, undoUnits, updateEntry, updateVehicle } from '../services/api.js'
 import { useInboxStore } from './inbox.js'
 import { useVehiclesStore } from './index.js'
 
@@ -18,10 +18,12 @@ vi.mock('../services/api.js', async (original) => ({
 	changeUnits: vi.fn(),
 	createVehicle: vi.fn(),
 	deleteEntry: vi.fn(),
+	deleteOutage: vi.fn(),
 	deleteVehicle: vi.fn(),
 	detachDocument: vi.fn(),
 	getVehicle: vi.fn(),
 	leaveVehicle: vi.fn(),
+	listOutages: vi.fn(),
 	listVehicles: vi.fn(),
 	readInbox: vi.fn(),
 	recordMaintenance: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('../services/api.js', async (original) => ({
 	recordTrip: vi.fn(),
 	restoreDocument: vi.fn(),
 	restoreEntry: vi.fn(),
+	restoreOutage: vi.fn(),
 	restoreVehicle: vi.fn(),
 	runImport: vi.fn(),
 	undoImport: vi.fn(),
@@ -99,6 +102,58 @@ describe('vehicles store', () => {
 		store.upsert(vehicle({ uuid: 'a', plate: 'M-XY 789', updated_at: 1750000001 }))
 
 		expect(store.list.map((v) => v.plate)).toEqual(['M-XY 789'])
+	})
+
+	describe('a deleted outage', () => {
+		const OUTAGE = /** @type {any} */ ({ uuid: 'o-1', updated_at: 1 })
+		const DELETED = { ...OUTAGE, updated_at: 2 }
+
+		beforeEach(() => {
+			vi.mocked(deleteOutage).mockResolvedValue(DELETED)
+		})
+
+		/** The open one is the vehicle's status, so the vehicle says it is ready, and out of use again. */
+		it('reads the vehicle again after the delete and after its undo', async () => {
+			const out = vehicle({ status: /** @type {any} */ ({ outage: 'o-1' }) })
+			vi.mocked(getVehicle).mockResolvedValueOnce(vehicle({ status: null })).mockResolvedValueOnce(out)
+			const store = useVehiclesStore()
+			store.upsert(out)
+
+			await store.deleteOutage('a', OUTAGE)
+			expect(store.byUuid.get('a')?.status).toBeNull()
+
+			await store.undo()
+			expect(restoreOutage).toHaveBeenCalledWith('a', DELETED)
+			expect(store.byUuid.get('a')?.status).toEqual({ outage: 'o-1' })
+			expect(store.offer).toBeNull()
+			expect(store.restored).toBe(1)
+		})
+
+		/** Another set a status since, which the refusal names and the header has to show. */
+		it('reads the vehicle again when the undo is refused', async () => {
+			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
+			const store = useVehiclesStore()
+			await store.deleteOutage('a', OUTAGE)
+			vi.mocked(restoreOutage).mockRejectedValue(new RefusedError('another outage', 'disposed'))
+			vi.mocked(getVehicle).mockResolvedValue(vehicle(/** @type {any} */ ({ status: { outage: 'o-2' } })))
+
+			await expect(store.undo()).rejects.toThrow('another outage')
+
+			expect(store.byUuid.get('a')?.status).toEqual({ outage: 'o-2' })
+			expect(store.offer?.kind).toBe('outage')
+		})
+
+		it.each([[[OUTAGE], null], [[], 'outage']])('counts a lost undo as done only when the list shows it: %j', async (list, kind) => {
+			vi.mocked(getVehicle).mockResolvedValue(vehicle({}))
+			vi.mocked(restoreOutage).mockRejectedValue(new OfflineError('offline'))
+			vi.mocked(listOutages).mockResolvedValue(list)
+			const store = useVehiclesStore()
+			await store.deleteOutage('a', OUTAGE)
+
+			await store.undo().catch(() => {})
+
+			expect(store.offer?.kind ?? null).toBe(kind)
+		})
 	})
 
 	describe('visible', () => {
@@ -843,5 +898,29 @@ describe('vehicles store', () => {
 
 			expect(store.offer).toBeNull()
 		})
+	})
+})
+
+describe('reading one vehicle again', () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		vi.resetAllMocks()
+	})
+
+	/** Opening a sheet reads the vehicle and so does its save; the first answer may come last. */
+	it('drops an answer that comes after a later read\'s', async () => {
+		const store = useVehiclesStore()
+		/** @type {(vehicle: any) => void} */
+		let late = () => {}
+		vi.mocked(getVehicle)
+			.mockReturnValueOnce(new Promise((resolve) => { late = resolve }))
+			.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'v-1', updated_at: 2 }))
+
+		const first = store.refresh('v-1')
+		await store.refresh('v-1')
+		late({ uuid: 'v-1', updated_at: 1 })
+
+		expect(await first).toEqual({ uuid: 'v-1', updated_at: 2 })
+		expect(store.byUuid.get('v-1')).toEqual({ uuid: 'v-1', updated_at: 2 })
 	})
 })

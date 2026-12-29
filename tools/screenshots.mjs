@@ -100,6 +100,17 @@ await shoot(page, 'vehicle-costs', costs)
 await page.keyboard.press('Escape')
 await costs.waitFor({ state: 'hidden' })
 
+// The truck the seed leaves in the workshop, for docs/user/: the sheet that says so.
+await page.locator('.app-navigation').getByText('NF-LK 700').click()
+await page.getByRole('button', { name: 'Change status' }).click()
+const status = page.getByRole('dialog', { name: 'Change status' })
+await status.getByLabel('Expected back on').waitFor({ timeout: 10000 })
+await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"]')]
+	.every((d) => getComputedStyle(d).opacity === '1'))
+await shoot(page, 'vehicle-status', status)
+await page.keyboard.press('Escape')
+await status.waitFor({ state: 'hidden' })
+
 // The pool car, for docs/user/ rather than the store: its bookings, then its edit sheet. Waiting on
 // the booking made for a driver fails a seed without `--grant-to`, and waiting on Ben's notice row
 // one without the second, instead of shooting a car without them.

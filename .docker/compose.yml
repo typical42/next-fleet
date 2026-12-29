@@ -30,6 +30,10 @@ x-nextcloud-health: &nextcloud-health
     retries: 60
     start_period: 30s
 
+# When memory runs out, the kernel ends a test server before the editor, which marks itself 300.
+x-first-to-go: &first-to-go
+  oom_score_adj: 500
+
 x-nextcloud-env: &nextcloud-env
   MYSQL_HOST: db
   MYSQL_USER: nextcloud
@@ -66,7 +70,7 @@ services:
 
   app:
     image: nextcloud:35-apache
-    <<: [*fix-custom-apps-owner, *nextcloud-health]
+    <<: [*fix-custom-apps-owner, *nextcloud-health, *first-to-go]
     restart: unless-stopped
     ports:
       - "8080:80"
@@ -79,6 +83,7 @@ services:
       - ..:/var/www/html/custom_apps/nextfleet
       # After the image's opcache-recommended.ini: PHP reads conf.d in name order.
       - ./opcache-dev.ini:/usr/local/etc/php/conf.d/zz-opcache-dev.ini:ro
+      - ./apache-dev.conf:/etc/apache2/conf-enabled/zz-apache-dev.conf:ro
     depends_on:
       db:
         condition: service_healthy
@@ -87,7 +92,7 @@ services:
   # database and html volume: two majors cannot share one install.
   app31:
     image: nextcloud:31-apache
-    <<: [*fix-custom-apps-owner, *nextcloud-health]
+    <<: [*fix-custom-apps-owner, *nextcloud-health, *first-to-go]
     restart: unless-stopped
     ports:
       - "8081:80"
@@ -98,6 +103,7 @@ services:
       - app31_html:/var/www/html
       - ..:/var/www/html/custom_apps/nextfleet
       - ./opcache-dev.ini:/usr/local/etc/php/conf.d/zz-opcache-dev.ini:ro
+      - ./apache-dev.conf:/etc/apache2/conf-enabled/zz-apache-dev.conf:ro
     depends_on:
       db:
         condition: service_healthy

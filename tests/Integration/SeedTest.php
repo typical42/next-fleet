@@ -13,6 +13,7 @@ use OCA\NextFleet\Db\Trip;
 use OCA\NextFleet\Db\TripMapper;
 use OCA\NextFleet\Service\Entries\DocumentService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\VehicleGate;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Figures\KpiService;
@@ -253,6 +254,32 @@ class SeedTest extends TestCase {
 		$this->assertStringNotContainsString('Einkauf', $page);
 		// 90 km at 0,30 €.
 		$this->assertStringContainsString('27,00', $page);
+	}
+
+	/** Each Status has a card to show: a workshop with a day still ahead, and a Defective vehicle that says why. */
+	public function testTheTruckIsInTheWorkshopAndTheTractorDefective(): void {
+		$status = [];
+		foreach (\OCP\Server::get(VehicleService::class)->list(self::USER) as $vehicle) {
+			$carried = $vehicle->jsonSerialize()['status'];
+			if ($carried !== null) {
+				$status[(string)$vehicle->getPlate()] = $carried;
+			}
+		}
+		ksort($status);
+
+		$this->assertSame(['NF-LK 700' => 'workshop', 'NF-LW 300' => 'defective'], array_map(static fn (array $one): string => $one['value'], $status));
+		$this->assertGreaterThan(self::$today, $status['NF-LK 700']['expected_back']);
+		$this->assertSame('MAN Truck & Bus Service', $status['NF-LK 700']['workshop']);
+		$this->assertNotEmpty($status['NF-LW 300']['note']);
+	}
+
+	/** Ready now, with a breakdown that led to the workshop: two past outages, end to start. */
+	public function testThePassatHasAHistoryAndIsReady(): void {
+		$outages = \OCP\Server::get(OutageService::class)->list(self::USER, $this->uuid('NF-DE 100'));
+
+		$this->assertSame(['workshop', 'defective'], array_column($outages, 'status'));
+		$this->assertNotContains(null, array_column($outages, 'ended_at'));
+		$this->assertSame($outages[1]['ended_at'], $outages[0]['started_at']);
 	}
 
 	private function uuid(string $plate): string {

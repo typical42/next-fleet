@@ -31,6 +31,7 @@ flowchart LR
         book(["Book an active vehicle<br/>log"])
         takeNow(["Take it now without Approval, back by midnight<br/>take_now"])
         edit(["Change the vehicle, its Reminders<br/>and Recipients<br/>edit"])
+        status(["Set the Status, correct past Outages<br/>edit"])
         any(["Change and delete anybody's Entry<br/>edit, delete"])
         import(["Import Entries from a CSV file<br/>edit"])
         answer(["Answer a Booking that waits for Approval<br/>edit"])
@@ -48,7 +49,7 @@ flowchart LR
     Viewer -.-|while the owner shares them| costs
     Driver --- log & book & seen
     Driver -.-|unless the owner blocked it| takeNow
-    Manager --- edit & any & import & costs & takeNow & answer & bookFor
+    Manager --- edit & status & any & import & costs & takeNow & answer & bookFor
     Owner --- grant & exist & share & notices & gate & block & units
 ```
 
@@ -147,6 +148,7 @@ flowchart LR
 A booking is the booker's.
 A manager may change, cancel, check out and check in anybody's ([bookings](../architecture.md#bookings), [the Bookings section](../ui.md#the-bookings-section)).
 A manager may also book for a driver, who confirms it with *Seen* ([booking for a driver](../architecture.md#booking-for-a-driver)).
+A vehicle out of use warns whoever takes it, or books it for a time when it may not be back, and never stops them.
 
 ```mermaid
 flowchart LR
@@ -164,9 +166,14 @@ flowchart LR
         seen(["Confirm a Booking made for them"])
         notify(["Notify the booker"])
         notifyMaker(["Notify the maker"])
+        status(["Set the vehicle's Status"])
+        warn(["Warn of the Status"])
     end
     Driver --- book & change & checkOut & checkIn & cancel & seen
-    Manager --- change & checkOut & checkIn & cancel & bookFor
+    Manager --- change & checkOut & checkIn & cancel & bookFor & status
+    warn -.->|«extend» the Status affects it| book & change & bookFor
+    warn -.->|«extend» out of use| checkOut
+    notify -.->|«extend» the booking is affected| status
     logTrip -.->|«extend»| checkIn
     photo -.->|«extend»| checkOut & checkIn
     notify -.->|«extend» cancelled by another| cancel

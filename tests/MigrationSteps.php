@@ -25,6 +25,7 @@ use OCA\NextFleet\Migration\Version000012Date20261106000000;
 use OCA\NextFleet\Migration\Version000013Date20261125000000;
 use OCA\NextFleet\Migration\Version000014Date20261204000000;
 use OCA\NextFleet\Migration\Version000015Date20261207000000;
+use OCA\NextFleet\Migration\Version000016Date20261227000000;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
@@ -62,6 +63,7 @@ final class MigrationSteps {
 			new Version000013Date20261125000000($db, $partners),
 			new Version000014Date20261204000000($config, $time),
 			new Version000015Date20261207000000(),
+			new Version000016Date20261227000000($db),
 		];
 	}
 
@@ -77,6 +79,7 @@ final class MigrationSteps {
 			'fleet_energy', 'fleet_maintenance', 'fleet_expenses', 'fleet_reminders',
 			'fleet_reminder_receipts', 'fleet_reminder_recipients', 'fleet_documents', 'fleet_bookings',
 			'fleet_booking_recipients', 'fleet_partners', 'fleet_cost_centres', 'fleet_budgets',
+			'fleet_outages',
 		];
 	}
 }

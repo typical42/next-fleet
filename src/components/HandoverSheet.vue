@@ -12,6 +12,7 @@ import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 
+import StatusWarning from './StatusWarning.vue'
 import { BookingConflictError, changeBooking, checkIn, checkOut, ConflictError, createBooking, listBookings, RefusedError, UnitsChangedError } from '../services/api.js'
 import { useVehiclesStore } from '../store/index.js'
 import { may } from '../utils/access.js'
@@ -411,6 +412,13 @@ function requestClose() {
 				type="info"
 				show-alert
 				:text="t('nextfleet', 'No approval needed after all. State the counter and take the car.')" />
+
+			<!-- By no day: whoever takes the car now takes it as it is now. The words hold for a
+				request and for a car handed to somebody else too. -->
+			<StatusWarning v-if="!returning"
+				:vehicle="vehicle"
+				:shown="Boolean(vehicle.status)"
+				:advice="t('nextfleet', 'Check that the vehicle is fit to drive before it leaves.')" />
 
 			<NcDateTimePickerNative v-if="booking === null"
 				v-model="end"

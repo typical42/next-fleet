@@ -258,6 +258,29 @@ describe('the overview', () => {
 		expect(holders[2].exists()).toBe(false)
 	})
 
+	/** Beside the holder, which stays: a car out with somebody can break down there. */
+	it('says each vehicle\'s status in words and in its colour', async () => {
+		vi.setSystemTime(new Date(2031, 2, 4, 12, 0))
+		const status = { outage: 'o-1', value: 'workshop', started_at: 1930000000, started_at_off: 0, expected_back: null, workshop: null, note: null, updated_at: 1930000000 }
+		const wrapper = rows([
+			{ ...VEHICLE, plate: 'A 1', status: null },
+			{ ...VEHICLE, uuid: 'v-2', plate: 'B 1', status: { ...status, expected_back: '2031-03-06' } },
+			{ ...VEHICLE, uuid: 'v-3', plate: 'C 1', status: { ...status, expected_back: '2031-03-03' } },
+			{ ...VEHICLE, uuid: 'v-4', plate: 'D 1', status: { ...status, value: 'defective' }, out_with: { user_id: 'me', user_name: 'Me', ends_at: 1930000000, ends_at_off: 0 } },
+		])
+		await flushPromises()
+
+		const shown = wrapper.findAll('.overview__status')
+		expect(shown.map((one) => one.text())).toEqual([
+			'Ready',
+			'In the workshop, expected back on Mar 6, 2031',
+			'In the workshop, overdue: expected back on Mar 3, 2031',
+			'Defective',
+		])
+		expect(shown.map((one) => one.classes().at(-1))).toEqual(['overview__status--ready', 'overview__status--amber', 'overview__status--red', 'overview__status--red'])
+		expect(wrapper.findAll('.overview__list li')[3].find('.overview__holder').exists()).toBe(true)
+	})
+
 	/** Not given back by its end: the row says so in words, not by colour alone. */
 	it('says a car still out past its end is overdue', async () => {
 		vi.setSystemTime(new Date('2026-10-03T08:00:00Z'))

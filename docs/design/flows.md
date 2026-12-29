@@ -214,6 +214,7 @@ sequenceDiagram
 
 A driver books, waits for the answer where the vehicle asks for one, takes the car, brings it back, and logs the trip from the booking.
 Booking, answer and handover write `fleet_bookings` only.
+A booking that somebody else makes or moves for its driver also notes in the open Outage that they were told, when its Status affects the booking ([a Status and its bookers](#a-status-and-its-bookers)).
 The trip writes the Reading ([bookings](../architecture.md#bookings), [booking approval](../architecture.md#booking-approval)).
 Each notice goes after the commit.
 So does each step's Activity Row, beside the notice, and the trip's own row; the picture leaves them out ([activity rows](../architecture.md#activity-rows)).
@@ -314,6 +315,52 @@ The handover's token is optional: without it, the state alone decides ([writes a
 Check-in works on any lifecycle.
 A cancel by anybody but the booker notifies the booker.
 A cancel by the driver of a booking made for them notifies its maker.
+
+## A Status and its bookers
+
+A manager sets a Status, and each booker it affects is told once ([status notices](../architecture.md#status-notices)).
+Whom to tell is chosen inside the write, and the notice goes after the commit.
+A moved `expected_back` runs the same two steps in `update()`, and a booking that somebody else makes or moves for its driver in `BookingService::book()` and `change()`, through `chooseBookedFor()`.
+
+```mermaid
+sequenceDiagram
+    actor Manager as Owner or manager
+    participant Controller as OutageController
+    participant Outage as OutageService
+    participant Notices as OutageNotices
+    participant Publisher
+    participant Manage as IManager
+    participant db as database
+    Manager->>Controller: POST …/outages, status, started_at_off, replaces and updated_at for a switch
+    Controller->>Outage: set(userId, uuid, fields)
+    Note over Outage: reach(userId, EDIT, uuid)
+    critical atomicRetry
+        Outage->>db: VehicleMapper::hold, OutageMapper::findOpenAmong
+        break one is open and replaces does not name it
+            Outage-->>Controller: OutageConflictException → 409, that outage
+        end
+        break the one to replace is another by now, or has changed
+            Outage-->>Controller: StaleUpdateException → 412
+        end
+        Outage->>db: OutageMapper::findOverlapping, 409 when the start meets a past one
+        opt a switch
+            Outage->>db: OutageMapper::updateChecked, the open one ends where the new one starts, told goes along
+        end
+        Outage->>Notices: choose(vehicle, outage, userId)
+        Notices->>db: BookingMapper::findAnyByIds(told), findSpanning from now
+        Note over Notices: booked, Outage::affects(), one per booker who sees the vehicle, not the setter nor who was told
+        Notices-->>Outage: the bookings, their ids added to told
+        Outage->>db: OutageMapper::insert
+    end
+    Outage->>Notices: tell(vehicle, bookings)
+    loop each booking
+        Notices->>Manage: markProcessed the booker's older one, notify
+    end
+    Outage->>Publisher: publish(vehicle, workshop or defective, the outage's uuid, userId)
+    Outage-->>Controller: 201, the outage
+```
+
+`Notifier::outOfUse()` words the notice when it is read, and drops one that no longer stands ([status notices](../architecture.md#status-notices) says when).
 
 ## A partner merge
 
@@ -542,7 +589,7 @@ sequenceDiagram
     participant Access as VehicleAccess
     participant db as database
     Reader->>Activity: open the stream, filter NextFleet
-    Activity->>db: oc_activity, the reader's copies of the four types
+    Activity->>db: oc_activity, the reader's copies of the five types
     loop each row
         Activity->>Provider: parse(language, event)
         Note over Provider: each lookup below serves the same reader for a minute
@@ -552,7 +599,7 @@ sequenceDiagram
         break the vehicle is in the trash, or the reader has no view
             Provider-->>Activity: UnknownActivityException, the row is dropped
         end
-        opt a booking, an entry, an import or a reminder
+        opt a booking, an entry, an import, a reminder or a Status
             Provider->>db: the record by its uuid on the vehicle, live and not voided
         end
         break the record is gone or voided, the import undone, another's Expense without costs

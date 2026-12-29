@@ -23,6 +23,7 @@ use OCA\NextFleet\Controller\KpiController;
 use OCA\NextFleet\Controller\MaintenanceController;
 use OCA\NextFleet\Controller\Ocs;
 use OCA\NextFleet\Controller\OdometerController;
+use OCA\NextFleet\Controller\OutageController;
 use OCA\NextFleet\Controller\PartnerController;
 use OCA\NextFleet\Controller\PreferencesController;
 use OCA\NextFleet\Controller\RecipientController;
@@ -56,6 +57,7 @@ use OCA\NextFleet\Service\Entries\ImportService;
 use OCA\NextFleet\Service\Entries\InboxService;
 use OCA\NextFleet\Service\Entries\MaintenanceService;
 use OCA\NextFleet\Service\Entries\OdometerService;
+use OCA\NextFleet\Service\Entries\OutageService;
 use OCA\NextFleet\Service\Entries\TripService;
 use OCA\NextFleet\Service\Entries\VehicleService;
 use OCA\NextFleet\Service\Figures\ExportService;
@@ -162,6 +164,7 @@ class VehicleIdorTest extends TestCase {
 	private UnitChange $units;
 	private CostCentreService $centres;
 	private BudgetService $budgets;
+	private OutageService $outages;
 	private Vehicle $vehicle;
 	/** A record of the owner's list, with an address only the owner reads. */
 	private Partner $partner;
@@ -205,6 +208,7 @@ class VehicleIdorTest extends TestCase {
 		$this->inbox = \OCP\Server::get(InboxService::class);
 		$this->pool = \OCP\Server::get(BookingService::class);
 		$this->budgets = \OCP\Server::get(BudgetService::class);
+		$this->outages = \OCP\Server::get(OutageService::class);
 		$this->syncing = \OCP\Server::get(SyncService::class);
 		$this->grants = \OCP\Server::get(AccessMapper::class);
 
@@ -307,6 +311,12 @@ class VehicleIdorTest extends TestCase {
 	private function budgetRoute(string $userId, array $params): BudgetController|Ocs\BudgetController {
 		/** @var BudgetController|Ocs\BudgetController */
 		return $this->door(BudgetController::class, $this->budgets, $userId, $params);
+	}
+
+	/** @param array<string, mixed> $params */
+	private function outageRoute(string $userId, array $params): OutageController|Ocs\OutageController {
+		/** @var OutageController|Ocs\OutageController */
+		return $this->door(OutageController::class, $this->outages, $userId, $params);
 	}
 
 	/** @param array<string, mixed> $params */
@@ -663,6 +673,13 @@ class VehicleIdorTest extends TestCase {
 			// tell a stranger it exists.
 			'budget#update' => $this->budgetRoute(self::STRANGER, $params + ['amount' => 100000, 'net' => false])->update($uuid, self::NO_SUCH_ENTRY),
 			'budget#delete' => $this->budgetRoute(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
+			'outage#index' => $this->outageRoute(self::STRANGER, $params)->index($uuid),
+			'outage#create' => $this->outageRoute(self::STRANGER, $params + ['status' => 'defective', 'started_at_off' => 120])->create($uuid),
+			// Walked against an outage that is not there, as a budget is.
+			'outage#update' => $this->outageRoute(self::STRANGER, $params + ['note' => 'Mine'])->update($uuid, self::NO_SUCH_ENTRY),
+			'outage#end' => $this->outageRoute(self::STRANGER, $params + ['ended_at_off' => 120])->end($uuid, self::NO_SUCH_ENTRY),
+			'outage#delete' => $this->outageRoute(self::STRANGER, $params)->delete($uuid, self::NO_SUCH_ENTRY),
+			'outage#restore' => $this->outageRoute(self::STRANGER, $params)->restore($uuid, self::NO_SUCH_ENTRY),
 			default => $this->fail($route . ' is a route the IDOR sweep has never been through'),
 		});
 
