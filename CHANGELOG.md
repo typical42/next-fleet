@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — not released
+## 1.3.0 — 2026-12-29
 
 ### Vehicle status
 
